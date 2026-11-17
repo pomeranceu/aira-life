@@ -1,0 +1,10 @@
+﻿# Models, textures and animation clips stay outside git (licenses)
+assets/**/*.vrm
+assets/**/*.vrma
+assets/**/*.glb
+assets/**/*.gltf
+assets/**/*.bin
+node_modules/
+target/
+dist/
+
