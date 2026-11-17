@@ -1,5 +1,58 @@
 # P1 – doladění animací, mimiky a fyziky: report (2026-11-17)
 
+## 3. kolo: knoflík pod kravatou, kravata při chůzi, poslední cyklus sukně
+
+Srovnání: `D:\AI\AIRA-Next-data\test-runs\comparison-2026-11-17\button.png`, `skirt2-a.png`, `skirt2-b.png`.
+Modely pro srovnání: `esper-zero-before-skirt2.vrm` (stav před cyklem sukně).
+
+### Knoflík pod kravatou (`tools/analyze_button.py`)
+
+- Knoflíky jsou samostatné disky ~8 mm (dva díly: čepička a obroučka) na přední straně košile, skinované na hrudník.
+  Pod kravatou jich je pět (výšky 1,25–1,31 m); jejich přední plocha stála až ~1 cm před zadní plochou kravaty, takže
+  jí prosvítaly.
+- Oprava v převodníku (`tuck_buttons_under_tie`): jen knoflíky úplně zakryté kravatou se posunou dozadu přesně o tolik,
+  aby ležely 1 mm za zadní plochou kravaty (3,4–6,8 mm). Košile, kravata ani její fyzika se nemění; ostatní knoflíky
+  zůstaly. Ověřeno zepředu, z boku i při chůzi: knoflík už neprosvítá.
+
+### Kravata při chůzi (nalezeno při kontrole knoflíku)
+
+- Detail zepředu ukázal, že při chůzi se střed kravaty **zanořil do hrudníku** (viditelný jen uzel a špička). Kolidery
+  stály jen v ose těla; kravata se při chůzi vychýlí do strany na poprsí, které je vpředu výš než střed.
+- Oprava: mřížka 24 koulí přes celou přední plochu hrudníku (x −6…+6 cm, y 1,17–1,33 m), povrch každé o stejnou hloubku
+  pod povrchem košile, v jaké vedou kosti kravaty (v klidu se nic neposune). Při chůzi zepředu teď kravata zůstává
+  celá na hrudi a jen se pohupuje; průnik do hrudníku 0 mm ve všech krocích testu `cloth`.
+
+### Sukně – jeden cílený cyklus (`skirtCheck`: skinované vrcholy sukně proti zužujícímu se modelu stehna)
+
+Které části se překrývaly (před cyklem): hlavně **přední díly** – střední `qunF`, levý/pravý `qunA`, `peplumA`.
+Jsou ~5 cm široké, ale kolize hlídá jen jejich střední klouby, takže okraje dílů projížděly stehnem.
+
+Změny: přední díly „tlustší“ kolize (hitRadius 3 cm místo 1,5 cm, pokryje šířku dílu) a poddajnější (tuhost 0,65,
+gravitace 0,15), aby se přes zvednuté stehno přehnuly; koule stehen se zmenšují jen tam, kde by se v klidu dotkly
+konkrétního kloubu (podle jeho vlastní tloušťky). Skinning sukně je čistý (žádné váhy na nohou) – neměnil se.
+
+| Situace (průměr vrcholů sukně ve stehně, ze 2 237 kontrolovaných) | Před | Po |
+|---|---|---|
+| Stoj | 2 | 6 (ozdobná kravatka sukně) |
+| Sezení s překříženýma nohama | 110 | **50** |
+| Vstávání v předklonu | 63 | 54 |
+| Poklona | 6 | 9 |
+| Female Standing Pose (noha dozadu) | 55 | **7** |
+| Rumba / Snake / Breakdance | 21 / 66 / 38 | **14 / 44 / 12** |
+| Chůze | 53 | **21** |
+| Rychlé změny | 83 | **34** |
+
+Vzhled: ve stoji sukně neodstává (snímky před/po shodné), sezení, poklona a Female Standing Pose vypadají stejně –
+změna je jen v průnicích. Cyklus ponechán.
+
+### Zbývající nedostatky (přijaté, k pozdějšímu návratu)
+
+1. Vstávání ze sedu v hlubokém předklonu: přední díl `qunF` stále protíná stehna (průměr 54 vrcholů) – stehna jsou
+   v této fázi silně ohnutá pod sukní; řešit by šlo jen simulací celé plochy (ne kloubů), což by zkomplikovalo systém.
+2. Sezení s překříženýma nohama: levý přední díl `qunA` částečně ve stehně (≈ 50 vrcholů, dříve 110).
+3. Tanec Snake: střední přední díl při rychlých výkopech (≈ 44 vrcholů).
+4. Ozdobná kravatka na boku sukně (`qunTie`) se při zvednuté noze dotkne stehna (kloub až 13 mm, 4–6 vrcholů).
+
 ## 2. kolo: kravata, sukně, emoce, přemýšlení (podle tvých snímků z vizuální kontroly)
 
 Srovnávací snímky před/po: `D:\AI\AIRA-Next-data\test-runs\comparison-2026-11-17\` (`tie.png`, `skirt.png`,

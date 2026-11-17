@@ -277,6 +277,59 @@ async function run(p1) {
       results.items.push({ step: label, tieGapMm: sum.max.tieGapMm, tiePenMm: sum.max.tiePenetrationMm,
         skirtDepthMm: sum.max.skirtDepthMm, skirtJoint: sum.max.skirtJoint, flags: sum.flags, fps: sum.fps });
     }
+  } else if (kind === 'skirt') {
+    // The situations from the review, each with vertex-level skirt checks at every capture.
+    p1.auto(false);
+    const steps = [
+      ['stand', 'skirt', 2, () => p1.setState('idle')],
+      ['sit-cross', 'skirt', 8, () => p1.setState('sitting')],
+      ['sit-cross-side', 'skirtSide', 2, () => {}],
+      ['sit-cross-back', 'skirtBack', 2, () => {}],
+      ['stand-up-lean', 'skirt', 3, () => p1.setState('idle')],
+      ['bow', 'skirtSide', 3, () => p1.clip('Mixamo: Thankful')],
+      ['standing-pose-leg', 'skirtSide', 3, () => p1.clip('Mixamo: Female Standing Pose')],
+      ['standing-pose-back', 'skirtBack', 2, () => {}],
+      ['rumba', 'skirt', 3, () => p1.clip('Mixamo: Rumba Dancing')],
+      ['snake', 'skirt', 4, () => p1.clip('Mixamo: Snake Hip Hop Dance')],
+      ['breakdance-legs', 'skirtSide', 4, () => p1.clip('Mixamo: Breakdance Uprock Var 2')],
+      ['walk', 'skirt', 3, () => p1.clip('Mixamo: Walking')],
+      ['fast', 'skirt', 4, () => { p1.setState('sitting'); setTimeout(() => p1.clip('Mixamo: Female Standing Pose'), 900);
+        setTimeout(() => p1.clip('Mixamo: Rumba Dancing'), 1800); setTimeout(() => p1.setState('idle'), 2800); }],
+    ];
+    let shot = 0;
+    for (const [label, view, seconds, action] of steps) {
+      action();
+      const n = Math.max(2, Math.round(seconds / 0.5));
+      let worst = { inside: 0, parts: {} };
+      let sum = 0;
+      for (let s = 0; s < n; s += 1) {
+        await sleep((seconds * 1000) / n);
+        p1.frame(view);
+        const c = p1.skirtCheck();
+        sum += c.inside;
+        if (c.inside >= worst.inside) worst = c;
+        await capture(`f${String(shot++).padStart(3, '0')}-${label}-x`);
+      }
+      results.items.push({ step: label, worstInside: worst.inside, avgInside: +(sum / n).toFixed(1),
+        of: worst.total, worstParts: worst.parts });
+    }
+  } else if (kind === 'button') {
+    p1.auto(false);
+    let shot = 0;
+    for (const [label, view, seconds, action] of [
+      ['rest-front', 'chest', 2, () => p1.setState('idle')], ['rest-side', 'chestSide', 1.5, () => {}],
+      ['walk-front', 'chest', 3, () => p1.clip('Mixamo: Walking')], ['walk-side', 'chestSide', 2, () => {}],
+      ['idle-front', 'chest', 2, () => p1.setState('idle')],
+    ]) {
+      action();
+      const n = Math.max(2, Math.round(seconds / 0.5));
+      for (let s = 0; s < n; s += 1) {
+        await sleep((seconds * 1000) / n);
+        p1.frame(view);
+        await capture(`f${String(shot++).padStart(3, '0')}-${label}-x`);
+      }
+    }
+    results.items.push({ shots: shot });
   } else if (kind === 'rapid') {
     // Fast changes through the director (states, emotions, gestures, speech), 0.3-1.2 s apart.
     const steps = [

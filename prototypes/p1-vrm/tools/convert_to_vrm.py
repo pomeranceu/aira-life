@@ -144,6 +144,11 @@ for side in ("left", "right"):
                          f"{side}Foot": f"{side}LowerLeg", f"{side}Toes": f"{side}Foot"})
 
 SPRING_PATTERN = re.compile(r"^Bn_[lmr]_(hair|qun|tie|clothF|clothTie|peplum)")
+FRONT_PANELS = re.compile(r"^Bn_(m_qunF|[lr]_qunA|m_peplumA)")
+
+
+def skirt_hit_radius(name):
+    return 0.03 if FRONT_PANELS.match(name) else 0.015
 
 
 def base_name(name):
@@ -609,6 +614,65 @@ def fix_end_bones(src, t_rest, new_parent, skinned, min_weight=0.5):
     print(f"  end bones placed from geometry: {fixed}")
 
 
+def mesh_pieces(indices, n):
+    """Connected vertex groups of a triangle list."""
+    parent = np.arange(n)
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for a, b, c in indices.reshape(-1, 3):
+        for x, y in ((a, b), (b, c)):
+            rx, ry = find(x), find(y)
+            if rx != ry:
+                parent[rx] = ry
+    groups = collections.defaultdict(list)
+    for i in range(n):
+        groups[find(i)].append(i)
+    return [np.array(v) for v in groups.values()]
+
+
+def tuck_buttons_under_tie(src, skinned, gap=0.001):
+    """Moves the shirt buttons that lie under the tie just behind the tie's back surface.
+
+    The buttons are small separate discs (~8 mm) on the shirt; under the tie their front stood up to ~1 cm in
+    front of the tie's back face, so they showed through the tie. Only buttons covered by the tie move, each
+    vertex by just enough (along -Z); the tie and its physics are untouched.
+    """
+    mesh_i = next(i for i, m in enumerate(src.gltf["meshes"])
+                  if src.gltf["materials"][m["primitives"][0].get("material", 0)]["name"].endswith("mint_4"))
+    prim = src.gltf["meshes"][mesh_i]["primitives"][0]
+    pos, _n, jidx, w = skinned[mesh_i]
+    idx = accessor(src.gltf, src.bin, prim["indices"]).ravel()
+    tie_cols = [i for i, j in enumerate(src.joints) if src.nodes[j]["name"].startswith("Bn_r_tie")]
+    pieces = mesh_pieces(idx, len(pos))
+    tie = np.concatenate([p for p in pieces if (np.isin(jidx[p], tie_cols) & (w[p] > 0)).any()])
+    tie_p = pos[tie]
+    moved = 0
+    for p in pieces:
+        pts = pos[p]
+        size = pts.max(0) - pts.min(0)
+        c = pts.mean(0)
+        if size.max() > 0.012 or abs(c[0]) > 0.012 or c[2] < 0 or np.isin(p, tie).any():
+            continue
+        shifts = []
+        for v in pts:
+            near = tie_p[(np.abs(tie_p[:, 0] - v[0]) < 0.006) & (np.abs(tie_p[:, 1] - v[1]) < 0.006)]
+            if len(near) == 0:
+                shifts = []
+                break  # not (fully) under the tie: leave it
+            shifts.append(max(0.0, v[2] - (near[:, 2].min() - gap)))
+        if not shifts or max(shifts) <= 0:
+            continue
+        pos[p, 2] -= max(shifts)
+        moved += 1
+        print(f"  button at y {c[1]:.3f}: moved back {max(shifts) * 1000:.1f} mm (under the tie)")
+    print(f"  buttons tucked under the tie: {moved}")
+
+
 def convert(src_path, tex_dir, out_path, with_anim=True):
     t0 = time.time()
     src = Source(src_path)
@@ -633,6 +697,7 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
     # Skin every mesh first: the end bones are placed from the geometry their parent bone carries.
     skinned = [skin_vertices(src, m["primitives"][0], a_rest, t_rest) for m in src.gltf["meshes"]]
     fix_end_bones(src, t_rest, new_parent, skinned)
+    tuck_buttons_under_tie(src, skinned)
 
     bld = Builder()
     g = bld.gltf
@@ -817,7 +882,46 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
         print(f"  tie colliders: {len(out)} spheres behind the tie bones")
         return out
 
-    chest = behind_tie() + surface_spheres("MI_player_051_mint_4", "Bip001-Spine1", np.arange(1.08, 1.17, 0.04), 0.06,
+    def chest_grid(radius=0.04, hit=0.008, margin=0.002):
+        """Spheres following the whole front of the chest (also beside the tie line).
+
+        The centre-line spheres only guard the tie at rest; walking swings the tie sideways onto the bust,
+        which stands further forward than the centre, and the tie sank into it (front view, live test).
+        The tie bones run ~1.5-2 cm under the cloth surface, so each sphere's surface is placed that same
+        depth under the shirt surface measured at its x/y - consistent with the rest pose, nothing is pushed.
+        """
+        pos, jidx, w = mesh_data["MI_player_051_mint_4"]
+        tie_cols = [src.joints.index(j) for j in tie_joints]
+        body_v = pos[~(np.isin(jidx, tie_cols) & (w > 0.05)).any(1)]
+        bones = np.array([t_rest[src.joint(n)][:3, 3] for n in
+                          ("Bn_r_tie_001", "Bn_r_tie_002", "Bn_r_tie_003", "Bn_r_tie_004", "Bn_r_tie_005")])
+
+        def front(x, y):
+            sel = (np.abs(body_v[:, 0] - x) < 0.012) & (np.abs(body_v[:, 1] - y) < 0.012)
+            return float(body_v[sel, 2].max()) if sel.any() else None
+
+        def depth(y):
+            # how far the tie bones sit under the shirt surface at this height (centre line)
+            by = np.clip(y, bones[:, 1].min(), bones[:, 1].max())
+            bz = float(np.interp(by, bones[::-1, 1], bones[::-1, 2]))
+            f = front(0.0, by)
+            return max(0.0, (f - bz)) if f is not None else 0.015
+
+        out = []
+        for y in np.arange(1.17, 1.34, 0.03):
+            d = depth(y)
+            for x in (-0.06, -0.03, 0.03, 0.06):
+                f = front(x, y)
+                if f is None:
+                    continue
+                bone = "Bip001-Spine2" if y >= 1.18 else "Bip001-Spine1"
+                centre = np.array([x, y, f - d - hit - margin - radius])
+                local = (np.linalg.inv(t_rest[src.joint(bone)]) @ np.r_[centre, 1])[:3]
+                out.append(sphere(bone, [round(float(v), 4) for v in local], radius))
+        print(f"  chest grid colliders: {len(out)} spheres (x -6..+6 cm, y 1.17-1.33)")
+        return out
+
+    chest = behind_tie() + chest_grid() + surface_spheres("MI_player_051_mint_4", "Bip001-Spine1", np.arange(1.08, 1.17, 0.04), 0.06,
                                            tie_joints)
     body = [sphere("Bip001-Head", [round(float(x), 4) for x in head_local], 0.085),
             sphere("Bip001-Neck", [0, 0, 0], 0.045),
@@ -836,9 +940,11 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
                     and re.search(r"leg|Leg|knee", src.nodes[j]["name"])]
         pos, jidx, w = mesh_data["MI_player_051_mint_4"]
         leg_v = pos[(np.isin(jidx, leg_cols) & (w > 0.5)).any(1)]
-        skirt_joints = [t_rest[j][:3, 3] for j in src.joints if SPRING_PATTERN.match(src.nodes[j]["name"])
-                        and re.search(r"qun|peplum", src.nodes[j]["name"])]
-        skirt_joints = np.array(skirt_joints)
+        skirt = [j for j in src.joints if SPRING_PATTERN.match(src.nodes[j]["name"])
+                 and re.search(r"qun|peplum", src.nodes[j]["name"])]
+        skirt_joints = np.array([t_rest[j][:3, 3] for j in skirt])
+        # Each skirt joint keeps its own hit radius clear at rest (front panels are "thicker", see below).
+        skirt_hit = np.array([skirt_hit_radius(src.nodes[j]["name"]) for j in skirt])
         ab = c - a
         t_all = np.clip(((leg_v - a) @ ab) / (ab @ ab), 0, 1)
         d_all = np.linalg.norm(leg_v - (a + np.outer(t_all, ab)), axis=1)
@@ -848,7 +954,7 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
             centre = a + ab * t
             sel = np.abs(t_all - t) < 0.07
             measured = float(np.median(d_all[sel])) if sel.any() else 0.06
-            clear = float(np.min(np.linalg.norm(skirt_joints - centre, axis=1))) - hit - margin
+            clear = float(np.min(np.linalg.norm(skirt_joints - centre, axis=1) - skirt_hit)) - margin
             radius = max(0.02, min(measured * 0.95, clear))
             local = (inv @ np.r_[centre, 1])[:3]
             out.append(sphere(f"Bip001-{side}-Thigh", [round(float(x), 4) for x in local], round(radius, 4)))
@@ -873,9 +979,14 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
             # Cloth: soft, clearly weighted and well damped, so it lies on the chest, hangs below the bust
             # and trails the body slightly without fluttering.
             params = {"hitRadius": 0.008, "stiffness": 0.35, "gravityPower": 0.55, "dragForce": 0.75}
+        elif is_skirt and FRONT_PANELS.match(name):
+            # Front panels: ~5 cm wide but collided only at their centre joints, so their edges cut into the
+            # thighs (vertex-level test: qunF, qunA, peplumA). A larger hit radius covers the width, and a
+            # softer spring lets them fold over a raised thigh instead of being pulled back into it.
+            params = {"hitRadius": skirt_hit_radius(name), "stiffness": 0.65, "gravityPower": 0.15, "dragForce": 0.6}
         elif is_skirt:
             # Pleated skirt: holds its shape but yields to the legs and swings a little with the hips.
-            params = {"hitRadius": 0.015, "stiffness": 1.0, "gravityPower": 0.12, "dragForce": 0.6}
+            params = {"hitRadius": skirt_hit_radius(name), "stiffness": 1.0, "gravityPower": 0.12, "dragForce": 0.6}
         else:
             params = {"hitRadius": 0.012, "stiffness": 1.0, "gravityPower": 0.05, "dragForce": 0.45}
         joints = [{"node": node_of[k], "gravityDir": [0, -1, 0], **params} for k in chain]

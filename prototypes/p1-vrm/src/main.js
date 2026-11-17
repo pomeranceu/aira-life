@@ -88,11 +88,20 @@ function setShading(mode) {
 }
 
 function frame(kind) {
-  if (kind === 'skirt' || kind === 'skirtSide') {
+  if (kind === 'chest' || kind === 'chestSide') {
+    const c = state.vrm.humanoid.getRawBoneNode('upperChest').getWorldPosition(new THREE.Vector3());
+    controls.target.set(c.x, c.y + 0.05, c.z + 0.08);
+    if (kind === 'chest') camera.position.set(c.x, c.y + 0.07, c.z + 0.65);
+    else camera.position.set(c.x + 0.5, c.y + 0.07, c.z + 0.4);
+    controls.update();
+    return;
+  }
+  if (kind === 'skirt' || kind === 'skirtSide' || kind === 'skirtBack') {
     // Follows the hips (sitting, lifted legs), close enough to see the hem against the thighs.
     const hp = state.vrm.humanoid.getRawBoneNode('hips').getWorldPosition(new THREE.Vector3());
     controls.target.set(hp.x, hp.y - 0.12, hp.z);
     if (kind === 'skirt') camera.position.set(hp.x + 0.35, hp.y - 0.05, hp.z + 1.05);
+    else if (kind === 'skirtBack') camera.position.set(hp.x - 0.35, hp.y - 0.05, hp.z - 1.05);
     else camera.position.set(hp.x + 1.0, hp.y - 0.05, hp.z + 0.35);
     controls.update();
     return;
@@ -302,6 +311,53 @@ window.__p1 = {
   speak,
   frame,
   springMode,
+  /**
+   * Vertex-level skirt check: skinned skirt vertices (every 3rd) inside a tapered thigh volume
+   * (radii measured on the mesh, minus 6 mm tolerance). Returns count and the worst skirt parts.
+   */
+  skirtCheck: () => {
+    if (!state.skirtVerts) {
+      state.skirtVerts = [];
+      state.vrm.scene.traverse((o) => {
+        if (!o.isSkinnedMesh) return;
+        const si = o.geometry.attributes.skinIndex;
+        const sw = o.geometry.attributes.skinWeight;
+        for (let i = 0; i < si.count; i += 3) {
+          let best = -1; let bw = 0;
+          for (let k = 0; k < 4; k += 1) if (sw.getComponent(i, k) > bw) { bw = sw.getComponent(i, k); best = si.getComponent(i, k); }
+          const name = o.skeleton.bones[best]?.name ?? '';
+          const m = name.match(/^Bn_[lmr]_(qun[A-Za-z]+|peplum[A-Z])/);
+          if (m) state.skirtVerts.push({ mesh: o, i, part: name.replace(/_\d+.*$/, '') });
+        }
+      });
+    }
+    const R = [[0, 0.073], [0.25, 0.072], [0.4, 0.078], [0.55, 0.064], [0.7, 0.059], [0.85, 0.047], [1, 0.045]];
+    const radius = (t) => {
+      for (let k = 1; k < R.length; k += 1) {
+        if (t <= R[k][0]) { const a = R[k - 1]; const b = R[k]; return a[1] + ((t - a[0]) / (b[0] - a[0])) * (b[1] - a[1]); }
+      }
+      return 0.045;
+    };
+    const h = state.vrm.humanoid;
+    const legs = ['left', 'right'].map((s) => [h.getRawBoneNode(`${s}UpperLeg`).getWorldPosition(new THREE.Vector3()),
+      h.getRawBoneNode(`${s}LowerLeg`).getWorldPosition(new THREE.Vector3())]);
+    const v = new THREE.Vector3();
+    const parts = {};
+    let inside = 0;
+    for (const sv of state.skirtVerts) {
+      v.fromBufferAttribute(sv.mesh.geometry.attributes.position, sv.i);
+      sv.mesh.applyBoneTransform(sv.i, v);
+      sv.mesh.localToWorld(v);
+      for (const [a, b] of legs) {
+        const ab = b.clone().sub(a);
+        const t = THREE.MathUtils.clamp(v.clone().sub(a).dot(ab) / ab.lengthSq(), 0, 1);
+        if (t <= 0 || t >= 1) continue;
+        const d = v.distanceTo(a.clone().addScaledVector(ab, t));
+        if (d < radius(t) - 0.006) { inside += 1; parts[sv.part] = (parts[sv.part] ?? 0) + 1; break; }
+      }
+    }
+    return { inside, total: state.skirtVerts.length, parts };
+  },
   shading: setShading,
   look: (mode) => { state.life.lookMode = mode; },
   blink: (on) => { state.life.autoBlink = on; },

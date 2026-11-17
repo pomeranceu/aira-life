@@ -9,6 +9,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
 $profile = Join-Path $env:TEMP 'aira-next-p1-edge'
+# Fresh temporary profile every run: after a forced close Edge otherwise restores the previous test tabs,
+# which then run in parallel. (This is the script's own temp profile, never the user's Edge profile.)
+if (Test-Path $profile) { Remove-Item -Recurse -Force $profile -ErrorAction SilentlyContinue }
 $runs = Join-Path $Data 'test-runs'
 New-Item -ItemType Directory -Force $runs | Out-Null
 $before = @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | ForEach-Object Name)
