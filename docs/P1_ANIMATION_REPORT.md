@@ -30,6 +30,7 @@ Prototyp: `prototypes/p1-vrm`. Model Esper Zero, převodník VRM a funkční č�
 | 7 | Mixamo „Thinking“ se otáčí bokem a kříží nohy | Je to celé „představení“ | Odvozený klip „Thinking (upper body)“: ruce z klipu (ruka u brady), hlava a trup ztlumené na 40–50 %, nohy a boky z neutrálního postoje |
 | 8 | Postava při přechodech klouzala | Horizontální posun boků v Mixamo | Animace přehrávané na místě (výška boků zachována) |
 | 9 | Emoce slabé | Malé pózy kostí; obočí kryje ofina | Přepracované výrazy (`face_poses.py`), viz níže |
+| 11 | Dlouhý běh: v akcích nečinnosti hluboký předklon, hlava 62°, překřížené nohy, kravata odlétá (48 mm) | „Look Around“ je na postavu zobrazenou celý den příliš výrazná | Vyřazena z automatických akcí (zůstává protažení krku a paží); ověřovací 5min běh viz níže |
 | 10 | Ústa příliš otevřená, hranatá, mechanická | Plné pózy, rychlé skoky mezi tvary | Menší tvary, strop 0,45–0,62, kulaté o/u, plynulé prolínání sousedních samohlásek, otevírání podle **skutečného zvuku** |
 
 ## Systém situací (`catalog.js`, `director.js`)
@@ -38,7 +39,7 @@ Animace se vybírají podle situace a kontextu, ne náhodně (varianty se stří
 
 | Situace | Tělo | Postoj (procedurální) | Pohled |
 |---|---|---|---|
-| Idle | neutrální postoj; po 25 s nečinnosti a s pauzou 40 s: protažení krku → rozhlédnutí → protažení paží | — | za kurzorem, sakády |
+| Idle | neutrální postoj; po 25 s nečinnosti a s pauzou 40 s: protažení krku ↔ protažení paží | — | za kurzorem, sakády |
 | Listening | neutrální postoj | hlava mírně nakloněná a vpřed, hrudník vpřed | na uživatele |
 | Thinking | „Thinking (upper body)“ | hlava nakloněná, mírně vzhůru | stranou nahoru |
 | Speaking | neutrální postoj | pohyb hlavy podle energie řeči, pomalé pohupování | na uživatele, krátké odvrácení |
@@ -83,7 +84,8 @@ Obočí je u tohoto modelu z velké části pod ofinou; emoce proto nesou hlavn�
 | Situace (16 kroků, 64 snímků) | plynulé přechody; kravata 0 mm průnik |
 | Rychlé přechody (20 změn po 0,3–1,2 s) | 0 skoků těla; jen plynulý pohyb prstu při vstávání (1 037°/s); 2 snímky kravata 15 mm v hrudníku při hlubokém předklonu |
 | Kravata (stoj, idle, chůze, poklona, otočení, sezení, rychlé přechody) | stoj/idle: leží na hrudi (odstup 8 mm), pod poprsím visí; chůze: pohupuje se se zpožděním; poklona: gravitací odpadne od hrudi; sezení: leží na hrudi; průnik 0 mm kromě krátkých hlubokých předklonů (≤ 15 mm) |
-| Dlouhý běh | viz níže |
+| Dlouhý běh 10 min (idle s automatickými akcemi) | 238–240 snímků/s po celou dobu, p99 4,6–5,5 ms; JS heap 42–64 MB bez růstu, 14 textur konstantně (žádné úniky). Okno bylo ~10 s skryté (zaznamenáno, vyřazeno z měření). Nalezeno: akce „Look Around“ → viz oprava 11 |
+| Ověřovací běh 5 min po opravě 11 | okno viditelné celou dobu; 237–240 snímků/s, p99 ≤ 5,1 ms; heap 41–69 MB bez růstu; **0 příznaků** (průniky, překryv stehen, zkroucení, skoky, kravata); hlava max. 40° (protažení krku), kravata odstup ≤ 14 mm, průnik 0 mm, nejrychlejší kost 660°/s |
 
 ### Jednotlivé klipy Mixamo (každý zvlášť, 5 snímků + měření)
 
@@ -92,7 +94,8 @@ Obočí je u tohoto modelu z velké části pod ofinou; emoce proto nesou hlavn�
 | Standing Greeting, Standing Greeting (1) | v pořádku | pozdrav |
 | Thankful | v pořádku | poděkování |
 | Thinking | v pořádku (celé představení s otočením) | odvozená horní polovina → přemýšlení |
-| Neck Stretching, Look Around, Arm Stretching | v pořádku; Look Around má hluboký předklon | akce při dlouhé nečinnosti |
+| Neck Stretching, Arm Stretching | v pořádku | akce při dlouhé nečinnosti |
+| Look Around | hluboký předklon, hlava až 62°, nohy se kříží | vyřazeno po dlouhém běhu |
 | Waving | mává oběma rukama nad hlavou | vyhrazeno (příliš velké pro pozdrav) |
 | Sitting down / Sit To Stand | v pořádku; překřížené nohy se počítají jako „překryv stehen“ (záměr) | sezení |
 | Rumba, Snake Hip Hop, Breakdance Uprock | taneční pohyby v pořádku; při Breakdance a Snake kravata odlétá od těla (rychlý pohyb, odstup do 48 mm) | jen na požádání |
@@ -110,7 +113,9 @@ přehrával dokola; režisér je přehrává jednou. U smyčkových základů (O
 3. Tvar samohlásek se zatím odhaduje z textu přiřazeného ke slabikám zvuku; přesné rozpoznání ze zvuku = P3.
 4. Pocket TTS v jednom požadavku vynechal třetí větu ukázky (aplikace posílá věty po jedné, tam se to neprojeví).
 5. Emoce „Thinking“ a „Confused“ jsou v detailu jemné; obočí je pod ofinou.
-6. Hodnocení „přirozenosti“ je subjektivní – snímky a měření ji podporují, ale konečné slovo je tvoje.
+6. Oči při velkém otočení hlavy (akce nečinnosti) občas přeskočí rychleji, než je u lidských sakád obvyklé
+   (jednou 4 758°/s v 10min běhu).
+7. Hodnocení „přirozenosti“ je subjektivní – snímky a měření ji podporují, ale konečné slovo je tvoje.
 
 ## Jak si to prohlédnout
 

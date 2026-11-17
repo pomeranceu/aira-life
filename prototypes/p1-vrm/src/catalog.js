@@ -27,7 +27,9 @@ export const ONE_SHOTS = {
   greeting: { clips: ['Mixamo: Standing Greeting', 'Original_Greeting'], fadeIn: 0.4, fadeOut: 0.6 },
   thanks: { clips: ['Mixamo: Thankful'], fadeIn: 0.4, fadeOut: 0.6 },
   // Long idle only, with a cooldown: small self-care moves that keep a long-running display alive.
-  idleAction: { clips: ['Mixamo: Neck Stretching', 'Mixamo: Look Around', 'Mixamo: Arm Stretching'],
+  // "Look Around" was removed after the 10-minute live run: deep bend, head turned up to 62 deg, legs
+  // crossing and the tie flying off — too much for a character that is on screen all day.
+  idleAction: { clips: ['Mixamo: Neck Stretching', 'Mixamo: Arm Stretching'],
     fadeIn: 0.7, fadeOut: 0.9 },
   // Only on an explicit request (e.g. "zatancuj si"), never automatically.
   dance: { clips: ['Mixamo: Rumba Dancing', 'Mixamo: Snake Hip Hop Dance', 'Mixamo: Breakdance Uprock Var 2'],
@@ -49,7 +51,7 @@ export const REACTIONS = {
 /** Clips kept in the catalog for later stages, not chosen automatically in P1. */
 export const RESERVED = ['Mixamo: Walking', 'Mixamo: Female Start Walking', 'Mixamo: Female Stop Walking',
   'Mixamo: Laying Idle', 'Mixamo: Situp To Idle', 'Mixamo: Stand To Freehang', 'Mixamo: Waving',
-  'Mixamo: Standing Greeting (1)', 'Mixamo: Female Standing Pose'];
+  'Mixamo: Standing Greeting (1)', 'Mixamo: Female Standing Pose', 'Mixamo: Look Around'];
 
 /** Timing rules for idle behaviour (seconds). */
 export const IDLE_RULES = { firstActionAfter: 25, cooldown: 40 };

@@ -11,6 +11,7 @@ Stav: [x] hotovo, [ ] zbývá, [?] čeká na uživatele.
 
 ## E1 Prototypy
 - [x] P1 VRM postava – technicky hotovo (`docs/P1_REPORT.md`)
+- [x] P1 doladění animací, mimiky, mluvení a fyziky kravaty, živé testy (`docs/P1_ANIMATION_REPORT.md`)
 - [?] P1 vizuální schválení plynulosti naživo (uživatel)
 - [ ] P2 Vrstvy animace (gesta horní poloviny, aditivní prolínání, přechody bez skoků)
 - [ ] P3 Lip-sync wLipSync s českým profilem

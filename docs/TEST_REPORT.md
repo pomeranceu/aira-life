@@ -1,5 +1,13 @@
 # AIRA Next – test report
 
+## 2026-11-17 – P1 doladění animací (živé testy)
+
+Živě v okně Microsoft Edge 157 s viditelnou kartou, měření každého snímku, výsledky v
+`AIRA-Next-data/test-runs/`. Shrnutí a tabulky: `docs/P1_ANIMATION_REPORT.md`.
+- Scénáře `clips` (24 klipů), `situations`, `tie`, `faces`, `rapid`, `long` (10 min + 5 min ověření).
+- 227–240 snímků/s, p99 ≤ 6,1 ms; žádný únik paměti v 10 min.
+- `test_converted_vrm.py` po změnách kolideru a výrazů: 29/29 ok.
+
 ## 2026-11-17 – P1 VRM postava
 
 ### Automaticky
