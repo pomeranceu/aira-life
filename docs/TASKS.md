@@ -13,7 +13,9 @@ Stav: [x] hotovo, [ ] zbývá, [?] čeká na uživatele.
 - [x] P1 VRM postava – technicky hotovo (`docs/P1_REPORT.md`)
 - [x] P1 doladění animací, mimiky, mluvení a fyziky kravaty, živé testy (`docs/P1_ANIMATION_REPORT.md`)
 - [?] P1 vizuální schválení plynulosti naživo (uživatel)
-- [ ] P2 Vrstvy animace (gesta horní poloviny, aditivní prolínání, přechody bez skoků)
+- [x] P2 Vrstvy animace: gesta přes libovolný základ (maska/aditivní), katalog JSON + validátor, složka VRMA,
+  varianty klidu, gesta z textu a typu věty (`docs/P2_REPORT.md`)
+- [?] P2 schválení dvouminutové nahrávky (uživatel): `AIRA-Next-data/p2/p2-demo-2min.webm`
 - [ ] P3 Lip-sync wLipSync s českým profilem
 - [ ] P4 Overlay okno na Windows 11 (Electron)
 - [ ] P5 Jádro bez okna + protokol + mikrofon/AEC

@@ -1,5 +1,16 @@
 # AIRA Next – test report
 
+## 2026-11-17 – P2 vrstvy animace
+
+Vše ve viditelném okně Edge, podrobnosti v `docs/P2_REPORT.md`:
+- `demo` 125 s: 239,6 fps, p99 5,6 ms, kravata 0 mm, průniky rukou 0, skoky těla ≤ 3 hraniční snímky (≤ 4,7° za snímek).
+- `interrupt` 5 kol: průniky 0, zápěstí ≤ 35°, skoky 0–3 hraniční snímky za kolo.
+- `rapid` (regrese P1): 0 skoků, kravata 0 mm.
+- `cues` 11/11, `validate_catalog.py --self-test` ok, 46 kontaktních listů gest.
+- Video 124,5 s se zvukem 124,4 s (ověřeno přes `video-sheet.html`).
+
+Neověřeno: schválení vzhledu gest uživatelem (nahrávka); gesta se živou streamovanou řečí (P5).
+
 ## 2026-11-17 – P1 doladění animací (živé testy)
 
 Živě v okně Microsoft Edge 157 s viditelnou kartou, měření každého snímku, výsledky v

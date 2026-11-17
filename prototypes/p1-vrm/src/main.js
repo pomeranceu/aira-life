@@ -8,10 +8,13 @@ import { buildClips, completeClip, upperBodyClip } from './clips.js';
 import { loadMixamoClip } from './mixamo.js';
 import { startHarness } from './harness.js';
 import { Life, VISEMES, relaxedClip } from './life.js';
+import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { Director } from './director.js';
 import { SpeechPlayer } from './speech.js';
 import { TwistDriver } from './twist.js';
-import { EMOTIONS, STATES } from './catalog.js';
+import { Catalog, EMOTIONS, STATES } from './catalog.js';
+import { GestureLayer } from './gestures.js';
+import { parseCues } from './cues.js';
 
 const MODEL_URL = new URLSearchParams(location.search).get('model') ?? './models/esper-zero/esper-zero.vrm';
 const $ = (id) => document.getElementById(id);
@@ -151,11 +154,52 @@ const EMOTION_LABEL = { neutral: 'neutrální', happy: 'radost', sad: 'smutek', 
   confused: 'zmatení',
   surprised: 'překvapení', relaxed: 'klid', thinking: 'zamyšlení' };
 
-async function speak(name) {
-  state.director.setState('speaking');
+/** Plays a speech file; gestures come from `cueText` (reply text with [[action:...]] tags) or the file's text. */
+async function speak(name, cueText) {
+  // Sitting stays sitting while talking (mouth, head motion and gestures still run).
+  if (state.director.state !== 'sitting') state.director.setState('speaking');
   const item = await state.speech.play(name);
-  status(`Mluví: „${item.text}“ (${item.peaks} slabik / ${item.vowels} samohlásek)`);
-  return item;
+  const { cues } = parseCues(cueText ?? item.text);
+  state.director.speak(cues, item.buffer.duration);
+  status(`Mluví: „${item.text}“ · gesta: ${cues.map((c) => c.tag.split(':')[1]).join(', ')}`);
+  return { ...item, cues };
+}
+
+/** Resolves every catalog entry to a clip (null = additive keys, undefined = source missing). */
+async function resolveCatalog(catalog, vrm) {
+  try {
+    const files = await (await fetch(`${catalog.data.folders.vrma}index.json`)).json();
+    catalog.addFolderFiles(files);
+  } catch (err) {
+    console.warn('[p2] no VRMA folder listing', err);
+  }
+  const vrmaLoader = new GLTFLoader();
+  vrmaLoader.register((parser) => new VRMAnimationLoaderPlugin(parser));
+  for (const e of catalog.entries) {
+    const [kind, ...rest] = e.source.split(':');
+    const ref = rest.join(':');
+    if (kind === 'keys') e.clip = null;
+    else if (kind === 'pose') e.clip = ref === 'neutral' ? state.relaxed : relaxedClip(vrm, e.id, catalog.data.poses[ref]);
+    else if (kind === 'vrm') e.clip = findClip(ref);
+    else if (kind === 'mixamo') e.clip = findClip(`Mixamo: ${ref}`);
+    else if (kind === 'vrma') {
+      try {
+        const gltf = await vrmaLoader.loadAsync(`${catalog.data.folders.vrma}${encodeURIComponent(ref)}`);
+        e.clip = createVRMAnimationClip(gltf.userData.vrmAnimations[0], vrm);
+        e.clip.name = `VRMA: ${ref}`;
+      } catch (err) {
+        console.warn(`[p2] VRMA ${ref} failed`, err);
+      }
+    }
+    // Upper-body derivative of a full-body clip (legs from the neutral stance, listed bones calmed).
+    if (e.clip && e.upperBody) e.clip = upperBodyClip(e.clip, vrm, `${e.clip.name} (upper body)`, e.upperBody, state.relaxed);
+    if (e.clip && !state.clips.includes(e.clip) && e.clip !== state.relaxed) {
+      e.clip.userData.humanBones ??= new Set();
+      if (e.layer !== 'gesture') completeClip(e.clip, state.relaxed, vrm);
+      state.clips.push(e.clip);
+    }
+    if (e.clip === undefined) console.warn(`[p2] catalog entry ${e.id}: source ${e.source} not found`);
+  }
 }
 
 async function load() {
@@ -186,25 +230,26 @@ async function load() {
     console.warn('[p1] no Mixamo animations', err);
   }
   for (const clip of state.clips) completeClip(clip, state.relaxed, vrm);
-  // Calm, standing "thinking": the Mixamo clip's arms (hand to chin) with damped head/torso, neutral legs.
-  const thinking = findClip('Mixamo: Thinking');
-  if (thinking) {
-    state.clips.push(upperBodyClip(thinking, vrm, 'Thinking (upper body)',
-      { spine: 0.4, chest: 0.4, upperChest: 0.4, neck: 0.5, head: 0.5 }, state.relaxed));
-  }
+  state.catalog = await Catalog.load();
+  await resolveCatalog(state.catalog, vrm);
   state.mixer = new THREE.AnimationMixer(vrm.scene);
   state.life = new Life(vrm, camera);
-  state.director = new Director({ mixer: state.mixer, findClip, life: state.life, relaxed: state.relaxed });
+  state.gestures = new GestureLayer(vrm);
+  state.life.gestures = state.gestures;
+  state.director = new Director({ mixer: state.mixer, catalog: state.catalog, gestures: state.gestures, life: state.life });
   state.speech = new SpeechPlayer(state.life);
   state.twist = new TwistDriver(vrm);
-  state.speech.onEnd = () => state.director.setState('idle');
+  state.speech.onEnd = () => { if (state.director.state === 'speaking') state.director.setState('idle'); };
   state.loadMs = Math.round(performance.now() - t0);
 
   chips('states', STATES, (s) => { state.speech.stop(); state.director.setState(s); }, (s) => STATE_LABEL[s]);
   chips('emotions', EMOTIONS, (e) => state.director.react(e, Number($('intensity').value)), (e) => EMOTION_LABEL[e]);
-  chips('gestures', ['greeting', 'thanks', 'idleAction', 'dance'], (g) => state.director.gesture(g),
-    (g) => ({ greeting: 'pozdrav', thanks: 'poděkování', idleAction: 'protažení', dance: 'tanec' })[g]);
-  chips('speech', ['demo-cs', 'demo-cs-2', 'demo-cs-3'], (n) => speak(n), (n) => n.replace('demo-cs', 'věta'));
+  chips('gestures', state.catalog.tags.filter((t) => /^(action|sentence|idle|listen):/.test(t)), (g) => {
+    const id = state.director.gesture(g);
+    status(id ? `Gesto: ${id}` : `Gesto ${g}: teď nelze (žádná varianta pro tuto situaci)`);
+  }, (t) => t.split(':')[1]);
+  chips('speech', ['demo-cs', 'demo-cs-2', 'demo-cs-3', 'p2-question', 'p2-list', 'p2-negation', 'p2-unsure', 'p2-happy'],
+    (n) => speak(n), (n) => n.replace('demo-cs', 'věta').replace('p2-', ''));
   $('states').querySelector('[data-value=idle]').classList.add('active');
   $('emotions').querySelector('[data-value=neutral]').classList.add('active');
   $('intensity').oninput = (e) => { state.life.intensity = Number(e.target.value); };
@@ -272,6 +317,7 @@ function tick() {
   if (state.ready) step(dt);
   controls.update();
   renderer.render(scene, camera);
+  window.__afterRender?.(canvas); // screen recording copies the frame here (same task, buffer still valid)
   perf.cpu += performance.now() - c0;
   perf.frames += 1;
   const now = performance.now();
@@ -308,6 +354,15 @@ window.__p1 = {
   setState: (s) => state.director.setState(s),
   auto: (on) => { state.director.auto = on; },
   gesture: (g) => state.director.gesture(g),
+  perform: (tag) => state.director.perform(tag),
+  /** Diagnostics: switch the idle stance to a catalog entry now (normally rotates by itself). */
+  variant: (id) => {
+    state.director.idleVariant = state.catalog.get(id);
+    state.director.enterBase('idle');
+  },
+  get catalog() { return state.catalog; },
+  get gestures() { return state.gestures; },
+  parseCues,
   speak,
   frame,
   springMode,

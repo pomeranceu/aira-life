@@ -49,14 +49,20 @@ D:\AI\voice-envs\xtts\Scripts\python.exe test_converted_vrm.py
 | `tools/glb_io.py`, `tools/fbx_io.py`, `tools/fbx_shapes.py` | čtení/zápis GLB, čtení binárního FBX |
 | `tools/analyze_*.py`, `check_*.py`, `scan_fbx.py`, `face_bones.py`, `debug_mapping.py` | diagnostika použitá při zjištěních v P1_REPORT |
 | `src/main.js` | scéna, načtení, UI, měření, testovací háčky `window.__p1` |
-| `src/catalog.js` | které animace patří ke které situaci, gesta, reakce, pravidla nečinnosti |
+| `src/catalog.json` | katalog animací (P2): id, zdroj, vrstva, maska, smyčka, tagy, váha, cooldown, klíče gest |
+| `src/catalog.js` | načtení katalogu, výběr variant podle tagu (vážený round-robin + cooldown), pravidla časování |
+| `src/gestures.js` | vrstva gest přes libovolný základ: maskované (klip/VRMA) a aditivní (klíče ve stupních) |
+| `src/cues.js` | gesta z textu: značky `[[action:x]]` a typ věty (otázka, výčet, zápor, nejistota…) |
+| `tools/validate_catalog.py` | validátor katalogu (`--self-test`) |
+| `tools/make_vrma.py` | vlastní testovací VRMA (`cheer`) do `AIRA-Next-data/animations/vrma` |
+| `video-sheet.html` | kontrola nahraného WebM (délka, zvuk, kontaktní listy) bez ffmpeg |
 | `src/director.js` | stavový automat situací, vlastní prolínání vah, jednorázová gesta, sezení |
 | `src/life.js` | neutrální postoj, dýchání, postoj podle situace/emoce, pohled, mrkání, výrazy, ústa |
 | `src/speech.js` | přehrávání skutečné řeči a ústa podle obálky zvuku |
 | `src/twist.js` | kosti rotace předloktí (proti zkroucení zápěstí) |
 | `src/clips.js` | klipy VRM → normalizovaný rig; doplnění kostí; horní polovina těla |
 | `src/mixamo.js` | retarget Mixamo FBX → VRM, na místě |
-| `src/harness.js` | živé testy v reálném čase (`?test=clips|situations|tie|faces|rapid|long`) |
+| `src/harness.js` | živé testy v reálném čase (`?test=clips|situations|tie|faces|rapid|long|gestures|interrupt|cues|demo`) |
 | `tools/run_live_test.ps1` | spustí test ve viditelném okně Edge s dočasným profilem a počká na výsledky |
 | `tools/contact_sheet.py` | skládá snímky z testů do přehledů |
 | `tools/make_speech_demo.py` | ukázkové věty hlasem AIRY (Pocket TTS) do `AIRA-Next-data/speech` |

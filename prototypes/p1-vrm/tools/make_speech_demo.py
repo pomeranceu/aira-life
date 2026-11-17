@@ -4,6 +4,7 @@ Writes <data>/speech/<name>.wav and <name>.txt. Usage: python make_speech_demo.p
 """
 import json
 import os
+import re
 import sys
 import urllib.request
 import wave
@@ -11,15 +12,24 @@ import wave
 DATA = os.environ.get("AIRA_NEXT_DATA", r"D:\AI\AIRA-Next-data")
 
 
-def main(name="demo-cs", text="Ahoj, jsem Aira. Ráda tě vidím. Jak se dnes máš a co spolu podnikneme?"):
+def synth(text):
     body = json.dumps({"input": text, "voice": "aira-female-reference", "response_format": "pcm",
                        "language": "cs"}).encode("utf-8")
     req = urllib.request.Request("http://127.0.0.1:8766/v1/audio/speech", data=body,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=120) as resp:
-        rate = int(resp.headers.get("X-Audio-Sample-Rate", "24000"))
-        channels = int(resp.headers.get("X-Audio-Channels", "1"))
-        pcm = resp.read()
+        return (int(resp.headers.get("X-Audio-Sample-Rate", "24000")),
+                int(resp.headers.get("X-Audio-Channels", "1")), resp.read())
+
+
+def main(name="demo-cs", text="Ahoj, jsem Aira. Ráda tě vidím. Jak se dnes máš a co spolu podnikneme?"):
+    # One request per sentence (Pocket TTS sometimes ended a longer input after its first "?" or "!"),
+    # joined with 0.25 s of silence - the same way AIRA streams replies sentence by sentence.
+    pcm = b""
+    for sentence in re.findall(r"[^.!?]+[.!?]*", text):
+        if sentence.strip():
+            rate, channels, part = synth(sentence.strip())
+            pcm += part + b"\0\0" * channels * int(rate * 0.25)
     folder = os.path.join(DATA, "speech")
     os.makedirs(folder, exist_ok=True)
     with wave.open(os.path.join(folder, f"{name}.wav"), "wb") as w:

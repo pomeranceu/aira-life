@@ -38,7 +38,7 @@ for (const side of ['left', 'right']) {
 }
 
 /** The relaxed pose as a one-key clip, so the mixer cross-fades into it like into any other clip. */
-export function relaxedClip(vrm) {
+export function relaxedClip(vrm, name = 'Neutral', overrides = {}) {
   // Every humanoid bone gets a key (identity where RELAXED says nothing): with full coverage the mixer
   // always has a target for each bone, so no bone is ever handed over to code without a cross-fade.
   const tracks = [];
@@ -46,7 +46,7 @@ export function relaxedClip(vrm) {
   for (const bone of Object.keys(vrm.humanoid.humanBones)) {
     const node = vrm.humanoid.getNormalizedBoneNode(bone);
     if (!node || bone === 'leftEye' || bone === 'rightEye') continue; // eyes belong to look-at
-    const e = RELAXED[bone] ?? [0, 0, 0];
+    const e = overrides[bone] ?? RELAXED[bone] ?? [0, 0, 0];
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(e[0]), deg(e[1]), deg(e[2])));
     tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.quaternion`, [0], q.toArray()));
     bones.add(bone);
@@ -54,7 +54,7 @@ export function relaxedClip(vrm) {
   // Hips height of the rest pose, horizontally centred like the in-place Mixamo clips.
   const hips = vrm.humanoid.getNormalizedBoneNode('hips');
   tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, [0], [0, hips.position.y, 0]));
-  const clip = new THREE.AnimationClip('Neutral', 1, tracks);
+  const clip = new THREE.AnimationClip(name, 1, tracks);
   clip.userData = { humanBones: bones };
   return clip;
 }
@@ -195,6 +195,12 @@ export class Life {
       o[0] += x; o[1] += y; o[2] += z;
       offsets.set(bone, o);
     };
+
+    // 1b. Gesture layer (P2): override gestures blend over the start rotations, additive ones rotate them.
+    if (this.gestures) {
+      this.gestures.update(dt);
+      this.gestures.apply(start);
+    }
 
     // 2. Breathing and micro motion: slow, small, never large enough to read as "moving".
     if (this.breath) {

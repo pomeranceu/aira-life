@@ -82,12 +82,29 @@ export class SpeechPlayer {
     const gain = this.ctx.createGain();
     gain.gain.value = new URLSearchParams(location.search).get('mute') === '1' ? 0 : 1;
     src.connect(gain).connect(this.ctx.destination);
+    if (this.tap) src.connect(this.tap); // recording: full volume even when the speakers are muted
     src.onended = () => {
       if (this.current?.src === src) this.finish();
     };
     src.start();
     this.current = { item, src, start: this.ctx.currentTime };
     return item;
+  }
+
+  /** Audio stream of everything spoken from now on (for screen recordings). */
+  recordStream() {
+    this.ctx ??= new AudioContext();
+    if (!this.tap) {
+      this.tap = this.ctx.createMediaStreamDestination();
+      // Continuous silence: without samples between sentences the WebM muxer squeezed the timeline
+      // (a 128 s run came out as an 84 s video with 35 s of audio).
+      const silence = this.ctx.createConstantSource();
+      silence.offset.value = 0;
+      silence.connect(this.tap);
+      silence.start();
+      this.ctx.resume();
+    }
+    return this.tap.stream;
   }
 
   stop() {

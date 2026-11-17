@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- Test tool: contact sheets + audio check of a recorded WebM (no ffmpeg needed).
+     /video-sheet.html?run=<test-run folder>&file=p2-demo.webm&every=4
+     -> test-runs/<run>-check/video-sheet-N.jpg and video-check.json -->
+<html lang="cs">
+<head><meta charset="utf-8"><title>video sheet</title></head>
+<body style="background:#111;color:#ddd;font:14px sans-serif">
+<video id="v" muted playsinline style="width:640px"></video>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const run = q.get('run');
+const src = `/test-runs/${run}/${q.get('file') ?? 'p2-demo.webm'}`;
+const every = Number(q.get('every') ?? 4);
+const v = document.getElementById('v');
+const post = (name, body) => fetch(`/p1-log/${run}-check/${name}`, { method: 'POST', body });
+const seek = (t) => new Promise((r) => { v.onseeked = r; v.currentTime = t; });
+
+const bytes = await (await fetch(src)).arrayBuffer();
+v.src = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }));
+await new Promise((r) => { v.onloadedmetadata = r; });
+// MediaRecorder files carry no duration: seeking far forward makes the browser scan for it.
+await seek(1e7);
+const duration = v.duration;
+// Audio: decode the whole file and measure loudness per second.
+const audio = await new AudioContext().decodeAudioData(bytes.slice(0));
+const ch = audio.getChannelData(0);
+const loud = [];
+for (let s = 0; s < Math.floor(audio.duration); s += 1) {
+  let sum = 0;
+  for (let i = s * audio.sampleRate; i < (s + 1) * audio.sampleRate; i += 1) sum += ch[i] * ch[i];
+  loud.push(+Math.sqrt(sum / audio.sampleRate).toFixed(3));
+}
+const times = [];
+for (let t = 1; t < duration; t += every) times.push(t);
+const cols = 6;
+const w = 320;
+const h = Math.round((w * v.videoHeight) / v.videoWidth);
+const perSheet = 36;
+for (let k = 0; k < times.length; k += perSheet) {
+  const part = times.slice(k, k + perSheet);
+  const c = document.createElement('canvas');
+  c.width = w * cols;
+  c.height = h * Math.ceil(part.length / cols);
+  const g = c.getContext('2d');
+  for (const [i, t] of part.entries()) {
+    await seek(t);
+    g.drawImage(v, (i % cols) * w, Math.floor(i / cols) * h, w, h);
+  }
+  await post(`video-sheet-${k / perSheet}.jpg`, c.toDataURL('image/jpeg', 0.85));
+}
+await post('video-check.json', JSON.stringify({ duration, width: v.videoWidth, height: v.videoHeight,
+  audioSeconds: audio.duration, secondsWithSpeech: loud.filter((x) => x > 0.01).length, loudnessPerSecond: loud }));
+await post('results.json', JSON.stringify({ ok: true }));
+document.title = 'DONE';
+</script>
+</body>
+</html>

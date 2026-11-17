@@ -1,58 +1,80 @@
-// Which body animation is used in which situation. Selection is by situation and context (timers,
-// what happened before), never random. Each list is used in order (round-robin) so variants rotate.
-//
-// Clip names: "Original_*" = the game's own clips baked into the VRM, "Mixamo: *" = FBX retargeted at
-// runtime, "" = the relaxed procedural pose.
+// Animation catalog (P2). The data lives in catalog.json (id, source, layer, mask, loop, tags, weight,
+// cooldown); this module loads it, resolves sources to clips and picks variants. Selection is by tag and
+// context, never random: candidates that are usable here and not cooling down are taken in weighted
+// round-robin order (least used relative to weight first), so variants rotate and nothing repeats in a row.
+// The catalog is checked by tools/validate_catalog.py (schema, bones, files).
 
 export const STATES = ['idle', 'listening', 'thinking', 'speaking', 'relaxed', 'sitting'];
 export const EMOTIONS = ['neutral', 'happy', 'sad', 'angry', 'disgust', 'confused', 'surprised', 'relaxed', 'thinking'];
 
-/** Base loop per state. `fadeIn` is the cross-fade into this state's clip. */
-export const BASE = {
-  // Stable neutral stance ('' = the procedural "Neutral" pose); all small motion comes from the
-  // procedural layer. The Mixamo "Female Standing Pose" is a turned fashion pose, unusable as neutral.
-  idle: { clips: [''], fadeIn: 0.8 },
-  listening: { clips: [''], fadeIn: 0.6 },
-  // Upper body of Mixamo "Thinking" (hand to chin), head/torso damped; the full clip turns and crosses legs.
-  thinking: { clips: ['Thinking (upper body)'], fadeIn: 0.7 },
-  speaking: { clips: [''], fadeIn: 0.6 },
-  // The game's own idle: hand on hip, weight on one leg.
-  relaxed: { clips: ['Original_Idle'], fadeIn: 1.0 },
-  // Enter once and hold the last frame; leave through `exit`.
-  sitting: { enter: 'Mixamo: Sitting down', exit: 'Mixamo: Sit To Stand', fadeIn: 0.6 },
-};
-
-/** One-shot gestures: played once over the base, then the base comes back. */
-export const ONE_SHOTS = {
-  greeting: { clips: ['Mixamo: Standing Greeting', 'Original_Greeting'], fadeIn: 0.4, fadeOut: 0.6 },
-  thanks: { clips: ['Mixamo: Thankful'], fadeIn: 0.4, fadeOut: 0.6 },
-  // Long idle only, with a cooldown: small self-care moves that keep a long-running display alive.
-  // "Look Around" was removed after the 10-minute live run: deep bend, head turned up to 62 deg, legs
-  // crossing and the tie flying off — too much for a character that is on screen all day.
-  idleAction: { clips: ['Mixamo: Neck Stretching', 'Mixamo: Arm Stretching'],
-    fadeIn: 0.7, fadeOut: 0.9 },
-  // Only on an explicit request (e.g. "zatancuj si"), never automatically.
-  dance: { clips: ['Mixamo: Rumba Dancing', 'Mixamo: Snake Hip Hop Dance', 'Mixamo: Breakdance Uprock Var 2'],
-    fadeIn: 0.5, fadeOut: 0.8 },
-};
-
-/** Emotion reactions: face expression + posture (procedural) + optional gesture. */
+/** Emotion reactions: face expression + posture (procedural); `tag` = optional gesture tag. */
 export const REACTIONS = {
-  happy: { expression: 'happy', gesture: null },
-  sad: { expression: 'sad', gesture: null },
-  angry: { expression: 'angry', gesture: null },
-  disgust: { expression: 'disgust', gesture: null },
-  confused: { expression: 'confused', gesture: null },
-  surprised: { expression: 'surprised', gesture: null },
-  relaxed: { expression: 'relaxed', gesture: null },
-  thinking: { expression: 'thinking', gesture: null },
-  neutral: { expression: null, gesture: null },
+  happy: { expression: 'happy' },
+  sad: { expression: 'sad' },
+  angry: { expression: 'angry' },
+  disgust: { expression: 'disgust' },
+  confused: { expression: 'confused' },
+  surprised: { expression: 'surprised' },
+  relaxed: { expression: 'relaxed' },
+  thinking: { expression: 'thinking' },
+  neutral: { expression: null },
 };
 
-/** Clips kept in the catalog for later stages, not chosen automatically in P1. */
-export const RESERVED = ['Mixamo: Walking', 'Mixamo: Female Start Walking', 'Mixamo: Female Stop Walking',
-  'Mixamo: Laying Idle', 'Mixamo: Situp To Idle', 'Mixamo: Stand To Freehang', 'Mixamo: Waving',
-  'Mixamo: Standing Greeting (1)', 'Mixamo: Female Standing Pose', 'Mixamo: Look Around'];
+/** Timing rules (seconds). Deterministic cycles instead of random intervals. */
+export const RULES = {
+  idleActionAfter: 25, idleActionCooldown: 40, // stretching only after a long idle
+  idleVariantEvery: [32, 41, 36], // stance changes while idle
+  backchannelEvery: [6, 8.5, 5.5, 7.5], // small nods while listening
+  sentenceGap: 2.5, // minimum time between two sentence gestures while speaking
+};
 
-/** Timing rules for idle behaviour (seconds). */
-export const IDLE_RULES = { firstActionAfter: 25, cooldown: 40 };
+/** Old P1 gesture names -> tags. */
+export const GESTURE_ALIASES = { greeting: 'action:greet', thanks: 'action:thanks', idleAction: 'idle:action',
+  dance: 'action:dance', wave: 'action:wave' };
+
+export class Catalog {
+  constructor(data) {
+    this.data = data;
+    this.entries = data.animations;
+    this.uses = new Map();
+    this.lastUsed = new Map();
+    for (const e of this.entries) e.maskSpec = data.masks[e.mask] ?? null;
+  }
+
+  static async load(url = './src/catalog.json') {
+    return new Catalog(await (await fetch(url)).json());
+  }
+
+  get(id) { return this.entries.find((e) => e.id === id); }
+
+  byTag(tag) { return this.entries.filter((e) => e.tags.includes(tag)); }
+
+  get tags() { return [...new Set(this.entries.flatMap((e) => e.tags))].sort(); }
+
+  /**
+   * Adds files found in the VRMA folder that the catalog does not mention: each becomes an upper-body
+   * gesture tagged `action:<file name>` and `custom`, so a dropped-in file works without code changes.
+   */
+  addFolderFiles(files) {
+    const known = new Set(this.entries.map((e) => e.source));
+    for (const file of files) {
+      if (known.has(`vrma:${file}`)) continue;
+      const name = file.replace(/\.vrma$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      this.entries.push({ id: `vrma-${name}`, source: `vrma:${file}`, layer: 'gesture', mask: 'upperBody',
+        maskSpec: this.data.masks.upperBody, loop: false, weight: 1, cooldown: 5, fadeIn: 0.4, fadeOut: 0.6,
+        tags: [`action:${name}`, 'custom'], auto: true });
+    }
+  }
+
+  /** Variant for `tag` usable here and not cooling down (or null). Marks it used. */
+  pick(tag, now, usable = () => true, { ignoreCooldown = false } = {}) {
+    const ready = this.byTag(tag).filter((e) => e.clip !== undefined && usable(e)
+      && (ignoreCooldown || now - (this.lastUsed.get(e.id) ?? -Infinity) >= (e.cooldown ?? 0)));
+    if (!ready.length) return null;
+    const score = (e) => (this.uses.get(e.id) ?? 0) / (e.weight ?? 1);
+    const best = ready.reduce((a, b) => (score(b) < score(a) ? b : a));
+    this.uses.set(best.id, (this.uses.get(best.id) ?? 0) + 1);
+    this.lastUsed.set(best.id, now);
+    return best;
+  }
+}

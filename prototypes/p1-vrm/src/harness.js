@@ -8,10 +8,50 @@ const params = new URLSearchParams(location.search);
 const RUN = `${params.get('test')}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
 const deg = THREE.MathUtils.radToDeg;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const canvas = () => document.getElementById('stage');
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
 async function upload(name, body) {
   await fetch(`/p1-log/${RUN}/${name}`, { method: 'POST', body });
+}
+
+/**
+ * Contact sheet of one gesture, stepped deterministically (p1.advance) and uploaded as one JPEG:
+ * `setup()` puts the body into its situation, `go()` starts the gesture, frames at `times` (s).
+ */
+export async function sheet(p1, run, label, setup, go, { times, view = 'bust', cols = 6 } = {}) {
+  p1.auto(false);
+  p1.look('camera');
+  setup();
+  p1.advance(150);
+  go();
+  const imgs = [];
+  let t = 0;
+  for (const tt of times) {
+    p1.advance(Math.round((tt - t) * 60));
+    t = tt;
+    p1.frame(view);
+    p1.advance(1, 0);
+    const im = new Image();
+    im.src = p1.capture();
+    await im.decode();
+    imgs.push(im);
+  }
+  const w = 320;
+  const h = Math.round((w * imgs[0].height) / imgs[0].width);
+  const c = document.createElement('canvas');
+  c.width = w * Math.min(cols, imgs.length);
+  c.height = h * Math.ceil(imgs.length / cols);
+  const g = c.getContext('2d');
+  g.font = '15px sans-serif';
+  imgs.forEach((im, i) => {
+    const x = (i % cols) * w;
+    const y = Math.floor(i / cols) * h;
+    g.drawImage(im, x, y, w, h);
+    g.fillStyle = '#fff';
+    g.fillText(`${label}  t=${times[i].toFixed(2)} s`, x + 6, y + 18);
+  });
+  await fetch(`/p1-log/${run}/${label}.jpg`, { method: 'POST', body: c.toDataURL('image/jpeg', 0.85) });
 }
 
 /** Per-frame checks on the posed skeleton: penetration of limbs, extreme joint angles, snaps. */
@@ -44,7 +84,7 @@ class Probe {
     this.frames = 0;
     this.frameMs = [];
     this.flags = { handInTorso: 0, handInHead: 0, forearmInTorso: 0, thighsOverlap: 0, headTurn: 0, torsoTwist: 0,
-      wristTwist: 0, snap: 0, tieInside: 0, tieFloating: 0, skirtInThigh: 0 };
+      wristTwist: 0, snap: 0, fingerSnap: 0, tieInside: 0, tieFloating: 0, skirtInThigh: 0 };
     this.max = { skirtDepthMm: 0, headTurnDeg: 0, torsoTwistDeg: 0, wristTwistDeg: 0, snapDegPerS: 0, snapBone: '',
       tiePenetrationMm: 0, tieGapMm: 0 };
   }
@@ -165,6 +205,13 @@ class Probe {
         const p = this.prev.get(name);
         if (p) {
           const speed = deg(p.angleTo(q)) / dt;
+          // Fingers are counted apart: Mixamo clips curl them fast on purpose (900-1300 deg/s in the
+          // Thankful/Sit To Stand/Thinking sources), which is not a blending jump.
+          if (/Thumb|Index|Middle|Ring|Little/.test(name)) {
+            if (speed > 900) this.flags.fingerSnap += 1;
+            this.prev.set(name, q);
+            continue;
+          }
           if (speed > this.max.snapDegPerS) { this.max.snapDegPerS = speed; this.max.snapBone = name; }
           if (speed > 900) {
             this.flags.snap += 1;
@@ -424,6 +471,148 @@ async function run(p1) {
         ...probe.summary() });
       probe.reset();
     }
+  } else if (kind === 'gestures') {
+    // Every gesture of the catalog (or ?only=id,id) as a contact sheet, standing and - for the layered
+    // ones - sitting and thinking too (gestures over a different base).
+    active = false;
+    const only = params.get('only')?.split(',');
+    const situations = (params.get('in') ?? 'idle,sitting,thinking').split(',');
+    for (const e of p1.catalog.entries) {
+      if (e.layer === 'base' || (only && !only.includes(e.id)) || e.tags.includes('sit:exit')) continue;
+      const dur = e.range ? e.range[1] - e.range[0] : e.clip ? e.clip.duration : Math.max(...Object.values(e.keys).map((k) => k.at(-1)[0]));
+      const times = Array.from({ length: 6 }, (_, i) => +((dur * (i + 0.5)) / 6).toFixed(2));
+      for (const s of e.layer === 'body' ? ['idle'] : situations) {
+        const view = e.tags.some((t) => /nod|shake|tilt|question|affirm|negation/.test(t)) ? 'face' : 'bust';
+        await sheet(p1, RUN, `${e.id}-${s}`, () => { p1.setState(s); p1.advance(s === 'sitting' ? 300 : 60); },
+          () => p1.director.run(e),
+          { times, view });
+        results.items.push({ id: e.id, situation: s, durationS: +dur.toFixed(2) });
+      }
+    }
+  } else if (kind === 'cues') {
+    // Sentence typing and [[action:...]] tags (pure text logic).
+    const cases = [
+      ['Jak se dnes máš?', 'sentence:question'], ['To opravdu nevím.', 'sentence:unsure'],
+      ['Ne, tohle bych nedělala.', 'sentence:negation'], ['Jasně, udělám to.', 'sentence:affirm'],
+      ['Nejdřív to rozvrhneme, potom připravíme podklady.', 'sentence:list'],
+      ['Koupíme mléko, chleba, máslo a sýr.', 'sentence:list'], ['Povedlo se!', 'sentence:exclaim'],
+      ['Dnes je hezky.', 'sentence:statement'], ['Nevěřím, že to vyšlo.', 'sentence:statement'],
+      ['Ahoj! [[action:wave]] Rád tě vidím.', 'action:wave'],
+    ];
+    for (const [text, want] of cases) {
+      const got = p1.parseCues(text).cues[0]?.tag;
+      results.items.push({ text, want, got, ok: got === want });
+    }
+    const multi = p1.parseCues('Jupí, povedlo se! [[action:celebrate]] Děkuju ti. [[action:thanks]] Jak se máš?');
+    results.items.push({ text: 'multi', got: multi.cues.map((c) => `${c.tag}@${c.at.toFixed(2)}`), clean: multi.text,
+      ok: multi.cues.map((c) => c.tag).join() === 'action:celebrate,action:thanks,sentence:question' && !multi.text.includes('[[') });
+    results.ok = results.items.every((x) => x.ok);
+  } else if (kind === 'interrupt') {
+    // Gestures interrupting each other, body one-shots and state changes in the middle of gestures.
+    p1.auto(false);
+    p1.frame('bust');
+    const seq = [[0, 'action:wave'], [700, 'action:explain'], [1500, 'action:nod'], [2100, 'action:shrug'],
+      [3000, 'action:shake'], [3400, 'action:thanks'], [4200, 'action:celebrate'], [4600, 'state:sitting'],
+      [5200, 'action:wave'], [6000, 'action:explain'], [6500, 'action:shrug'], [9500, 'state:idle'],
+      [10200, 'action:explain'], [10500, 'state:thinking'], [11000, 'action:shrug'], [12500, 'state:idle']];
+    for (let round = 0; round < 5; round += 1) {
+      p1.setState('idle');
+      await sleep(1500);
+      probe.reset();
+      const start = performance.now();
+      for (const [ms, what] of seq) {
+        await sleep(Math.max(0, start + ms - performance.now()));
+        if (what.startsWith('state:')) p1.setState(what.slice(6));
+        else p1.gesture(what);
+      }
+      await sleep(2500);
+      results.items.push({ round, ...probe.summary() });
+    }
+  } else if (kind === 'demo') {
+    // The 2-minute P2 recording: canvas + speech audio as WebM, with captions; probe over the whole run.
+    const W = canvas().width;
+    const H = canvas().height;
+    const out = document.createElement('canvas');
+    out.width = W;
+    out.height = H;
+    const g = out.getContext('2d');
+    let caption = '';
+    const t0 = performance.now();
+    window.__afterRender = (src) => {
+      // The WebGL canvas is transparent (for the future overlay), so each frame starts from a backdrop.
+      g.fillStyle = '#26282e';
+      g.fillRect(0, 0, W, H);
+      g.drawImage(src, 0, 0, W, H);
+      const d = p1.director;
+      const gest = p1.gestures.active.filter((x) => !x.release).map((x) => x.entry.id).join(', ') || '-';
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      g.fillRect(0, H - 74, W, 74);
+      g.fillStyle = '#fff';
+      g.font = '600 24px Segoe UI, sans-serif';
+      g.fillText(caption, 18, H - 42);
+      g.font = '17px Consolas, monospace';
+      g.fillStyle = '#bcd';
+      g.fillText(`${((performance.now() - t0) / 1000).toFixed(1).padStart(5)} s  stav: ${d.state}  základ: ${d.current?.clip.name}  gesto: ${gest}`, 18, H - 14);
+    };
+    const stream = out.captureStream(30);
+    for (const track of p1.speech.recordStream().getAudioTracks()) stream.addTrack(track);
+    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5e6 });
+    const chunks = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    const stopped = new Promise((r) => { rec.onstop = r; });
+    const at = (s, text, view, action) => ({ s, text, view, action });
+    const script = [
+      at(6, 'Klid: neutrální postoj, dýchání, mrkání, pohled', 'full', () => p1.setState('idle')),
+      at(5, 'Pozdrav (vestoje celé tělo)', 'full', () => p1.gesture('action:greet')),
+      at(6, 'Varianta klidu: váha na levé noze', 'full', () => p1.variant('stance-weight-left')),
+      at(6, 'Varianta klidu: ruce sepnuté vpředu', 'full', () => p1.variant('stance-hands-front')),
+      at(6, 'Varianta klidu: ruka v bok', 'full', () => p1.variant('hand-on-hip')),
+      at(8, 'Poslouchá: drobná přikývnutí', 'bust', () => { p1.variant('neutral'); p1.setState('listening'); }),
+      at(6, 'Přemýšlí', 'bust', () => p1.setState('thinking')),
+      at(5.5, 'Mluví – otázka: náklon hlavy', 'bust', () => p1.speak('p2-question')),
+      at(9.5, 'Mluví – výčet: gesto rukou', 'bust', () => p1.speak('p2-list')),
+      at(5.5, 'Mluví – zápor: zavrtění hlavou', 'bust', () => p1.speak('p2-negation')),
+      at(4.5, 'Mluví – nejistota: pokrčení rameny', 'bust', () => p1.speak('p2-unsure')),
+      at(5, 'Značky [[action:celebrate]] a [[action:thanks]] + radost', 'bust', () => { p1.emotion('happy');
+        p1.speak('p2-happy', 'Jupí, povedlo se! [[action:celebrate]] Děkuju ti moc za pomoc. [[action:thanks]]'); }),
+      at(7, 'Sedá si', 'full', () => { p1.emotion('neutral'); p1.setState('sitting'); }),
+      at(5, 'Vsedě: pozdrav = mávnutí (jen horní polovina)', 'bust', () => p1.gesture('action:greet')),
+      at(5.5, 'Vsedě: otázka', 'bust', () => p1.speak('p2-question')),
+      at(4, 'Vsedě: poděkování rukou', 'bust', () => p1.gesture('action:thanks')),
+      at(5, 'Vstává', 'full', () => { p1.setState('idle'); setTimeout(() => p1.frame('full'), 2600); }),
+      at(6, 'Přerušování gest bez skoků', 'bust', () => {
+        p1.gesture('action:wave');
+        setTimeout(() => p1.gesture('action:explain'), 700);
+        setTimeout(() => p1.gesture('action:nod'), 1500);
+        setTimeout(() => p1.gesture('action:shrug'), 2100);
+        setTimeout(() => p1.gesture('action:shake'), 3000);
+      }),
+      at(7, 'Odpočívá + mluví (oznamovací věty)', 'full', () => { p1.setState('relaxed'); setTimeout(() => p1.speak('demo-cs-2'), 1200); }),
+      at(4, 'Vlastní VRMA ze složky: cheer', 'full', () => { p1.setState('idle'); p1.gesture('action:celebrate'); }),
+      at(4, 'Soubor hands-up.vrma jen vložený do složky (bez kódu, bez katalogu)', 'full', () => p1.gesture('action:hands-up')),
+      at(4, 'Zpět do klidu', 'full', () => p1.setState('idle')),
+    ];
+    p1.auto(true);
+    p1.look('camera');
+    rec.start(1000);
+    probe.reset();
+    for (const step of script) {
+      caption = step.text;
+      p1.frame(step.view);
+      step.action();
+      await sleep(step.s * 1000);
+      results.items.push({ step: step.text, t: +((performance.now() - t0) / 1000).toFixed(1),
+        gestures: p1.gestures.log.splice(0).map((x) => x.id) });
+    }
+    rec.stop();
+    await stopped;
+    window.__afterRender = null;
+    results.summary = probe.summary();
+    results.mime = mime;
+    const blob = new Blob(chunks, { type: 'video/webm' });
+    results.videoMB = +(blob.size / 1e6).toFixed(1);
+    await upload('p2-demo.webm', blob);
   } else if (kind === 'long') {
     const minutes = Number(params.get('minutes') ?? 10);
     for (let m = 0; m < minutes * 6; m += 1) {

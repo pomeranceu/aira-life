@@ -4,6 +4,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Query,
     [int]$TimeoutSec = 600,
+    [string]$Page = '',
     [string]$Data = 'D:\AI\AIRA-Next-data'
 )
 $ErrorActionPreference = 'Stop'
@@ -15,7 +16,7 @@ if (Test-Path $profile) { Remove-Item -Recurse -Force $profile -ErrorAction Sile
 $runs = Join-Path $Data 'test-runs'
 New-Item -ItemType Directory -Force $runs | Out-Null
 $before = @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | ForEach-Object Name)
-$url = "http://127.0.0.1:5173/?" + ($Query -replace ' ', '%20')
+$url = "http://127.0.0.1:5173/$($Page)?" + ($Query -replace ' ', '%20')
 $proc = Start-Process $edge -PassThru -ArgumentList @(
     "--user-data-dir=$profile", '--no-first-run', '--no-default-browser-check', '--new-window',
     '--hide-crash-restore-bubble', '--disable-session-crashed-bubble', '--restore-last-session=false',

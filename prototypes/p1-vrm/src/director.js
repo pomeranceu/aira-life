@@ -1,32 +1,33 @@
-// Situation-based animation control: one body clip at a time (plus a cross-fade), chosen by state and
-// context. Emotions change face and posture; gestures are one-shots that return to the state's base.
+// Situation-based animation control. The body plays one base clip at a time (plus a cross-fade), chosen
+// from the catalog by state and context; full-body one-shots ('body' layer) return to the base when done.
+// Upper-body and additive gestures run on the gesture layer over any base, also while sitting.
+// Emotions change face and posture.
 import * as THREE from 'three';
-import { BASE, IDLE_RULES, ONE_SHOTS, REACTIONS } from './catalog.js';
+import { GESTURE_ALIASES, REACTIONS, RULES } from './catalog.js';
 
 export class Director {
-  constructor({ mixer, findClip, life, relaxed }) {
+  constructor({ mixer, catalog, gestures, life }) {
     this.mixer = mixer;
-    this.findClip = findClip;
+    this.catalog = catalog;
+    this.gestures = gestures;
     this.life = life;
-    this.relaxed = relaxed;
     this.state = null;
-    this.current = null; // { action, clip }
+    this.current = null; // { action, clip, entry }
     this.oneShot = null; // { action, kind, fadeOut }
-    this.pendingState = null;
-    this.rotation = new Map();
     this.fades = new Map(); // action -> { weight, from, to, t, dur }
+    this.time = 0;
     this.idleTime = 0;
     this.sinceAction = 0;
+    this.idleVariant = null;
+    this.variantTimer = 0;
+    this.variantCount = 0;
+    this.backTimer = 0;
+    this.backCount = 0;
+    this.cues = [];
+    this.cueClock = 0;
+    this.lastSentenceGesture = -Infinity;
     this.log = [];
     mixer.addEventListener('finished', (e) => this.onFinished(e.action));
-  }
-
-  pick(key, clips) {
-    const usable = clips.filter((c) => this.findClip(c));
-    if (!usable.length) return null;
-    const i = this.rotation.get(key) ?? 0;
-    this.rotation.set(key, i + 1);
-    return this.findClip(usable[i % usable.length]);
   }
 
   /**
@@ -58,9 +59,14 @@ export class Director {
     this.life.setClipBones(bones);
     clearTimeout(this.bonesTimer);
     this.bonesTimer = setTimeout(() => this.life.setClipBones(clip.userData.humanBones), (fade + 0.1) * 1000);
-    this.log.push({ t: performance.now(), clip: clip.name });
+    this.log.push({ t: +(performance.now() / 1000).toFixed(2), clip: clip.name });
     return action;
   }
+
+  pick(tag, usable, opts) { return this.catalog.pick(tag, this.time, usable, opts); }
+
+  /** Standing and not busy standing up: full-body one-shots are authored standing. */
+  get standing() { return this.state !== 'sitting' && this.oneShot?.kind !== 'sitExit'; }
 
   setState(state) {
     if (state === this.state && !this.pendingState) return;
@@ -68,11 +74,14 @@ export class Director {
     this.state = state;
     this.life.setActivity(state);
     this.idleTime = 0;
+    this.variantTimer = 0;
+    this.backTimer = 0;
+    if (state !== 'speaking') this.cues = [];
     if (this.oneShot) this.oneShot = null;
     if (leavingSit) {
-      const exit = this.findClip(BASE.sitting.exit);
+      const exit = this.pick('sit:exit', () => true, { ignoreCooldown: true });
       if (exit) {
-        this.oneShot = { action: this.play(exit, { fade: 0.5, once: true }), kind: 'sitExit', fadeOut: 0.7 };
+        this.oneShot = { action: this.play(exit.clip, { fade: exit.fadeIn, once: true }), kind: 'sitExit', fadeOut: exit.fadeOut };
         return;
       }
     }
@@ -80,38 +89,64 @@ export class Director {
   }
 
   enterBase(state, fade) {
-    const spec = BASE[state];
+    const any = () => true;
     if (state === 'sitting') {
-      const enter = this.findClip(spec.enter);
-      if (enter) this.play(enter, { fade: fade ?? spec.fadeIn, once: true });
+      const enter = this.pick('sit:enter', any, { ignoreCooldown: true });
+      if (enter) this.play(enter.clip, { fade: fade ?? enter.fadeIn, once: true });
       return;
     }
-    const clip = this.pick(`base:${state}`, spec.clips) ?? this.relaxed;
-    this.play(clip, { fade: fade ?? spec.fadeIn });
+    // Idle keeps its current stance variant; the other states pick their base from the catalog.
+    const entry = (state === 'idle' && this.idleVariant) || this.pick(`state:${state}`, any, { ignoreCooldown: true })
+      || this.catalog.get('neutral');
+    this.play(entry.clip, { fade: fade ?? entry.fadeIn });
+    this.current.entry = entry;
   }
 
-  /** Emotion reaction: face + posture; an optional gesture plays once. */
+  /** Emotion reaction: face + posture; an optional gesture tag. */
   react(emotion, intensity = 0.8) {
     const r = REACTIONS[emotion] ?? REACTIONS.neutral;
     this.life.setEmotion(r.expression ?? 'neutral', intensity);
-    if (r.gesture) this.gesture(r.gesture);
+    if (r.tag) this.perform(r.tag);
   }
 
-  gesture(kind) {
-    if (this.state === 'sitting') return false; // gestures are authored standing
-    const spec = ONE_SHOTS[kind];
-    const clip = spec && this.pick(`shot:${kind}`, spec.clips);
-    if (!clip) return false;
-    this.oneShot = { action: this.play(clip, { fade: spec.fadeIn, once: true }), kind, fadeOut: spec.fadeOut };
+  /**
+   * Plays a gesture for `tag` (e.g. 'action:wave', 'sentence:question'). Full-body variants only while
+   * standing; elsewhere an upper-body or additive variant of the same tag is used. Returns the entry id.
+   */
+  perform(tag, { force = false } = {}) {
+    const key = GESTURE_ALIASES[tag] ?? tag;
+    const usable = (e) => e.layer !== 'base' && (e.layer !== 'body' || (this.standing && this.state !== 'thinking'))
+      && !(e.layer === 'gesture' && this.oneShot);
+    const e = this.pick(key, usable, { ignoreCooldown: force });
+    return e ? this.run(e) : null;
+  }
+
+  /** Plays one catalog entry (gesture, additive or full-body one-shot). Returns its id. */
+  run(e) {
+    if (e.layer === 'body') {
+      this.gestures.stopAll();
+      this.oneShot = { action: this.play(e.clip, { fade: e.fadeIn, once: true }), kind: e.id, fadeOut: e.fadeOut };
+    } else {
+      this.gestures.play(e, e.clip);
+    }
     this.sinceAction = 0;
-    return true;
+    return e.id;
+  }
+
+  /** Explicit request (UI, user command): ignores cooldowns. */
+  gesture(kind) { return this.perform(kind, { force: true }); }
+
+  /** Gesture cues for the speech that starts now: [{ tag, at (0..1), source }] over `duration` seconds. */
+  speak(cues, duration) {
+    this.cues = cues.map((c) => ({ ...c, t: c.at * duration }));
+    this.cueClock = 0;
   }
 
   onFinished(action) {
     if (!this.oneShot || this.oneShot.action !== action) return;
-    const { fadeOut, kind } = this.oneShot;
+    const { fadeOut } = this.oneShot;
     this.oneShot = null;
-    this.enterBase(kind === 'sitExit' ? this.state : this.state, fadeOut);
+    this.enterBase(this.state, fadeOut);
   }
 
   /** Advances the weight fades; call before mixer.update. */
@@ -128,13 +163,42 @@ export class Director {
   }
 
   update(dt) {
+    this.time += dt;
     this.updateWeights(dt);
-    if (this.auto !== false && this.state === 'idle' && !this.oneShot) {
-      this.idleTime += dt;
-      this.sinceAction += dt;
-      if (this.idleTime > IDLE_RULES.firstActionAfter && this.sinceAction > IDLE_RULES.cooldown) {
-        this.gesture('idleAction');
+    // Speech cues: explicit tags always, sentence-type gestures at most every RULES.sentenceGap seconds.
+    if (this.cues.length) {
+      this.cueClock += dt;
+      while (this.cues.length && this.cues[0].t <= this.cueClock) {
+        const c = this.cues.shift();
+        if (c.source === 'tag') this.perform(c.tag);
+        else if (this.time - this.lastSentenceGesture >= RULES.sentenceGap && !this.gestures.busy && this.perform(c.tag)) {
+          this.lastSentenceGesture = this.time;
+        }
       }
+    }
+    if (this.auto === false || this.oneShot) return;
+    if (this.state === 'listening' && !this.gestures.busy) {
+      this.backTimer += dt;
+      if (this.backTimer > RULES.backchannelEvery[this.backCount % RULES.backchannelEvery.length]) {
+        this.perform('listen:backchannel');
+        this.backTimer = 0;
+        this.backCount += 1;
+      }
+    }
+    if (this.state !== 'idle') return;
+    this.idleTime += dt;
+    this.sinceAction += dt;
+    this.variantTimer += dt;
+    if (this.variantTimer > RULES.idleVariantEvery[this.variantCount % RULES.idleVariantEvery.length]) {
+      this.variantTimer = 0;
+      this.variantCount += 1;
+      const next = this.pick('idle:variant', (e) => e !== this.current?.entry, { ignoreCooldown: true });
+      if (next) {
+        this.idleVariant = next;
+        this.enterBase('idle');
+      }
+    } else if (this.idleTime > RULES.idleActionAfter && this.sinceAction > RULES.idleActionCooldown) {
+      this.perform('idle:action');
     }
   }
 }

@@ -8,6 +8,7 @@
 import base64
 import functools
 import http.server
+import json
 import os
 import posixpath
 import re
@@ -17,8 +18,9 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("AIRA_NEXT_DATA", r"D:\AI\AIRA-Next-data")
 MAX_UPLOAD = 8 * 1024 * 1024
+MAX_VIDEO = 300 * 1024 * 1024  # 2-minute screen recordings of the test runs
 MOUNTS = {"models": os.path.join(DATA, "models"), "animations": os.path.join(DATA, "animations"),
-          "speech": os.path.join(DATA, "speech")}
+          "speech": os.path.join(DATA, "speech"), "test-runs": os.path.join(DATA, "test-runs")}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -35,14 +37,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             base = HERE
         return os.path.join(base, *parts)
 
+    def do_GET(self):
+        """/animations/vrma/index.json is generated: the .vrma files in that folder (custom animations)."""
+        if urllib.parse.urlsplit(self.path).path == "/animations/vrma/index.json":
+            folder = os.path.join(DATA, "animations", "vrma")
+            files = sorted(f for f in os.listdir(folder) if f.lower().endswith(".vrma")) if os.path.isdir(folder) else []
+            body = json.dumps(files).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
     def do_POST(self):
-        """Test harness uploads: POST /p1-log/<run>/<name>.(json|jpg) -> <data>/test-runs/<run>/<name>."""
+        """Test harness uploads: POST /p1-log/<run>/<name>.(json|jpg|webm) -> <data>/test-runs/<run>/<name>."""
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
         ok = (len(parts) == 3 and parts[0] == "p1-log"
               and all(re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", p) and ".." not in p for p in parts[1:])
-              and parts[2].endswith((".json", ".jpg")))
+              and parts[2].endswith((".json", ".jpg", ".webm")))
         length = int(self.headers.get("Content-Length", "0"))
-        if not ok or length <= 0 or length > MAX_UPLOAD:
+        limit = MAX_VIDEO if parts[-1:] and parts[-1].endswith(".webm") else MAX_UPLOAD
+        if not ok or length <= 0 or length > limit:
             self.send_error(400, "bad upload")
             return
         body = self.rfile.read(length)
