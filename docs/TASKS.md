@@ -15,8 +15,9 @@ Stav: [x] hotovo, [ ] zbývá, [?] čeká na uživatele.
 - [?] P1 vizuální schválení plynulosti naživo (uživatel)
 - [x] P2 Vrstvy animace: gesta přes libovolný základ (maska/aditivní), katalog JSON + validátor, složka VRMA,
   varianty klidu, gesta z textu a typu věty (`docs/P2_REPORT.md`)
-- [?] P2 schválení dvouminutové nahrávky (uživatel): `AIRA-Next-data/p2/p2-demo-2min.webm`
-- [ ] P3 Lip-sync wLipSync s českým profilem
+- [x] P2 schválení dvouminutové nahrávky uživatelem (2026-11-17): `AIRA-Next-data/p2/p2-demo-2min.webm`
+- [x] P3 Lip-sync wLipSync s českým profilem z hlasu AIRY, kompenzace zpoždění, srovnání s RMS (`docs/P3_REPORT.md`)
+- [?] P3 posouzení uživatelem: `AIRA-Next-data/p3/p3-lipsync.webm`, `p3-vowels.png`
 - [ ] P4 Overlay okno na Windows 11 (Electron)
 - [ ] P5 Jádro bez okna + protokol + mikrofon/AEC
 

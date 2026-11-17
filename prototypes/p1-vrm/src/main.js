@@ -343,6 +343,7 @@ window.__p1 = {
   get vrm() { return state.vrm; },
   get director() { return state.director; },
   get speech() { return state.speech; },
+  get life() { return state.life; },
   stats: () => ({ fps: perf.fps, cpuMs: perf.cpuMs, calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures,
     geometries: renderer.info.memory.geometries, loadMs: state.loadMs,

@@ -10,7 +10,9 @@ New-Item -ItemType Directory -Force $vendor, $tmp | Out-Null
 $packages = @(
     @{ name = 'three'; version = '0.185.1' },
     @{ name = '@pixiv/three-vrm'; version = '3.5.5' },
-    @{ name = '@pixiv/three-vrm-animation'; version = '3.5.5' }
+    @{ name = '@pixiv/three-vrm-animation'; version = '3.5.5' },
+    # P3: lip-sync from audio (MFCC vowel matching, port of uLipSync). MIT, no dependencies.
+    @{ name = 'wlipsync'; version = '1.3.1' }
 )
 
 foreach ($p in $packages) {

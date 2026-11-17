@@ -237,6 +237,54 @@ class Probe {
   }
 }
 
+/**
+ * Screen recording of the stage (after each render, see main.js __afterRender) plus the speech audio as
+ * WebM. `overlay(g, W, H)` draws on top of every frame. stop() resolves to the video Blob.
+ */
+function recorder(p1, overlay) {
+  const W = canvas().width;
+  const H = canvas().height;
+  const out = document.createElement('canvas');
+  out.width = W;
+  out.height = H;
+  const g = out.getContext('2d');
+  window.__afterRender = (src) => {
+    // The WebGL canvas is transparent (for the future overlay), so each frame starts from a backdrop.
+    g.fillStyle = '#26282e';
+    g.fillRect(0, 0, W, H);
+    g.drawImage(src, 0, 0, W, H);
+    overlay(g, W, H);
+  };
+  const stream = out.captureStream(30);
+  for (const track of p1.speech.recordStream().getAudioTracks()) stream.addTrack(track);
+  const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5e6 });
+  const chunks = [];
+  rec.ondataavailable = (e) => chunks.push(e.data);
+  const stopped = new Promise((r) => { rec.onstop = r; });
+  return {
+    mime,
+    start: () => rec.start(1000),
+    stop: async () => {
+      rec.stop();
+      await stopped;
+      window.__afterRender = null;
+      return new Blob(chunks, { type: 'video/webm' });
+    },
+  };
+}
+
+function captionBar(g, W, H, title, detail) {
+  g.fillStyle = 'rgba(0,0,0,0.55)';
+  g.fillRect(0, H - 74, W, 74);
+  g.fillStyle = '#fff';
+  g.font = '600 24px Segoe UI, sans-serif';
+  g.fillText(title, 18, H - 42);
+  g.font = '17px Consolas, monospace';
+  g.fillStyle = '#bcd';
+  g.fillText(detail, 18, H - 14);
+}
+
 async function run(p1) {
   while (!p1.ready) await sleep(100);
   await sleep(1500);
@@ -507,6 +555,113 @@ async function run(p1) {
     results.items.push({ text: 'multi', got: multi.cues.map((c) => `${c.tag}@${c.at.toFixed(2)}`), clean: multi.text,
       ok: multi.cues.map((c) => c.tag).join() === 'action:celebrate,action:thanks,sentence:question' && !multi.text.includes('[[') });
     results.ok = results.items.every((x) => x.ok);
+  } else if (kind === 'calibrate') {
+    // P3: Czech wLipSync profile from AIRA's voice. Train on cal-<v>-train, test on the held-out cal-<v>-test
+    // (different words), for several parameter sets; the best set by test accuracy becomes the profile.
+    active = false;
+    const { MfccEngine, dummyProfile, nucleusFrames, consonantFrames, buildProfile } = await import('./lipsync.js');
+    const engine = await MfccEngine.create();
+    const RATE = 48000;
+    const decode = async (name) => {
+      const bytes = await (await fetch(`./speech/${name}.wav`)).arrayBuffer();
+      return (await new OfflineAudioContext(1, 1, RATE).decodeAudioData(bytes)).getChannelData(0);
+    };
+    const vowels = ['A', 'E', 'I', 'O', 'U'];
+    const audio = {};
+    for (const v of vowels) {
+      for (const part of ['train', 'train2', 'test']) audio[`${v}-${part}`] = await decode(`cal-${v.toLowerCase()}-${part}`);
+    }
+    const grid = [];
+    for (const sampleCount of [1024, 512]) for (const mel of [30, 24]) for (const compareMethod of [0, 1, 2]) {
+      for (const useStandardization of [false, true]) grid.push({ targetSampleRate: 16000, sampleCount, melFilterBankChannels: mel, compareMethod, useStandardization });
+    }
+    const share = Number(params.get('share') ?? 0.55);
+    const runs = [];
+    const layouts = { withS: { A: 2, E: 2, I: 2, O: 2, U: 2, S: 2 }, vowelsOnly: { A: 3, E: 2, I: 2, O: 3, U: 2 } };
+    for (const p of grid) {
+      engine.loadProfile(dummyProfile(p));
+      const frames = {};
+      for (const key of Object.keys(audio)) frames[key] = engine.analyse(audio[key], RATE);
+      const parts2 = ['train', 'train2'];
+      const train = Object.fromEntries(vowels.map((v) => [v, parts2.flatMap((t) => nucleusFrames(frames[`${v}-${t}`], share).map((f) => f.mfcc))]));
+      train.S = vowels.flatMap((v) => parts2.flatMap((t) => consonantFrames(frames[`${v}-${t}`]).map((f) => f.mfcc)));
+      for (const [layout, parts] of Object.entries(layouts)) {
+        const profile = buildProfile(Object.fromEntries(Object.keys(parts).map((k) => [k, train[k]])), p, parts);
+        engine.loadProfile(profile);
+        const confusion = {};
+        let hit = 0;
+        let all = 0;
+        let closed = 0;
+        let quiet = 0;
+        for (const v of vowels) {
+          const out = engine.analyse(audio[`${v}-test`], RATE);
+          const got = nucleusFrames(out, share).map((f) => f.name);
+          confusion[v] = Object.fromEntries([...vowels, 'S'].map((w) => [w, got.filter((g) => g === w).length]));
+          hit += confusion[v][v];
+          all += got.length;
+          const q = consonantFrames(out);
+          quiet += q.length;
+          closed += q.filter((f) => f.name === 'S').length;
+        }
+        runs.push({ params: { ...p, layout }, testAccuracy: +(hit / all).toFixed(3), frames: all,
+          consonantsClosed: layout === 'withS' ? +(closed / quiet).toFixed(3) : null, confusion, profile });
+      }
+    }
+    runs.sort((a, b) => b.testAccuracy - a.testAccuracy);
+    results.items = runs.map(({ profile, ...r }) => r);
+    // The class S closes the mouth on consonants, so the best profile *with* S is kept.
+    await upload('profile-best.json', JSON.stringify(runs.find((r) => r.params.layout === 'withS').profile));
+  } else if (kind === 'lipsync') {
+    // P3: mouth vs. what is audible, per rendered frame. Lag = shift of the audio envelope that best
+    // matches the mouth openness (Pearson correlation, -150..+250 ms); positive = mouth late.
+    p1.auto(false);
+    p1.frame('face');
+    p1.look('camera');
+    const sp = p1.speech;
+    const names = (params.get('names') ?? 'p2-list,p2-question,p2-negation,demo-cs,cal-a-test,cal-e-test,cal-i-test,cal-o-test,cal-u-test').split(',');
+    const VIS = ['aa', 'ee', 'ih', 'oh', 'ou'];
+    const EXPECT = { 'cal-a-test': 'aa', 'cal-e-test': 'ee', 'cal-i-test': 'ih', 'cal-o-test': 'oh', 'cal-u-test': 'ou' };
+    for (const name of names) {
+      const item = await p1.speak(name);
+      const rows = [];
+      await new Promise((resolve) => {
+        const tick = () => {
+          const c = sp.current;
+          if (!c) { resolve(); return; }
+          const heard = sp.ctx.currentTime - c.start - c.delay - (sp.ctx.outputLatency || 0);
+          const mouth = Object.fromEntries(VIS.map((v) => [v, p1.life.mouth.get(v)]));
+          rows.push({ heard, open: VIS.reduce((s, v) => s + mouth[v], 0), mouth });
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      await sleep(400);
+      const env = item.env;
+      const envAt = (t) => env[Math.max(0, Math.min(env.length - 1, Math.round(t / 0.01)))];
+      const corr = (lag) => {
+        const xs = rows.map((r) => r.open);
+        const ys = rows.map((r) => envAt(r.heard - lag));
+        const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+        const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+        let sxy = 0; let sxx = 0; let syy = 0;
+        for (let i = 0; i < xs.length; i += 1) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
+        return sxy / Math.sqrt(sxx * syy || 1);
+      };
+      let best = { lag: 0, r: -2 };
+      for (let lag = -0.15; lag <= 0.25; lag += 0.005) { const r = corr(lag); if (r > best.r) best = { lag, r }; }
+      // Real pauses: quiet for at least 100 ms on both sides (not the tail of a syllable).
+      const quietAround = (t) => [-0.1, -0.05, 0, 0.05, 0.1].every((d) => envAt(t + d) < 0.03);
+      const pauses = rows.filter((r) => r.heard > 0.1 && quietAround(r.heard));
+      const loud = rows.filter((r) => envAt(r.heard) > 0.4);
+      const dominant = {};
+      for (const r of loud) { const v = VIS.reduce((a, b) => (r.mouth[b] > r.mouth[a] ? b : a)); dominant[v] = (dominant[v] ?? 0) + 1; }
+      results.items.push({ name, mode: sp.mode, delayMs: Math.round(sp.audioDelay * 1000),
+        outputLatencyMs: Math.round((sp.ctx.outputLatency || 0) * 1000), frames: rows.length,
+        lagMs: Math.round(best.lag * 1000), r: +best.r.toFixed(3), rAtZero: +corr(0).toFixed(3),
+        pauseFrames: pauses.length, closedInPauses: +(pauses.filter((r) => r.open < 0.08).length / Math.max(1, pauses.length)).toFixed(3),
+        dominantWhenLoud: dominant, expected: EXPECT[name] ?? null,
+        correctShare: EXPECT[name] ? +((dominant[EXPECT[name]] ?? 0) / Math.max(1, loud.length)).toFixed(3) : null });
+    }
   } else if (kind === 'interrupt') {
     // Gestures interrupting each other, body one-shots and state changes in the middle of gestures.
     p1.auto(false);
@@ -530,37 +685,14 @@ async function run(p1) {
     }
   } else if (kind === 'demo') {
     // The 2-minute P2 recording: canvas + speech audio as WebM, with captions; probe over the whole run.
-    const W = canvas().width;
-    const H = canvas().height;
-    const out = document.createElement('canvas');
-    out.width = W;
-    out.height = H;
-    const g = out.getContext('2d');
     let caption = '';
     const t0 = performance.now();
-    window.__afterRender = (src) => {
-      // The WebGL canvas is transparent (for the future overlay), so each frame starts from a backdrop.
-      g.fillStyle = '#26282e';
-      g.fillRect(0, 0, W, H);
-      g.drawImage(src, 0, 0, W, H);
+    const rec = recorder(p1, (g, W, H) => {
       const d = p1.director;
       const gest = p1.gestures.active.filter((x) => !x.release).map((x) => x.entry.id).join(', ') || '-';
-      g.fillStyle = 'rgba(0,0,0,0.55)';
-      g.fillRect(0, H - 74, W, 74);
-      g.fillStyle = '#fff';
-      g.font = '600 24px Segoe UI, sans-serif';
-      g.fillText(caption, 18, H - 42);
-      g.font = '17px Consolas, monospace';
-      g.fillStyle = '#bcd';
-      g.fillText(`${((performance.now() - t0) / 1000).toFixed(1).padStart(5)} s  stav: ${d.state}  základ: ${d.current?.clip.name}  gesto: ${gest}`, 18, H - 14);
-    };
-    const stream = out.captureStream(30);
-    for (const track of p1.speech.recordStream().getAudioTracks()) stream.addTrack(track);
-    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
-    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5e6 });
-    const chunks = [];
-    rec.ondataavailable = (e) => chunks.push(e.data);
-    const stopped = new Promise((r) => { rec.onstop = r; });
+      captionBar(g, W, H, caption,
+        `${((performance.now() - t0) / 1000).toFixed(1).padStart(5)} s  stav: ${d.state}  základ: ${d.current?.clip.name}  gesto: ${gest}`);
+    });
     const at = (s, text, view, action) => ({ s, text, view, action });
     const script = [
       at(6, 'Klid: neutrální postoj, dýchání, mrkání, pohled', 'full', () => p1.setState('idle')),
@@ -595,7 +727,7 @@ async function run(p1) {
     ];
     p1.auto(true);
     p1.look('camera');
-    rec.start(1000);
+    rec.start();
     probe.reset();
     for (const step of script) {
       caption = step.text;
@@ -605,14 +737,61 @@ async function run(p1) {
       results.items.push({ step: step.text, t: +((performance.now() - t0) / 1000).toFixed(1),
         gestures: p1.gestures.log.splice(0).map((x) => x.id) });
     }
-    rec.stop();
-    await stopped;
-    window.__afterRender = null;
+    const blob = await rec.stop();
     results.summary = probe.summary();
-    results.mime = mime;
-    const blob = new Blob(chunks, { type: 'video/webm' });
+    results.mime = rec.mime;
     results.videoMB = +(blob.size / 1e6).toFixed(1);
     await upload('p2-demo.webm', blob);
+  } else if (kind === 'lipvideo') {
+    // P3 recording for the user and for the end-to-end lag measurement (video-lag.html): face close-up,
+    // each sentence spoken with wLipSync and then with the RMS fallback. Top left: white bar = mouth
+    // openness as rendered in this frame (read back from the video by the analysis page).
+    p1.auto(false);
+    p1.look('camera');
+    p1.setState('listening');
+    await sleep(1500);
+    p1.frame('face');
+    const sp = p1.speech;
+    let caption = '';
+    const rec = recorder(p1, (g, W, H) => {
+      const open = ['aa', 'ee', 'ih', 'oh', 'ou'].reduce((s, v) => s + p1.life.mouth.get(v), 0);
+      const shape = ['aa', 'ee', 'ih', 'oh', 'ou'].reduce((a, b) => (p1.life.mouth.get(b) > p1.life.mouth.get(a) ? b : a));
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, 420, 18);
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, Math.round(Math.min(1, open / 0.62) * 400), 18);
+      captionBar(g, W, H, caption, `režim: ${sp.mode}   tvar: ${open > 0.05 ? shape : '–'}   otevření: ${open.toFixed(2)}`);
+    });
+    const names = ['demo-cs', 'p2-question', 'p2-list', 'cal-a-test', 'cal-e-test', 'cal-i-test', 'cal-o-test', 'cal-u-test'];
+    const marks = [];
+    let shot = 0;
+    rec.start();
+    const t0 = performance.now();
+    for (const mode of ['wlipsync', 'rms']) {
+      sp.mode = mode;
+      for (const name of names) {
+        caption = `${mode === 'wlipsync' ? 'wLipSync, český profil' : 'RMS (záloha)'} – ${name}`;
+        const from = (performance.now() - t0) / 1000;
+        const item = await p1.speak(name);
+        const end = performance.now() + item.buffer.duration * 1000 + 900;
+        // Mouth stills for the single-vowel test sentences (every 250 ms).
+        let best = { open: -1 };
+        while (name.startsWith('cal-') && performance.now() < end - 900) {
+          await sleep(250);
+          await capture(`f${String(shot++).padStart(3, '0')}-${mode}_${name.slice(4, 5)}-x`);
+          const open = ['aa', 'ee', 'ih', 'oh', 'ou'].reduce((s, v) => s + p1.life.mouth.get(v), 0);
+          if (open > best.open) best = { open, img: p1.capture() };
+        }
+        // The widest mouth of each single-vowel sentence (vowel gallery for the report).
+        if (best.img) await upload(`best-${mode}-${name.slice(4, 5)}.jpg`, best.img);
+        await sleep(Math.max(0, end - performance.now()));
+        marks.push({ mode, name, from: +from.toFixed(2), to: +((performance.now() - t0) / 1000).toFixed(2) });
+      }
+    }
+    const blob = await rec.stop();
+    results.items = marks;
+    results.videoMB = +(blob.size / 1e6).toFixed(1);
+    await upload('p3-lipsync.webm', blob);
   } else if (kind === 'long') {
     const minutes = Number(params.get('minutes') ?? 10);
     for (let m = 0; m < minutes * 6; m += 1) {

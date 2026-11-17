@@ -1,7 +1,8 @@
 # P2 – Vrstvy animace (zpráva)
 
 Datum: 2026-11-17. Prototyp: `prototypes/p1-vrm`. P2 rozšiřuje prohlížeč z P1, je to stejná laboratoř postavy.
-Výstupní kritérium podle architektury: **dvouminutová nahrávka schválená uživatelem**. Čeká na schválení.
+Výstupní kritérium podle architektury: **dvouminutová nahrávka schválená uživatelem**.
+**Stav: P2 uzavřeno, nahrávka, funkce, gesta i výsledky testů schváleny uživatelem 2026-11-17.**
 
 ## Nahrávka ke schválení
 

@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- P3 test tool: lip lag measured on the recorded video itself.
+     /video-lag.html?run=<lipvideo run folder>  -> test-runs/<run>-lag/results.json
+     Plays p3-lipsync.webm frame by frame (requestVideoFrameCallback), reads the mouth bar (top left, white =
+     openness) from each frame, decodes the recorded audio, and finds per sentence the shift of the audio
+     envelope that best matches the bar (Pearson correlation). Positive lag = mouth later than sound. -->
+<html lang="cs">
+<head><meta charset="utf-8"><title>video lag</title></head>
+<body style="background:#111;color:#ddd;font:14px sans-serif">
+<video id="v" muted playsinline style="width:640px"></video>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const run = q.get('run');
+const base = `/test-runs/${run}`;
+const post = (name, body) => fetch(`/p1-log/${run}-lag/${name}`, { method: 'POST', body });
+const marks = (await (await fetch(`${base}/results.json`)).json()).items;
+const bytes = await (await fetch(`${base}/p3-lipsync.webm`)).arrayBuffer();
+
+// Audio envelope (RMS per 10 ms) of the recorded track.
+const audio = await new AudioContext().decodeAudioData(bytes.slice(0));
+const ch = audio.getChannelData(0);
+const hop = Math.round(audio.sampleRate * 0.01);
+const env = new Float32Array(Math.floor(ch.length / hop));
+for (let f = 0; f < env.length; f += 1) {
+  let s = 0;
+  for (let i = f * hop; i < (f + 1) * hop; i += 1) s += ch[i] * ch[i];
+  env[f] = Math.sqrt(s / hop);
+}
+const envAt = (t) => env[Math.max(0, Math.min(env.length - 1, Math.round(t / 0.01)))];
+
+// Mouth bar per video frame.
+const v = document.getElementById('v');
+v.src = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }));
+await new Promise((r) => { v.onloadedmetadata = r; });
+const c = document.createElement('canvas');
+c.width = v.videoWidth;
+c.height = 20;
+const g = c.getContext('2d', { willReadFrequently: true });
+const bars = [];
+await new Promise((resolve) => {
+  const onFrame = (now, meta) => {
+    g.drawImage(v, 0, 0, v.videoWidth, 20, 0, 0, v.videoWidth, 20);
+    const row = g.getImageData(0, 9, 420, 1).data;
+    let n = 0;
+    for (let x = 0; x < 420; x += 1) if (row[x * 4] > 128) n += 1;
+    bars.push({ t: meta.mediaTime, open: n / 400 });
+    if (!v.ended) v.requestVideoFrameCallback(onFrame);
+  };
+  v.requestVideoFrameCallback(onFrame);
+  v.onended = resolve;
+  v.play();
+});
+
+const corr = (rows, lag) => {
+  const xs = rows.map((r) => r.open);
+  const ys = rows.map((r) => envAt(r.t - lag));
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  let sxy = 0; let sxx = 0; let syy = 0;
+  for (let i = 0; i < xs.length; i += 1) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
+  return sxy / Math.sqrt(sxx * syy || 1);
+};
+const items = marks.map((m) => {
+  const rows = bars.filter((b) => b.t >= m.from && b.t <= m.to);
+  let best = { lag: 0, r: -2 };
+  for (let lag = -0.2; lag <= 0.3; lag += 0.005) { const r = corr(rows, lag); if (r > best.r) best = { lag, r }; }
+  return { ...m, frames: rows.length, lagMs: Math.round(best.lag * 1000), r: +best.r.toFixed(3) };
+});
+await post('results.json', JSON.stringify({ duration: v.duration, frames: bars.length, items }, null, 1));
+document.title = 'DONE';
+</script>
+</body>
+</html>

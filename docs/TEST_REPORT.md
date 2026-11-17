@@ -1,5 +1,17 @@
 # AIRA Next – test report
 
+## 2026-11-18 – P3 synchronizace rtů
+
+Podrobnosti v `docs/P3_REPORT.md`. Edge, viditelné okno, výstupní latence zařízení 56 ms.
+- Kalibrace: 24 kombinací parametrů; vybraný profil 79 % správně po oknech na oddělených slovech.
+- Za chodu (převažující tvar): A 100 %, E 92 %, I 100 %, O 59 %, U 95 %.
+- Posun úst proti slyšenému zvuku (vnitřní): −60 až +30 ms, medián 0 ms; RMS −5 až +20 ms.
+- Na videu: wLipSync − RMS medián −5 ms, 29/32 vět v ±40 ms.
+- Ústa zavřená v pauzách ≥ 100 ms: 92–100 %.
+- Regrese: `rapid` 0 skoků, kravata 0 mm; `cues` 11/11; validátor katalogu ok.
+
+Neověřeno: nahrávka obrazovky s reálným zvukem z reproduktorů (OBS); posouzení uživatelem.
+
 ## 2026-11-17 – P2 vrstvy animace
 
 Vše ve viditelném okně Edge, podrobnosti v `docs/P2_REPORT.md`:

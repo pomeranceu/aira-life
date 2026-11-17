@@ -3,6 +3,8 @@
 // playing, so it stays in sync with what is heard. Vowel shapes come from the text: syllable peaks of
 // the envelope are matched in order to the vowels of the sentence, and neighbouring vowels cross-fade.
 
+import { VISEME_OF } from './lipsync.js';
+
 const VOWELS = { a: 'aa', á: 'aa', e: 'ee', é: 'ee', ě: 'ee', i: 'ih', í: 'ih', y: 'ih', ý: 'ih',
   o: 'oh', ó: 'oh', u: 'ou', ú: 'ou', ů: 'ou' };
 const FRAME = 0.01; // envelope resolution (s)
@@ -44,6 +46,27 @@ function analyse(buffer) {
   return { env: norm, peaks };
 }
 
+/**
+ * Mouth source (?lips=…):
+ *  - 'wlipsync' (P3, default): vowels A I U E O and closed-mouth class S recognised from the audio itself
+ *    with the Czech profile (lipsync.js); openness = loudness, closed on consonants.
+ *  - 'rms': loudness -> 'aa' only (fallback named in the architecture when no profile is available).
+ *  - 'text': P1 method, loudness + vowels guessed from the sentence text.
+ */
+const LIPS = new URLSearchParams(location.search).get('lips') ?? 'wlipsync';
+// Loudness range of AIRA's voice for the wLipSync node, log10(RMS over its 64 ms analysis window),
+// measured on four Pocket TTS sentences: pauses below -2.8, median -1.3..-1.9, peaks -0.8. The library
+// default (-2.5..-1.5) would open the mouth fully for half of all speech, so it was open or shut.
+const LIP_VOLUME = { min: -2.4, max: -0.85 };
+// How far the mouth trails the audio entering the analysis (64 ms window, node smoothing, mouth damping),
+// measured in P3 (docs/P3_REPORT.md). The audible audio is held back by this minus the device's own
+// output latency, so mouth and sound line up. ?lipLead=<s> overrides it for measurements.
+export const LIP_LEAD = Number(new URLSearchParams(location.search).get('lipLead') ?? 0.115);
+// The P1 methods read the envelope from the buffer, so they can simply look ahead by the mouth damping
+// time (Life.updateFace) instead of delaying the audio; measured lag without it: 35-60 ms.
+const ENVELOPE_LOOKAHEAD = 0.04;
+const LIP_SMOOTHNESS = 0.035; // node smooth-damp time (library default 0.05)
+
 export class SpeechPlayer {
   constructor(life) {
     this.life = life;
@@ -51,6 +74,29 @@ export class SpeechPlayer {
     this.items = new Map();
     this.current = null;
     this.onEnd = null;
+    this.mode = LIPS;
+    this.lips = null;
+  }
+
+  /** Creates the wLipSync node once; falls back to the 'text' method if that fails. */
+  async ensureLips() {
+    if (this.mode !== 'wlipsync' || this.lips) return;
+    try {
+      const [{ createWLipSyncNode }, { PROFILE_URL }] = await Promise.all([import('wlipsync'), import('./lipsync.js')]);
+      const profile = await (await fetch(PROFILE_URL)).json();
+      this.lips = await createWLipSyncNode(this.ctx, profile);
+      this.lips.minVolume = LIP_VOLUME.min;
+      this.lips.maxVolume = LIP_VOLUME.max;
+      this.lips.smoothness = LIP_SMOOTHNESS;
+    } catch (err) {
+      console.warn('[p3] wLipSync unavailable, falling back to text vowels', err);
+      this.mode = 'text';
+    }
+  }
+
+  /** Seconds the audio is held back: lead for the mouth minus what the device adds anyway. */
+  get audioDelay() {
+    return Math.max(0, LIP_LEAD - (this.ctx?.outputLatency || 0));
   }
 
   async load(name) {
@@ -76,18 +122,25 @@ export class SpeechPlayer {
     const item = await this.load(name);
     this.stop();
     await this.ctx.resume();
+    await this.ensureLips();
     const src = this.ctx.createBufferSource();
     src.buffer = item.buffer;
+    // The analysis sees the audio at once; what is heard (and recorded) is delayed by audioDelay.
+    if (this.lips) src.connect(this.lips);
+    const delay = this.ctx.createDelay(1);
+    delay.delayTime.value = this.audioDelay;
+    src.connect(delay);
     // ?mute=1 (automated tests): same audio clock and timing, silent output.
     const gain = this.ctx.createGain();
     gain.gain.value = new URLSearchParams(location.search).get('mute') === '1' ? 0 : 1;
-    src.connect(gain).connect(this.ctx.destination);
-    if (this.tap) src.connect(this.tap); // recording: full volume even when the speakers are muted
+    delay.connect(gain).connect(this.ctx.destination);
+    if (this.tap) delay.connect(this.tap); // recording: full volume even when the speakers are muted
     src.onended = () => {
-      if (this.current?.src === src) this.finish();
+      // The delayed tail is still audible for audioDelay seconds.
+      setTimeout(() => { if (this.current?.src === src) this.finish(); }, this.audioDelay * 1000 + 30);
     };
     src.start();
-    this.current = { item, src, start: this.ctx.currentTime };
+    this.current = { item, src, start: this.ctx.currentTime, delay: this.audioDelay };
     return item;
   }
 
@@ -126,11 +179,27 @@ export class SpeechPlayer {
   /** Called every frame: mouth for what is audible right now. */
   update() {
     if (!this.current) return;
-    const { item, start } = this.current;
-    const t = this.ctx.currentTime - start - (this.ctx.outputLatency || 0);
+    const { item, start, delay } = this.current;
+    if (this.mode === 'wlipsync') {
+      // Vowel weights from the node (one-hot, smooth-damped), openness from its loudness; S closes.
+      // Gamma 0.7 and a partial S: with plain volume x (1 - S) the closed vowels e, i, u (quieter than a, o)
+      // barely opened the mouth in the P3 stills.
+      const w = this.lips.weights;
+      const open = this.lips.volume ** 0.7 * (1 - 0.7 * (w.S ?? 0));
+      const weights = {};
+      for (const [name, viseme] of Object.entries(VISEME_OF)) weights[viseme] = (w[name] ?? 0) * open;
+      this.life.setMouth(weights, this.lips.volume);
+      return;
+    }
+    // Position in the buffer that is audible right now (P1 methods).
+    const t = this.ctx.currentTime - start - delay - (this.ctx.outputLatency || 0) + ENVELOPE_LOOKAHEAD;
     const f = Math.max(0, Math.min(item.env.length - 1, Math.floor(t / FRAME)));
     const energy = item.env[f];
     const open = Math.min(1, Math.max(0, (energy - 0.06) / 0.7)) ** 0.8;
+    if (this.mode === 'rms') {
+      this.life.setMouth({ aa: open }, energy);
+      return;
+    }
     // Vowel shape: blend between the previous and next syllable peak.
     const marks = item.marks;
     let i = marks.findIndex((m) => m.t > t);

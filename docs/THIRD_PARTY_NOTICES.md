@@ -10,7 +10,8 @@ zůstávají v platnosti. Modely, textury a animace nejsou v gitu; leží v `D:\
 | three.js | 0.185.1 | MIT | 3D renderer, GLTFLoader, FBXLoader, OrbitControls |
 | fflate (součást three/examples) | dle three 0.185.1 | MIT | dekomprese FBX |
 | @pixiv/three-vrm | 3.5.5 | MIT | VRM 1.0: humanoid, výrazy, look-at, spring bones |
-| @pixiv/three-vrm-animation | 3.5.5 | MIT | VRMA (připraveno pro E4) |
+| @pixiv/three-vrm-animation | 3.5.5 | MIT | VRMA soubory (P2: složka vlastních animací) |
+| wlipsync (Noeri Huisman, port uLipSync od hecomi) | 1.3.1 | MIT | P3: synchronizace rtů ze zvuku (AudioWorklet + WASM); český profil je náš vlastní, spočítaný z hlasu AIRY |
 
 ## Převzaté algoritmy a postupy
 

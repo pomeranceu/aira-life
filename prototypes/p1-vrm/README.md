@@ -58,7 +58,9 @@ D:\AI\voice-envs\xtts\Scripts\python.exe test_converted_vrm.py
 | `video-sheet.html` | kontrola nahraného WebM (délka, zvuk, kontaktní listy) bez ffmpeg |
 | `src/director.js` | stavový automat situací, vlastní prolínání vah, jednorázová gesta, sezení |
 | `src/life.js` | neutrální postoj, dýchání, postoj podle situace/emoce, pohled, mrkání, výrazy, ústa |
-| `src/speech.js` | přehrávání skutečné řeči a ústa podle obálky zvuku |
+| `src/speech.js` | přehrávání řeči; ústa z wLipSync (`?lips=wlipsync`, výchozí), `rms` nebo `text` (P1); kompenzace zpoždění |
+| `src/lipsync.js` | P3: offline běh WASM wLipSync (MFCC), sestavení profilu; `src/lipsync-profile-cs.json` = český profil |
+| `video-lag.html` | P3: posun rtů změřený přímo z nahraného videa |
 | `src/twist.js` | kosti rotace předloktí (proti zkroucení zápěstí) |
 | `src/clips.js` | klipy VRM → normalizovaný rig; doplnění kostí; horní polovina těla |
 | `src/mixamo.js` | retarget Mixamo FBX → VRM, na místě |
