@@ -1,10 +1,19 @@
-﻿# Models, textures and animation clips stay outside git (licenses)
+﻿# Models, textures and animation clips stay outside git (licenses); data lives in D:\AI\AIRA-Next-data
 assets/**/*.vrm
 assets/**/*.vrma
 assets/**/*.glb
 assets/**/*.gltf
 assets/**/*.bin
+*.vrm
+*.vrma
+*.fbx
+
+# Downloaded libraries (pinned and verified by tools/fetch_vendor.ps1)
+prototypes/*/vendor/
+prototypes/*/.vendor-download/
+
 node_modules/
 target/
 dist/
-
+__pycache__/
+*.pyc

@@ -1,0 +1,22 @@
+# AIRA Next – test report
+
+## 2026-11-17 – P1 VRM postava
+
+### Automaticky
+- `prototypes/p1-vrm/tools/test_converted_vrm.py`: **29/29 ok** (VRM 1.0, meta zakazuje redistribuci, humanoid,
+  T-póza obou paží 0,0°, výška 1,33 m hlava–chodidla, +Z vpřed, levá strana +X, rodiče ramen a očí, koncové a
+  obličejové kosti ≤ 0,15 m od rodiče, 13 výrazů hýbe obličejem 4–34 mm, look-at kostmi, 43 pružin, idle klip,
+  konečné hodnoty klíčů, 31 MB).
+- `__p1.bench`: ⌀ 1,79 ms/snímek celá postava, 1,04–1,09 ms detail obličeje (1024×768, RTX 4070).
+- VRAM: +192 MB vyhrazené, +119 MB sdílené (čítače GPU Process Memory).
+
+### Vizuálně (snímky ve vestavěném prohlížeči; panel byl skrytý → snímky v přesných časech přes `__p1.seek`)
+- Model bez klipu a s herním idle: správně, sukně s fyzikou visí přirozeně.
+- Opraveno během testu: postava vzhůru nohama (chybějící otočení os), sukně nafouknutá kolidery, skvrny na
+  obličeji (toon stínování), obličej „roztažený“ při prolínání (kosti bez vah), klipy `Ext_*` naklopené
+  (rozbité ve zdroji → vyřazeny, Mixamo retarget), pohled za kurzorem jen 3–5° (cíl za kamerou).
+- Výrazy, samohlásky, mrkání, pohled, 6 animací Mixamo: viz `docs/P1_REPORT.md`.
+
+### Neověřeno
+- Plynulost pohybu naživo při 60 snímcích/s, šev smyčky idle, chování pružin v pohybu.
+- 14 z 20 animací Mixamo.

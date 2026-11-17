@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AIRA Next · P1 VRM</title>
+  <link rel="stylesheet" href="./src/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/",
+        "@pixiv/three-vrm": "./vendor/pixiv-three-vrm/lib/three-vrm.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <aside id="panel">
+    <header>
+      <h1>AIRA Next · P1</h1>
+      <p id="status">Načítám model…</p>
+    </header>
+
+    <section>
+      <h2>Animace</h2>
+      <label>Základní pohyb
+        <select id="clip"></select>
+      </label>
+      <label><input type="checkbox" id="springs" checked> Fyzika vlasů a sukně</label>
+      <label><input type="checkbox" id="breath" checked> Dýchání a mikropohyby</label>
+      <label><input type="checkbox" id="blink" checked> Automatické mrkání</label>
+      <label>Pohled
+        <select id="look">
+          <option value="cursor">Za kurzorem</option>
+          <option value="camera">Do kamery</option>
+          <option value="off">Vypnuto</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h2>Emoce</h2>
+      <div class="chips" id="emotions"></div>
+      <label>Síla <input type="range" id="intensity" min="0" max="1" step="0.05" value="0.8"></label>
+    </section>
+
+    <section>
+      <h2>Ústa</h2>
+      <div class="chips" id="visemes"></div>
+      <button id="say">Ukázka: „Ahoj, jsem Aira“</button>
+    </section>
+
+    <section>
+      <h2>Kamera a postava</h2>
+      <div class="chips">
+        <button data-frame="face">Obličej</button>
+        <button data-frame="bust">Do pasu</button>
+        <button data-frame="full">Celá</button>
+      </div>
+      <label>Velikost <input type="range" id="scale" min="0.6" max="1.4" step="0.01" value="1"></label>
+      <label>Otočení <input type="range" id="turn" min="-60" max="60" step="1" value="0"></label>
+      <label><input type="checkbox" id="skeleton"> Zobrazit kostru</label>
+      <label>Osvětlení
+        <select id="shading">
+          <option value="toon">Kreslené (toon)</option>
+          <option value="pbr">Původní PBR</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h2>Výkon</h2>
+      <pre id="stats">–</pre>
+    </section>
+  </aside>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

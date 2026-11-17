@@ -379,6 +379,17 @@ Licence modelu (kapitola 8):
 - **Doporučení:** jen osobní použití, model nikdy necommitovat ani nedistribuovat.
 - Pro veřejné vydání použít vlastní model.
 
+### 6.1a Výsledek P1 (2026-11-17, podrobně `docs/P1_REPORT.md`)
+
+- Převod do VRM 1.0 funguje skriptem bez Blenderu (`prototypes/p1-vrm/tools/convert_to_vrm.py`): T-póza,
+  metry, humanoid (54 kostí včetně prstů a očí), look-at přes kosti očí, 43 řetězců spring bones.
+- **Tvarové klíče v modelu nejsou použitelné ani v původním FBX** (178 kanálů jen jako prázdné zástupné
+  položky; jména zůstala: `jawOpen_a/yi/wu/ei/o`, `biyan`, `kaixin`…). Obličej je ale plně nariggovaný
+  kostmi, proto se výrazy **zapékají z póz obličejových kostí** do pojmenovaných blendshapes
+  (`tools/face_poses.py`): `aa ih ou ee oh`, `blink(Left/Right)`, `happy relaxed sad angry surprised`,
+  vlastní `thinking confused`.
+- Klipy `Ext_*` staré aplikace jsou ve zdroji rozbité; místo nich se původní FBX z Mixamo retargetují za běhu.
+
 ### 6.2 Vrstvy animace (jedna smyčka, `useFrame`)
 
 | Vrstva | Co dělá | Zdroj |
@@ -430,6 +441,20 @@ Rozšiřitelnost:
 | Mixamo | Adobe: použití v projektech ano, redistribuce samotných souborů ne | jen lokální převod skriptem uživatele, necommitovat |
 | Vlastní nahrávky (mocap z webkamery, ruční animace v Blenderu) | vlastní | preferovaný dlouhodobý zdroj |
 
+### 6.6 Výměna za vlastní model z VRoid Studia (legálně distribuovatelný)
+
+- Aplikace pracuje jen s VRM 1.0 a s názvy výrazů ze specifikace (`aa ih ou ee oh blink happy angry sad
+  relaxed surprised`) + volitelnými vlastními (`thinking`, `confused`). Kód prohlížeče P1 není vázaný na Esper Zero
+  (model se volí parametrem `?model=`). V E4 přibude `models/<id>/model.json` (název, zdroj, licence, výchozí
+  měřítko a záběr, idle klip), aby se specifika modelu držela jen u modelu.
+- VRoid Studio exportuje VRM 1.0 přímo s T-pózou, výrazy a vizémy, spring bones a meta licencí – převodník
+  se pro něj nepoužívá. Postup: export VRM 1.0 → složka `AIRA-Next-data/models/<id>/` → výběr v Nastavení → Postava.
+- Animace: herní klipy Esper Zero jsou vázané na model (osobní použití). Pro distribuci se použijí jen
+  animace s vhodnou licencí: vlastní (mocap/Blender) nebo VRMA s licencí dovolující redistribuci; Mixamo
+  a pixiv VRMA se do instalátoru nedávají.
+- Kontrola: `test_converted_vrm.py` ověří kterýkoli VRM (T-póza, orientace, humanoid, výrazy), takže stejný
+  test projde i model z VRoidu.
+
 ---
 
 ## 7. Výkon a rozpočet VRAM (RTX 4070 12 GB, 32 GB RAM)
@@ -442,7 +467,7 @@ Rozšiřitelnost:
 | Ollama `qwen3.5:9b`, kontext 8192 | 5,6 GB | změřeno |
 | Qwen TTS (angličtina) | 2,2 GB | změřeno; **nově se spouští, až je potřeba** (kapitola 7.3) |
 | XTTS-v2 (volitelně, místo Qwenu) | 2,2 GB | změřeno |
-| Okno postavy (Electron + three.js + VRM) | cíl ≤ 0,4 GB | odhad, změří P1 a P4 |
+| Okno postavy (Electron + three.js + VRM) | cíl ≤ 0,4 GB; **P1 změřeno 0,19 GB** (Esper Zero, 1024×768) | Electron okno změří P4 |
 | Okno aplikace | cíl ≤ 0,1 GB | odhad |
 | aira-core (JVM), Pocket TTS, Whisper STT | 0 | CPU |
 | **Čeština (Qwen neběží)** | **≈ 8,8 GB** | rezerva ~3,4 GB |
@@ -568,12 +593,20 @@ Původní projekt `D:\AI\AIRA-Desktop-v0.8.3` se během všech etap jen čte.
 
 ---
 
-## 11. Rozhodnutí, která čekají na uživatele
+## 11. Rozhodnutí uživatele (2026-11-17)
 
-1. **Licence kódu AIRA Next.** Doporučuji MIT pro vlastní kód a celou distribuci jen pro osobní použití (kvůli XTTS a Esper Zero).
-2. **Model postavy:** převést Esper Zero (osobní použití), nebo rovnou připravit i vlastní model z VRoid Studia pro případné sdílení.
-3. **Qwen TTS na vyžádání:** souhlas s krátkým čekáním u první anglické věty výměnou za 2,2 GB VRAM.
-4. **Globální push-to-talk mimo okna AIRY:** stačí přepínací režim, nebo je potřeba držení klávesy (další závislost)?
+1. **Licence:** repozitář soukromý, vlastní kód *All rights reserved* (`LICENSE`); licence převzatých komponent
+   zachované a uvedené (`docs/THIRD_PARTY_NOTICES.md`, `third_party/`).
+2. **Avatar:** P1 s Esper Zero převedeným do VRM; model mimo zdrojový kód a mimo git (`D:\AI\AIRA-Next-data`).
+   Výměna za vlastní distribuovatelný model z VRoid Studia – viz kapitola 6.6.
+3. **Angličtina:** Qwen TTS se načítá až při první anglické větě; během načítání UI ukazuje
+   „Připravuji anglický hlas…“ (stav `voice.preparing` v protokolu), věta se přehraje po načtení.
+4. **Push-to-talk:** podržení F2 nahrává, uvolnění ukončí, **globálně i mimo okna AIRY**. Electron
+   `globalShortcut` hlásí jen stisk, ne uvolnění, proto E5 přidá nízkoúrovňový háček klávesnice.
+   Kandidát: `uiohook-napi` (MIT, nativní modul nad libuiohook). Zdůvodnění: jediný způsob, jak na Windows
+   zachytit uvolnění klávesy mimo vlastní okno. Bezpečnost: háček reaguje jen na nastavenou klávesu, nic
+   neukládá ani neloguje, jde vypnout; v UI je vidět, že je aktivní. Alternativa bez závislosti: malý
+   pomocník přes `SetWindowsHookEx(WH_KEYBOARD_LL)` v jádře přes JNA – rozhodne se v E5 podle prototypu.
 
 ## 12. Hlavní rizika
 
