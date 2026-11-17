@@ -1,15 +1,32 @@
-// Procedural layers on top of the clip: relaxed base pose, breathing, sway, head follow,
-// blinking, gaze with saccades, emotions and visemes. All on three-vrm's normalized rig.
+// Procedural layers on top of the body clip, on three-vrm's normalized rig:
+// breathing and micro motion, posture per situation and emotion, gaze with saccades and head follow,
+// head motion while speaking, blinking, emotion expressions and visemes.
+//
+// Important: three's AnimationMixer only writes a bone when the mixed value changed since its last
+// write. Layers must therefore never build on the bone's current value (that would accumulate frame
+// after frame on held poses: the head turned 180 deg in the first P1 version). Each frame starts from
+// the mixer's own last output (`mixerPose`) and the offsets are recomputed from scratch.
 import * as THREE from 'three';
 
 const deg = THREE.MathUtils.degToRad;
 const damp = (current, target, rate, dt) => current + (target - current) * (1 - Math.exp(-rate * dt));
+const smooth = (x) => x * x * (3 - 2 * x);
 
-// Relaxed standing pose used when no clip drives a bone (the model's rest pose is a T-pose).
+// Neutral standing pose (degrees, Euler XYZ on the normalized rig). The model rests in a T-pose and the
+// Mixamo "Female Standing Pose" file is a turned fashion pose (hips ~80 deg, one leg kicked back), so
+// the neutral stance is defined here: arms relaxed slightly in front of the body, soft elbows, weight a
+// little on the right leg, straight torso and head. Small motion comes from the procedural layer.
 const RELAXED = {
-  leftUpperArm: [0, 0, -68], rightUpperArm: [0, 0, 68],
-  leftLowerArm: [0, -12, 0], rightLowerArm: [0, 12, 0],
-  leftHand: [0, 0, -6], rightHand: [0, 0, 6],
+  hips: [0, 0, 1.5],
+  spine: [0, 0, -1],
+  chest: [0, 0, -0.5],
+  head: [2, 0, 0],
+  leftUpperLeg: [-3, 0, 1], rightUpperLeg: [0, 0, -1],
+  leftLowerLeg: [6, 0, 0], leftFoot: [-3, 0, 0],
+  leftUpperArm: [-8, 0, -72], rightUpperArm: [-8, 0, 72],
+  leftLowerArm: [0, -14, 0], rightLowerArm: [0, 14, 0],
+  leftHand: [0, -4, -6], rightHand: [0, 4, 6],
+  leftThumbProximal: [0, -8, 0], rightThumbProximal: [0, 8, 0],
 };
 for (const side of ['left', 'right']) {
   const s = side === 'left' ? -1 : 1;
@@ -22,36 +39,68 @@ for (const side of ['left', 'right']) {
 
 /** The relaxed pose as a one-key clip, so the mixer cross-fades into it like into any other clip. */
 export function relaxedClip(vrm) {
+  // Every humanoid bone gets a key (identity where RELAXED says nothing): with full coverage the mixer
+  // always has a target for each bone, so no bone is ever handed over to code without a cross-fade.
   const tracks = [];
-  for (const [bone, e] of Object.entries(RELAXED)) {
+  const bones = new Set();
+  for (const bone of Object.keys(vrm.humanoid.humanBones)) {
     const node = vrm.humanoid.getNormalizedBoneNode(bone);
-    if (!node) continue;
+    if (!node || bone === 'leftEye' || bone === 'rightEye') continue; // eyes belong to look-at
+    const e = RELAXED[bone] ?? [0, 0, 0];
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(e[0]), deg(e[1]), deg(e[2])));
     tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.quaternion`, [0], q.toArray()));
+    bones.add(bone);
   }
-  const clip = new THREE.AnimationClip('Relaxed', 1, tracks);
-  clip.userData = { humanBones: new Set(Object.keys(RELAXED)) };
+  // Hips height of the rest pose, horizontally centred like the in-place Mixamo clips.
+  const hips = vrm.humanoid.getNormalizedBoneNode('hips');
+  tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, [0], [0, hips.position.y, 0]));
+  const clip = new THREE.AnimationClip('Neutral', 1, tracks);
+  clip.userData = { humanBones: bones };
   return clip;
 }
 
-export const EMOTIONS = ['neutral', 'happy', 'relaxed', 'sad', 'angry', 'surprised', 'thinking', 'confused'];
+// Posture offsets in degrees (normalized rig: +X pitch = chin down/lean forward, +Y yaw = turn to the
+// model's left, +Z roll = tilt towards the model's right). Kept small: these are attitudes, not poses.
+const POSTURES = {
+  neutral: {},
+  listening: { head: [3, 0, 5], neck: [1, 0, 0], upperChest: [2, 0, 0] },
+  thinking: { head: [-4, 4, -6], neck: [-1, 0, 0] },
+  speaking: { head: [1, 0, 0] },
+  happy: { head: [-2, 0, 4], upperChest: [-3, 0, 0] },
+  // Sadness and anger live mostly in the face and shoulders: a strongly lowered head hides the face
+  // under the fringe at close framing (seen in the live test), so the head moves only a little.
+  sad: { head: [3, 0, -3], neck: [1, 0, 0], upperChest: [4, 0, 0], chest: [2, 0, 0],
+    leftShoulder: [0, -5, -4], rightShoulder: [0, 5, 4] },
+  angry: { head: [2, 0, 0], upperChest: [3, 0, 0], leftShoulder: [0, 0, 4], rightShoulder: [0, 0, -4] },
+  confused: { head: [-2, 6, 11], neck: [0, 0, 2] },
+  surprised: { head: [-5, 0, 0], upperChest: [-3, 0, 0], leftShoulder: [0, 0, 3], rightShoulder: [0, 0, -3] },
+  relaxed: { head: [1, 0, 3], leftShoulder: [0, 0, -3], rightShoulder: [0, 0, 3] },
+};
+const POSTURE_BONES = ['head', 'neck', 'upperChest', 'chest', 'leftShoulder', 'rightShoulder'];
+
 export const VISEMES = ['aa', 'ih', 'ou', 'ee', 'oh'];
-const VOWEL_TO_VISEME = { a: 'aa', á: 'aa', e: 'ee', é: 'ee', ě: 'ee', i: 'ih', í: 'ih', y: 'ih', ý: 'ih', o: 'oh', ó: 'oh', u: 'ou', ú: 'ou', ů: 'ou' };
+// Maximum weight per mouth shape: wide open shapes are capped harder so speech never looks mechanical.
+const VISEME_GAIN = { aa: 0.62, oh: 0.55, ou: 0.5, ee: 0.5, ih: 0.45 };
+const FACE_EMOTIONS = ['happy', 'relaxed', 'sad', 'angry', 'surprised', 'thinking', 'confused'];
 
 export class Life {
   constructor(vrm, camera) {
     this.vrm = vrm;
     this.camera = camera;
+    this.h = vrm.humanoid;
     this.time = 0;
     this.breath = true;
     this.autoBlink = true;
     this.lookMode = 'cursor';
+    this.activity = 'idle';
     this.clipBones = new Set();
     this.emotion = 'neutral';
     this.intensity = 0.8;
     this.weights = new Map();
     this.holds = new Map();
-    this.visemeTargets = new Map(VISEMES.map((v) => [v, 0]));
+    this.mouth = new Map(VISEMES.map((v) => [v, 0]));
+    this.mouthTarget = new Map(VISEMES.map((v) => [v, 0]));
+    this.speechEnergy = 0;
     this.blinkTimer = 2;
     this.blinkPhase = -1;
     this.doubleBlink = false;
@@ -59,7 +108,8 @@ export class Life {
     this.gaze = new THREE.Vector3();
     this.saccade = new THREE.Vector2();
     this.saccadeTimer = 1;
-    this.speech = null;
+    this.aversion = 0;
+    this.aversionTimer = 4;
     this.lookTarget = new THREE.Object3D();
     vrm.scene.parent?.add(this.lookTarget);
     if (vrm.lookAt) vrm.lookAt.target = this.lookTarget;
@@ -68,7 +118,13 @@ export class Life {
       this.base.set(bone, new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(e[0]), deg(e[1]), deg(e[2]))));
     }
     this.names = new Set(Object.keys(vrm.expressionManager?.expressionMap ?? {}));
-    this.hipsRest = vrm.humanoid.getNormalizedBoneNode('hips').position.clone();
+    // Same horizontal centring as the Neutral clip and the in-place Mixamo clips.
+    this.hipsRest = this.h.getNormalizedBoneNode('hips').position.clone().setX(0).setZ(0);
+    this.mixerPose = new Map();
+    this.written = new Map();
+    this.posture = Object.fromEntries(POSTURE_BONES.map((b) => [b, new THREE.Vector3()]));
+    this.headFollow = new THREE.Vector2();
+    this.speechHead = new THREE.Vector3();
     this._q = new THREE.Quaternion();
     this._e = new THREE.Euler();
     this._v = new THREE.Vector3();
@@ -76,120 +132,174 @@ export class Life {
   }
 
   node(bone) {
-    return this.vrm.humanoid.getNormalizedBoneNode(bone);
+    return this.h.getNormalizedBoneNode(bone);
   }
 
-  setClipBones(bones) {
-    this.clipBones = bones ?? new Set();
-  }
+  setClipBones(bones) { this.clipBones = bones ?? new Set(); }
+
+  setActivity(activity) { this.activity = activity; }
 
   setEmotion(name, intensity = this.intensity) {
     this.emotion = name;
     this.intensity = intensity;
   }
 
-  say(text) {
-    // Rough timeline for the demo only (real lip sync comes from audio in P3).
-    const steps = [];
-    for (const ch of text.toLowerCase()) {
-      if (VOWEL_TO_VISEME[ch]) steps.push({ v: VOWEL_TO_VISEME[ch], d: 0.13 });
-      else if (/[a-zščřžďťň]/.test(ch)) steps.push({ v: null, d: 0.06 });
-      else if (ch === ' ' || ch === ',') steps.push({ v: null, d: 0.12 });
-    }
-    this.speech = { steps, i: 0, t: 0 };
+  /** Mouth shapes for this frame (0..1 per viseme) and speech energy, from the speech player. */
+  setMouth(weights, energy = 0) {
+    for (const v of VISEMES) this.mouthTarget.set(v, weights?.[v] ?? 0);
+    this.speechEnergy = energy;
   }
 
   setViseme(name, value) {
-    for (const v of VISEMES) this.visemeTargets.set(v, v === name ? value : 0);
+    for (const v of VISEMES) this.mouthTarget.set(v, v === name ? value : 0);
+  }
+
+  hold(name, value) {
+    if (value == null) this.holds.delete(name);
+    else this.holds.set(name, value);
+  }
+
+  /** The bone's value as the mixer last produced it (see the note at the top of this file). */
+  baseRotation(bone, n) {
+    const written = this.written.get(bone);
+    if (!written || !n.quaternion.equals(written)) this.mixerPose.set(bone, n.quaternion.clone());
+    return this.mixerPose.get(bone);
   }
 
   update(dt) {
     this.time += dt;
     const t = this.time;
-    const h = this.vrm.humanoid;
+    const h = this.h;
 
-    // 1. Base pose for bones the clip does not drive.
+    // 1. Start from the mixer output (or the relaxed pose for bones no clip drives).
+    const start = new Map();
     for (const bone of Object.keys(h.humanBones)) {
-      if (this.clipBones.has(bone)) continue;
       const n = this.node(bone);
       if (!n) continue;
-      n.quaternion.copy(this.base.get(bone) ?? this._q.identity());
-      if (bone === 'hips') n.position.copy(this.hipsRest);
+      if (this.clipBones.has(bone)) {
+        start.set(bone, this.baseRotation(bone, n));
+      } else {
+        start.set(bone, this.base.get(bone) ?? new THREE.Quaternion());
+        if (bone === 'hips') n.position.copy(this.hipsRest);
+      }
     }
+    const offsets = new Map(); // bone -> Euler degrees [x, y, z]
+    const add = (bone, x, y, z) => {
+      const o = offsets.get(bone) ?? [0, 0, 0];
+      o[0] += x; o[1] += y; o[2] += z;
+      offsets.set(bone, o);
+    };
 
-    // 2. Breathing, sway and micro head motion (added on top of whatever the clip did).
+    // 2. Breathing and micro motion: slow, small, never large enough to read as "moving".
     if (this.breath) {
-      const b = Math.sin(t * 2 * Math.PI * 0.22);
-      const s = Math.sin(t * 2 * Math.PI * 0.11);
-      this.addRot('upperChest', b * 1.6, 0, 0);
-      this.addRot('chest', b * 0.8, 0, 0);
-      this.addRot('spine', 0, 0, s * 0.8);
-      this.addRot('neck', -b * 0.6, Math.sin(t * 0.37) * 1.2, 0);
-      this.addRot('leftShoulder', 0, 0, b * 0.8);
-      this.addRot('rightShoulder', 0, 0, -b * 0.8);
-      if (!this.clipBones.has('hips')) this.addRot('hips', 0, s * 1.2, 0);
+      const b = Math.sin(t * 2 * Math.PI * 0.21);
+      const s = Math.sin(t * 2 * Math.PI * 0.07);
+      add('upperChest', b * 1.2, 0, 0);
+      add('chest', b * 0.5, 0, 0);
+      add('spine', 0, 0, s * 0.6);
+      add('neck', -b * 0.4, 0, 0);
+      add('leftShoulder', 0, 0, b * 0.6);
+      add('rightShoulder', 0, 0, -b * 0.6);
+      add('head', Math.sin(t * 0.31) * 0.8, Math.sin(t * 0.23 + 1) * 1.2, Math.sin(t * 0.17 + 2) * 0.8);
+      // Slow weight shift (period ~11 s), counter-balanced by the spine so the head stays still.
+      const w = Math.sin(t * 2 * Math.PI * 0.09);
+      add('hips', 0, 0, w * 0.8);
+      add('spine', 0, 0, -w * 0.6);
     }
 
-    // 3. Gaze: target in front of the face, cursor or camera, with saccades; head follows partly.
+    // 3. Posture of the situation plus the emotion, eased in over about half a second.
+    const goal = {};
+    for (const src of [POSTURES[this.activity] ?? {}, POSTURES[this.emotion] ?? {}]) {
+      const w = src === POSTURES[this.emotion] ? this.intensity : 1;
+      for (const [bone, e] of Object.entries(src)) {
+        goal[bone] = goal[bone] ?? [0, 0, 0];
+        for (let i = 0; i < 3; i += 1) goal[bone][i] += e[i] * w;
+      }
+    }
+    for (const bone of POSTURE_BONES) {
+      const g = goal[bone] ?? [0, 0, 0];
+      const p = this.posture[bone];
+      p.set(damp(p.x, g[0], 3, dt), damp(p.y, g[1], 3, dt), damp(p.z, g[2], 3, dt));
+      add(bone, p.x, p.y, p.z);
+    }
+
+    // 4. Gaze: cursor or camera, saccades; looks away briefly while thinking or mid-speech.
     const head = h.getRawBoneNode('head');
     head.getWorldPosition(this._head);
     this.saccadeTimer -= dt;
     if (this.saccadeTimer <= 0) {
-      this.saccade.set((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.025);
-      this.saccadeTimer = 0.4 + Math.random() * 1.8;
+      this.saccade.set((Math.random() - 0.5) * 0.035, (Math.random() - 0.5) * 0.02);
+      this.saccadeTimer = 0.5 + Math.random() * 2.0;
     }
+    this.aversionTimer -= dt;
+    if (this.activity === 'thinking') this.aversion = damp(this.aversion, 1, 3, dt);
+    else if (this.activity === 'speaking' && this.aversionTimer < 0.8) this.aversion = damp(this.aversion, 0.5, 4, dt);
+    else this.aversion = damp(this.aversion, 0, 3, dt);
+    if (this.aversionTimer <= 0) this.aversionTimer = 3 + Math.random() * 3;
+
     const target = this._v;
-    if (this.lookMode === 'cursor') {
-      // Point on the cursor ray at 80 % of the camera-head distance: works for close and far framing.
+    const toCamera = this.lookMode === 'camera' || this.activity === 'listening' || this.activity === 'speaking';
+    if (this.lookMode === 'cursor' && !toCamera) {
       target.set(this.pointer.x, this.pointer.y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
       target.multiplyScalar(this.camera.position.distanceTo(this._head) * 0.8).add(this.camera.position);
     } else {
       target.copy(this.camera.position);
     }
-    target.x += this.saccade.x;
-    target.y += this.saccade.y;
-    this.gaze.x = damp(this.gaze.x, target.x, 14, dt);
-    this.gaze.y = damp(this.gaze.y, target.y, 14, dt);
-    this.gaze.z = damp(this.gaze.z, target.z, 14, dt);
+    target.x += this.saccade.x + this.aversion * 0.25;
+    target.y += this.saccade.y + this.aversion * 0.18;
+    this.gaze.x = damp(this.gaze.x, target.x, 12, dt);
+    this.gaze.y = damp(this.gaze.y, target.y, 12, dt);
+    this.gaze.z = damp(this.gaze.z, target.z, 12, dt);
     if (this.vrm.lookAt) this.vrm.lookAt.autoUpdate = this.lookMode !== 'off';
     if (this.lookMode !== 'off') {
       this.lookTarget.position.copy(this.gaze);
       const dir = this._v.copy(this.gaze).sub(this._head);
-      const yaw = THREE.MathUtils.clamp(Math.atan2(dir.x, dir.z), deg(-35), deg(35));
-      const pitch = THREE.MathUtils.clamp(Math.atan2(-dir.y, Math.hypot(dir.x, dir.z)), deg(-20), deg(20));
-      this.headYaw = damp(this.headYaw ?? 0, yaw * 0.35, 4, dt);
-      this.headPitch = damp(this.headPitch ?? 0, pitch * 0.3, 4, dt);
-      this.addRot('head', THREE.MathUtils.radToDeg(this.headPitch), THREE.MathUtils.radToDeg(this.headYaw), 0);
+      const yaw = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.atan2(dir.x, dir.z)), -30, 30);
+      const pitch = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.atan2(-dir.y, Math.hypot(dir.x, dir.z))), -15, 15);
+      this.headFollow.x = damp(this.headFollow.x, pitch * 0.3, 3, dt);
+      this.headFollow.y = damp(this.headFollow.y, yaw * 0.3, 3, dt);
+      add('head', this.headFollow.x, this.headFollow.y, 0);
     }
 
-    // 4. Face: emotion, visemes, blink.
+    // 5. Head while speaking: small nods following the speech energy, slow sway.
+    const e = this.speechEnergy;
+    this.speechHead.x = damp(this.speechHead.x, e * 3.5, 6, dt);
+    this.speechHead.y = damp(this.speechHead.y, e > 0.05 ? Math.sin(t * 0.9) * 2.5 : 0, 2, dt);
+    this.speechHead.z = damp(this.speechHead.z, e > 0.05 ? Math.sin(t * 0.6 + 1) * 1.5 : 0, 2, dt);
+    add('head', this.speechHead.x, this.speechHead.y, this.speechHead.z);
+
+    // 6. Write: start rotation * offset (offsets are bounded, nothing accumulates between frames).
+    for (const [bone, q0] of start) {
+      const n = this.node(bone);
+      const o = offsets.get(bone);
+      n.quaternion.copy(q0);
+      if (o) n.quaternion.multiply(this._q.setFromEuler(this._e.set(deg(o[0]), deg(o[1]), deg(o[2]))));
+      const w = this.written.get(bone);
+      if (w) w.copy(n.quaternion);
+      else this.written.set(bone, n.quaternion.clone());
+    }
+
+    this.updateFace(dt);
+  }
+
+  updateFace(dt) {
     const em = this.vrm.expressionManager;
     if (!em) return;
-    for (const name of ['happy', 'relaxed', 'sad', 'angry', 'surprised', 'thinking', 'confused']) {
+    for (const name of FACE_EMOTIONS) {
       if (!this.names.has(name)) continue;
       const goal = this.emotion === name ? this.intensity : 0;
-      const w = damp(this.weights.get(name) ?? 0, goal, 7, dt);
+      const w = damp(this.weights.get(name) ?? 0, goal, 5, dt);
       this.weights.set(name, w);
       em.setValue(name, w);
     }
-
-    if (this.speech) {
-      const s = this.speech;
-      s.t += dt;
-      while (s.i < s.steps.length && s.t >= s.steps[s.i].d) {
-        s.t -= s.steps[s.i].d;
-        s.i += 1;
-      }
-      const cur = s.steps[s.i];
-      for (const v of VISEMES) this.visemeTargets.set(v, cur && cur.v === v ? 0.9 : 0);
-      if (s.i >= s.steps.length) this.speech = null;
-    }
+    // Mouth: capped shapes, faster to open than to close, emotion's mouth softened while speaking.
     for (const v of VISEMES) {
-      const w = damp(this.weights.get(v) ?? 0, this.visemeTargets.get(v), 22, dt);
-      this.weights.set(v, w);
+      const goal = this.mouthTarget.get(v) * VISEME_GAIN[v];
+      const cur = this.mouth.get(v);
+      const w = damp(cur, goal, goal > cur ? 18 : 12, dt);
+      this.mouth.set(v, w);
       em.setValue(v, w);
     }
-
     let blink = 0;
     if (this.autoBlink) {
       this.blinkTimer -= dt;
@@ -200,28 +310,15 @@ export class Life {
       if (this.blinkPhase >= 0) {
         this.blinkPhase += dt;
         const p = this.blinkPhase;
-        blink = p < 0.06 ? p / 0.06 : p < 0.1 ? 1 : Math.max(0, 1 - (p - 0.1) / 0.12);
-        if (p > 0.22) {
-          this.blinkPhase = this.doubleBlink ? -0.0001 : -1;
-          if (this.doubleBlink) { this.doubleBlink = false; this.blinkPhase = -1; this.blinkTimer = 0.12; }
-          else this.blinkTimer = 2 + Math.random() * 4;
+        blink = p < 0.07 ? smooth(p / 0.07) : p < 0.11 ? 1 : Math.max(0, 1 - smooth((p - 0.11) / 0.14));
+        if (p > 0.25) {
+          this.blinkPhase = -1;
+          if (this.doubleBlink) { this.doubleBlink = false; this.blinkTimer = 0.15; }
+          else this.blinkTimer = 2.5 + Math.random() * 4;
         }
       }
     }
     em.setValue('blink', blink);
     for (const [name, value] of this.holds) em.setValue(name, value);
-  }
-
-  /** Test hook: keep an expression at a fixed weight (null releases it). */
-  hold(name, value) {
-    if (value == null) this.holds.delete(name);
-    else this.holds.set(name, value);
-  }
-
-  addRot(bone, x, y, z) {
-    const n = this.node(bone);
-    if (!n) return;
-    this._q.setFromEuler(this._e.set(deg(x), deg(y), deg(z)));
-    n.quaternion.multiply(this._q);
   }
 }

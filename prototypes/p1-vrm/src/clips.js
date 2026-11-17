@@ -7,6 +7,64 @@
 // The hips position becomes a world-space position of the normalized hips.
 import * as THREE from 'three';
 
+const LOWER_BODY = /hips|UpperLeg|LowerLeg|Foot|Toes/;
+
+/**
+ * Upper-body variant of a clip on the normalized rig: legs and hips are dropped (the neutral stance keeps
+ * them), and the rotation of the listed bones is scaled down (slerp towards identity) to calm the motion.
+ * `humanBones` of the result lists only the bones it still drives.
+ */
+export function upperBodyClip(clip, vrm, name, scale = {}, fill = null) {
+  const byNode = new Map(Object.keys(vrm.humanoid.humanBones)
+    .map((b) => [vrm.humanoid.getNormalizedBoneNode(b)?.name, b]));
+  const id = new THREE.Quaternion();
+  const q = new THREE.Quaternion();
+  const tracks = [];
+  const bones = new Set();
+  for (const track of clip.tracks) {
+    const [nodeName, prop] = track.name.split('.');
+    const bone = byNode.get(nodeName);
+    if (!bone || LOWER_BODY.test(bone)) continue;
+    const t = track.clone();
+    const s = scale[bone];
+    if (s !== undefined && prop === 'quaternion') {
+      for (let i = 0; i < t.values.length; i += 4) {
+        q.fromArray(t.values, i);
+        id.identity().slerp(q, s).toArray(t.values, i);
+      }
+    }
+    tracks.push(t);
+    bones.add(bone);
+  }
+  // Lower body (and anything else missing) from the `fill` pose, so cross-fades always have a target
+  // for every bone instead of drifting to the T-pose.
+  for (const track of fill?.tracks ?? []) {
+    const bone = byNode.get(track.name.split('.')[0]);
+    if (!bone) continue;
+    const isHipsPos = track.name.endsWith('.position');
+    if (!isHipsPos && bones.has(bone)) continue;
+    tracks.push(track.clone());
+    bones.add(bone);
+  }
+  const out = new THREE.AnimationClip(name, clip.duration, tracks);
+  out.userData = { humanBones: bones, derivedFrom: clip.name };
+  return out;
+}
+
+/** Adds the bones a clip does not animate, held at the `fill` (neutral) pose. Mutates and returns clip. */
+export function completeClip(clip, fill, vrm) {
+  const byNode = new Map(Object.keys(vrm.humanoid.humanBones)
+    .map((b) => [vrm.humanoid.getNormalizedBoneNode(b)?.name, b]));
+  const have = new Set(clip.tracks.map((t) => t.name));
+  for (const track of fill.tracks) {
+    if (have.has(track.name)) continue;
+    clip.tracks.push(track.clone());
+    const bone = byNode.get(track.name.split('.')[0]);
+    if (bone) clip.userData.humanBones.add(bone);
+  }
+  return clip;
+}
+
 export function buildClips(vrm, animations) {
   const humanoid = vrm.humanoid;
   vrm.scene.updateMatrixWorld(true);

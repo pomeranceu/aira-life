@@ -614,9 +614,11 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
     mesh_nodes = []
     head_cm = src.bind_cm[src.joint("Bip001-Head")][:3, 3]
     expr_binds = {}
+    mesh_data = {}
     for mi, mesh in enumerate(src.gltf["meshes"]):
         prim = mesh["primitives"][0]
         pos, nrm, jidx, w = skin_vertices(src, prim, a_rest, t_rest)
+        mesh_data[src.gltf["materials"][prim.get("material", 0)]["name"]] = (pos, jidx, w)
         attrs = {"POSITION": bld.accessor(pos.astype(np.float32), "VEC3", 34962, minmax=True)}
         if nrm is not None:
             attrs["NORMAL"] = bld.accessor(nrm.astype(np.float32), "VEC3", 34962)
@@ -709,12 +711,36 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
                           "shape": {"capsule": {"offset": [0, 0, 0], "radius": radius, "tail": [round(float(x), 4) for x in tail]}}})
         return len(colliders) - 1
 
+    def surface_spheres(material, bone, heights, radius, tie_joints, skip=0.003):
+        """Spheres whose front touches the clothing surface at x≈0 (measured from the T-pose mesh)."""
+        pos, jidx, w = mesh_data[material]
+        tie_cols = [src.joints.index(j) for j in tie_joints]
+        tie_mask = np.isin(jidx, tie_cols) & (w > 0.05)
+        body_v = pos[~tie_mask.any(1)]
+        inv = np.linalg.inv(t_rest[src.joint(bone)])
+        out = []
+        for y in heights:
+            sel = (np.abs(body_v[:, 0]) < 0.03) & (np.abs(body_v[:, 1] - y) < 0.015)
+            if not sel.any():
+                continue
+            front = float(body_v[sel, 2].max())
+            centre = np.array([0.0, y, front - radius - skip])
+            local = (inv @ np.r_[centre, 1])[:3]
+            out.append(sphere(bone, [round(float(x), 4) for x in local], radius))
+            print(f"  chest collider y={y:.2f}: surface z={front:.3f} -> sphere r={radius} on {bone}")
+        return out
+
+    tie_joints = [j for j in src.joints if "tie" in src.nodes[j]["name"].lower()]
     head_local = (np.linalg.inv(t_rest[src.joint("Bip001-Head")]) @ np.r_[head_t + [0, 0.07, 0.01], 1])[:3]
+    # The chest used to be one capsule (Spine2->Neck, r 9 cm). Near the neck it stuck out in front of the
+    # shirt (surface only 4-8 cm ahead of the spine there) and held the tie in the air. Now spheres follow
+    # the measured front of the shirt.
+    chest = (surface_spheres("MI_player_051_mint_4", "Bip001-Spine2", np.arange(1.20, 1.37, 0.03), 0.05, tie_joints)
+             + surface_spheres("MI_player_051_mint_4", "Bip001-Spine1", np.arange(1.08, 1.20, 0.04), 0.06, tie_joints))
     body = [sphere("Bip001-Head", [round(float(x), 4) for x in head_local], 0.085),
-            sphere("Bip001-Neck", [0, 0, 0], 0.05),
-            capsule("Bip001-Spine2", "Bip001-Neck", 0.09),
+            sphere("Bip001-Neck", [0, 0, 0], 0.045),
             capsule("Bip001-L-UpperArm", "Bip001-L-Forearm", 0.04),
-            capsule("Bip001-R-UpperArm", "Bip001-R-Forearm", 0.04)]
+            capsule("Bip001-R-UpperArm", "Bip001-R-Forearm", 0.04)] + chest
     # Kept slightly inside the body surface: larger colliders pushed the skirt outwards at rest.
     legs = [capsule("Bip001-L-Thigh", "Bip001-L-Calf", 0.055),
             capsule("Bip001-R-Thigh", "Bip001-R-Calf", 0.055)]
@@ -725,13 +751,21 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
         if len(chain) < 2:
             continue
         name = base_name(src.nodes[chain[0]]["name"])
-        is_skirt = any(k in name for k in ("qun", "peplum"))
-        joints = []
-        for k in chain:
-            joints.append({"node": node_of[k], "hitRadius": 0.01 if is_skirt else 0.012,
-                           "stiffness": 1.6 if is_skirt else 1.0, "gravityPower": 0.03 if is_skirt else 0.05,
-                           "gravityDir": [0, -1, 0], "dragForce": 0.6 if is_skirt else 0.45})
-        springs.append({"name": name, "joints": joints, "colliderGroups": [1] if is_skirt else [0]})
+        is_skirt = any(k in name for k in ("qun", "peplum")) and "Tie" not in name
+        is_tie = "tie" in name.lower()
+        if is_tie:
+            # Cloth: soft, clearly weighted and well damped, so it lies on the chest, hangs below the bust
+            # and trails the body slightly without fluttering.
+            params = {"hitRadius": 0.008, "stiffness": 0.35, "gravityPower": 0.55, "dragForce": 0.75}
+        elif is_skirt:
+            params = {"hitRadius": 0.01, "stiffness": 1.6, "gravityPower": 0.03, "dragForce": 0.6}
+        else:
+            params = {"hitRadius": 0.012, "stiffness": 1.0, "gravityPower": 0.05, "dragForce": 0.45}
+        joints = [{"node": node_of[k], "gravityDir": [0, -1, 0], **params} for k in chain]
+        groups_for = [0] if not is_skirt else [1]
+        if is_tie and "qun" in name:
+            groups_for = [1]
+        springs.append({"name": name, "joints": joints, "colliderGroups": groups_for})
     spring_ext = {"specVersion": "1.0", "colliders": colliders, "colliderGroups": groups, "springs": springs}
     g["extensions"] = {"VRMC_vrm": vrm, "VRMC_springBone": spring_ext}
     print(f"springs: {len(springs)} chains, colliders {len(colliders)}")

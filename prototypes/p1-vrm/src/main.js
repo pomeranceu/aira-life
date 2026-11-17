@@ -1,12 +1,17 @@
-// P1 viewer: loads the converted VRM, plays clips on the normalized rig, adds the procedural layers,
-// and exposes window.__p1 for automated checks (screenshots, stats).
+// P1 viewer: loads the converted VRM, runs the situation director (body clips + cross-fades), the
+// procedural layers, real-audio mouth, and exposes window.__p1 for automated checks.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { buildClips } from './clips.js';
+import { buildClips, completeClip, upperBodyClip } from './clips.js';
 import { loadMixamoClip } from './mixamo.js';
-import { EMOTIONS, Life, VISEMES, relaxedClip } from './life.js';
+import { startHarness } from './harness.js';
+import { Life, VISEMES, relaxedClip } from './life.js';
+import { Director } from './director.js';
+import { SpeechPlayer } from './speech.js';
+import { TwistDriver } from './twist.js';
+import { EMOTIONS, STATES } from './catalog.js';
 
 const MODEL_URL = new URLSearchParams(location.search).get('model') ?? './models/esper-zero/esper-zero.vrm';
 const $ = (id) => document.getElementById(id);
@@ -34,8 +39,9 @@ shadow.position.y = 0.002;
 scene.add(shadow);
 
 const status = (text) => { $('status').textContent = text; };
-const state = { vrm: null, life: null, mixer: null, clips: [], action: null, springs: null, skeleton: null,
-  materials: new Map(), ready: false, loadMs: 0 };
+const state = { vrm: null, life: null, mixer: null, director: null, speech: null, clips: [], springs: null,
+  skeleton: null, materials: new Map(), ready: false, loadMs: 0 };
+const findClip = (name) => (name === '' ? state.relaxed : state.clips.find((c) => c.name === name));
 
 function resize() {
   const w = canvas.clientWidth;
@@ -81,23 +87,6 @@ function setShading(mode) {
   });
 }
 
-function playClip(name) {
-  const { mixer, life } = state;
-  // No clip = the relaxed pose clip, so every switch is a cross-fade inside the mixer.
-  const clip = state.clips.find((c) => c.name === name) ?? state.relaxed;
-  const next = mixer.clipAction(clip);
-  if (next === state.action) return;
-  next.reset().setLoop(THREE.LoopRepeat, Infinity).play();
-  if (state.action) state.action.crossFadeTo(next, 0.5, false);
-  state.action = next;
-  const bones = new Set(clip.userData.humanBones);
-  if (state.previousBones) for (const b of state.previousBones) bones.add(b); // still fading out
-  life.setClipBones(bones);
-  clearTimeout(state.fadeTimer);
-  state.previousBones = clip.userData.humanBones;
-  state.fadeTimer = setTimeout(() => life.setClipBones(clip.userData.humanBones), 600);
-}
-
 function frame(kind) {
   const h = state.vrm.humanoid.getRawBoneNode('head').getWorldPosition(new THREE.Vector3());
   const presets = { face: [0.55, 0.03], bust: [1.5, -0.25], full: [3.6, -0.75] };
@@ -106,6 +95,34 @@ function frame(kind) {
   controls.target.set(0, h.y + dy * s, 0);
   camera.position.set(0, h.y + dy * s + 0.02, dist * s);
   controls.update();
+}
+
+function chips(containerId, items, onClick, label = (x) => x) {
+  const box = $(containerId);
+  box.innerHTML = '';
+  for (const item of items) {
+    const b = document.createElement('button');
+    b.textContent = label(item);
+    b.dataset.value = item;
+    b.onclick = () => {
+      onClick(item);
+      box.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+    };
+    box.append(b);
+  }
+  return box;
+}
+
+const STATE_LABEL = { idle: 'Nečinná', listening: 'Poslouchá', thinking: 'Přemýšlí', speaking: 'Mluví',
+  relaxed: 'Odpočívá', sitting: 'Sedí' };
+const EMOTION_LABEL = { neutral: 'neutrální', happy: 'radost', sad: 'smutek', angry: 'zlost', confused: 'zmatení',
+  surprised: 'překvapení', relaxed: 'klid', thinking: 'zamyšlení' };
+
+async function speak(name) {
+  state.director.setState('speaking');
+  const item = await state.speech.play(name);
+  status(`Mluví: „${item.text}“ (${item.peaks} slabik / ${item.vowels} samohlásek)`);
+  return item;
 }
 
 async function load() {
@@ -132,42 +149,31 @@ async function load() {
       if (r.status === 'fulfilled') state.clips.push(r.value);
       else console.warn('[p1] Mixamo clip failed', r.reason);
     }
-    state.mixamoFailed = loaded.filter((r) => r.status === 'rejected').length;
   } catch (err) {
     console.warn('[p1] no Mixamo animations', err);
   }
+  for (const clip of state.clips) completeClip(clip, state.relaxed, vrm);
+  // Calm, standing "thinking": the Mixamo clip's arms (hand to chin) with damped head/torso, neutral legs.
+  const thinking = findClip('Mixamo: Thinking');
+  if (thinking) {
+    state.clips.push(upperBodyClip(thinking, vrm, 'Thinking (upper body)',
+      { spine: 0.4, chest: 0.4, upperChest: 0.4, neck: 0.5, head: 0.5 }, state.relaxed));
+  }
   state.mixer = new THREE.AnimationMixer(vrm.scene);
   state.life = new Life(vrm, camera);
+  state.director = new Director({ mixer: state.mixer, findClip, life: state.life, relaxed: state.relaxed });
+  state.speech = new SpeechPlayer(state.life);
+  state.twist = new TwistDriver(vrm);
+  state.speech.onEnd = () => state.director.setState('idle');
   state.loadMs = Math.round(performance.now() - t0);
 
-  const clipSelect = $('clip');
-  clipSelect.innerHTML = '<option value="">Procedurální idle (bez klipu)</option>' +
-    state.clips.map((c) => `<option value="${c.name}">${c.name} (${c.duration.toFixed(1)} s)</option>`).join('');
-  const defaultClip = state.clips.find((c) => c.name === 'Original_Idle') ? 'Original_Idle' : '';
-  clipSelect.value = defaultClip;
-  playClip(defaultClip);
-  clipSelect.onchange = () => playClip(clipSelect.value);
-
-  $('springs').onchange = (e) => {
-    vrm.springBoneManager = e.target.checked ? state.springs : undefined;
-    state.springs?.reset();
-  };
-  $('breath').onchange = (e) => { state.life.breath = e.target.checked; };
-  $('blink').onchange = (e) => { state.life.autoBlink = e.target.checked; };
-  $('look').onchange = (e) => { state.life.lookMode = e.target.value; };
-
-  const emotions = $('emotions');
-  for (const name of EMOTIONS) {
-    const b = document.createElement('button');
-    b.textContent = name;
-    b.dataset.emotion = name;
-    b.onclick = () => {
-      state.life.setEmotion(name, Number($('intensity').value));
-      emotions.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
-    };
-    emotions.append(b);
-  }
-  emotions.querySelector('[data-emotion=neutral]').classList.add('active');
+  chips('states', STATES, (s) => { state.speech.stop(); state.director.setState(s); }, (s) => STATE_LABEL[s]);
+  chips('emotions', EMOTIONS, (e) => state.director.react(e, Number($('intensity').value)), (e) => EMOTION_LABEL[e]);
+  chips('gestures', ['greeting', 'thanks', 'idleAction', 'dance'], (g) => state.director.gesture(g),
+    (g) => ({ greeting: 'pozdrav', thanks: 'poděkování', idleAction: 'protažení', dance: 'tanec' })[g]);
+  chips('speech', ['demo-cs', 'demo-cs-2', 'demo-cs-3'], (n) => speak(n), (n) => n.replace('demo-cs', 'věta'));
+  $('states').querySelector('[data-value=idle]').classList.add('active');
+  $('emotions').querySelector('[data-value=neutral]').classList.add('active');
   $('intensity').oninput = (e) => { state.life.intensity = Number(e.target.value); };
 
   const visemes = $('visemes');
@@ -178,8 +184,22 @@ async function load() {
     b.onpointerup = b.onpointerleave = () => state.life.setViseme(name, 0);
     visemes.append(b);
   }
-  $('say').onclick = () => state.life.say('Ahoj, jsem Aira. Jak se dnes máš?');
 
+  const clipSelect = $('clip');
+  clipSelect.innerHTML = '<option value="">(řídí režisér podle situace)</option>' +
+    state.clips.map((c) => `<option value="${c.name}">${c.name} (${c.duration.toFixed(1)} s)</option>`).join('');
+  clipSelect.onchange = () => {
+    if (clipSelect.value) state.director.play(findClip(clipSelect.value), { fade: 0.6 });
+    else state.director.enterBase(state.director.state);
+  };
+
+  $('springs').onchange = (e) => {
+    vrm.springBoneManager = e.target.checked ? state.springs : undefined;
+    state.springs?.reset();
+  };
+  $('breath').onchange = (e) => { state.life.breath = e.target.checked; };
+  $('blink').onchange = (e) => { state.life.autoBlink = e.target.checked; };
+  $('look').onchange = (e) => { state.life.lookMode = e.target.value; };
   document.querySelectorAll('[data-frame]').forEach((b) => { b.onclick = () => frame(b.dataset.frame); });
   $('scale').oninput = (e) => vrm.scene.scale.setScalar(Number(e.target.value));
   $('turn').oninput = (e) => { vrm.scene.rotation.y = THREE.MathUtils.degToRad(Number(e.target.value)); };
@@ -195,6 +215,7 @@ async function load() {
   };
   $('shading').onchange = (e) => setShading(e.target.value);
   setShading('toon');
+  state.director.setState('idle');
   frame('full');
   state.ready = true;
   status(`Načteno za ${(state.loadMs / 1000).toFixed(1)} s · ${state.clips.length} klipů`);
@@ -203,15 +224,19 @@ async function load() {
 // Render loop with stats.
 const clock = new THREE.Clock();
 const perf = { frames: 0, cpu: 0, last: performance.now(), fps: 0, cpuMs: 0 };
+function step(dt) {
+  state.director.update(dt);
+  state.mixer.update(dt);
+  state.speech.update();
+  state.life.update(dt);
+  state.vrm.update(dt);
+  state.twist.update();
+}
 function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(clock.getDelta(), 0.1);
   const c0 = performance.now();
-  if (state.ready) {
-    state.mixer.update(dt);
-    state.life.update(dt);
-    state.vrm.update(dt);
-  }
+  if (state.ready) step(dt);
   controls.update();
   renderer.render(scene, camera);
   perf.cpu += performance.now() - c0;
@@ -228,8 +253,8 @@ function tick() {
     $('stats').textContent =
       `snímky/s   ${perf.fps.toFixed(0)}\nCPU/snímek ${perf.cpuMs.toFixed(2)} ms\n` +
       `draw calls ${i.render.calls}\ntrojúhelníky ${i.render.triangles}\n` +
-      `geometrie  ${i.memory.geometries}\ntextury    ${i.memory.textures}\nprogramy   ${i.programs?.length ?? '-'}\n` +
-      `JS heap    ${heap}\nnačtení    ${state.loadMs} ms`;
+      `textury    ${i.memory.textures}\nJS heap    ${heap}\n` +
+      `stav       ${state.director?.state ?? '-'}\nklip       ${state.director?.current?.clip.name ?? '-'}`;
   }
 }
 tick();
@@ -237,69 +262,59 @@ tick();
 window.__p1 = {
   get ready() { return state.ready; },
   get vrm() { return state.vrm; },
+  get director() { return state.director; },
+  get speech() { return state.speech; },
   stats: () => ({ fps: perf.fps, cpuMs: perf.cpuMs, calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures,
     geometries: renderer.info.memory.geometries, loadMs: state.loadMs,
     heapMB: performance.memory ? performance.memory.usedJSHeapSize / 1e6 : null }),
-  emotion: (name, w = 0.9) => state.life.setEmotion(name, w),
+  emotion: (name, w = 0.9) => state.director.react(name, w),
   viseme: (name, w = 1) => state.life.setViseme(name, w),
-  clip: (name) => playClip(name),
+  /** Diagnostics: put one clip on the body directly (bypasses the situation logic). */
+  clip: (name) => state.director.play(findClip(name) ?? state.relaxed, { fade: 0.5 }),
+  setState: (s) => state.director.setState(s),
+  auto: (on) => { state.director.auto = on; },
+  gesture: (g) => state.director.gesture(g),
+  speak,
   frame,
   shading: setShading,
   look: (mode) => { state.life.lookMode = mode; },
   blink: (on) => { state.life.autoBlink = on; },
   hold: (name, value) => state.life.hold(name, value),
-  /** Test hook: put the virtual cursor at normalized screen coordinates (-1..1). */
+  clipNames: () => ['', ...state.clips.map((c) => c.name)],
+  clipDuration: (name) => (findClip(name) ?? state.relaxed).duration,
+  /** Renders now and returns the canvas as a JPEG data URL (same task, so no preserveDrawingBuffer needed). */
+  capture: () => {
+    renderer.render(scene, camera);
+    return canvas.toDataURL('image/jpeg', 0.85);
+  },
   pointer: (x, y) => { state.life.pointer.set(x, y); state.life.lookMode = 'cursor'; },
-  /**
-   * Throughput benchmark that does not depend on requestAnimationFrame (works with a hidden window):
-   * n frames of mixer + procedural layers + VRM update (springs, look-at, expressions) + render,
-   * each followed by a 1-pixel readback so the GPU work is included in the time.
-   */
-  bench: (n = 300, clipName = 'Original_Idle') => {
-    const clip = state.clips.find((c) => c.name === clipName) ?? state.relaxed;
-    state.mixer.stopAllAction();
-    state.action = state.mixer.clipAction(clip).reset().play();
-    state.life.setClipBones(clip.userData.humanBones);
+  /** Throughput benchmark independent of requestAnimationFrame (GPU synced by a 1-pixel readback). */
+  bench: (n = 300) => {
     const gl = renderer.getContext();
     const px = new Uint8Array(4);
     const times = [];
-    const updates = [];
     for (let i = 0; i < n; i += 1) {
       const t0 = performance.now();
-      state.mixer.update(1 / 60);
-      state.life.update(1 / 60);
-      state.vrm.update(1 / 60);
-      const t1 = performance.now();
+      step(1 / 60);
       renderer.render(scene, camera);
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       times.push(performance.now() - t0);
-      updates.push(t1 - t0);
     }
     times.sort((a, b) => a - b);
-    const avg = (a) => a.reduce((s, x) => s + x, 0) / a.length;
-    return { frames: n, width: renderer.domElement.width, height: renderer.domElement.height,
-      avgMs: +avg(times).toFixed(2), p95Ms: +times[Math.floor(n * 0.95)].toFixed(2),
-      updateMs: +avg(updates).toFixed(2), maxFps: +(1000 / avg(times)).toFixed(0) };
+    const avg = times.reduce((s, x) => s + x, 0) / n;
+    return { frames: n, avgMs: +avg.toFixed(2), p95Ms: +times[Math.floor(n * 0.95)].toFixed(2), maxFps: +(1000 / avg).toFixed(0) };
   },
-  /** Deterministic check: show `name` at time t (seconds), fully weighted, and render one frame. */
-  seek: (name, t) => {
-    const clip = state.clips.find((c) => c.name === name) ?? state.relaxed;
-    state.mixer.stopAllAction();
-    const action = state.mixer.clipAction(clip);
-    action.reset().play();
-    action.time = t;
-    state.action = action;
-    state.life.setClipBones(clip.userData.humanBones);
-    state.mixer.update(0);
-    state.life.update(1 / 60);
-    state.vrm.update(1 / 60);
+  /** Deterministic still: advance the whole pipeline `frames` times by dt without rendering in between. */
+  advance: (frames = 1, dt = 1 / 60) => {
+    for (let i = 0; i < frames; i += 1) step(dt);
     renderer.render(scene, camera);
-    return clip.duration;
   },
   expressions: () => Object.keys(state.vrm.expressionManager.expressionMap),
   humanBones: () => Object.keys(state.vrm.humanoid.humanBones),
 };
+
+startHarness(window.__p1);
 
 load().catch((err) => {
   console.error(err);

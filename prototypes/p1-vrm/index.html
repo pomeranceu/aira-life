@@ -24,20 +24,8 @@
     </header>
 
     <section>
-      <h2>Animace</h2>
-      <label>Základní pohyb
-        <select id="clip"></select>
-      </label>
-      <label><input type="checkbox" id="springs" checked> Fyzika vlasů a sukně</label>
-      <label><input type="checkbox" id="breath" checked> Dýchání a mikropohyby</label>
-      <label><input type="checkbox" id="blink" checked> Automatické mrkání</label>
-      <label>Pohled
-        <select id="look">
-          <option value="cursor">Za kurzorem</option>
-          <option value="camera">Do kamery</option>
-          <option value="off">Vypnuto</option>
-        </select>
-      </label>
+      <h2>Situace</h2>
+      <div class="chips" id="states"></div>
     </section>
 
     <section>
@@ -47,9 +35,15 @@
     </section>
 
     <section>
-      <h2>Ústa</h2>
+      <h2>Gesta</h2>
+      <div class="chips" id="gestures"></div>
+    </section>
+
+    <section>
+      <h2>Řeč (skutečný hlas AIRY)</h2>
+      <div class="chips" id="speech"></div>
+      <h2>Tvary úst (držet)</h2>
       <div class="chips" id="visemes"></div>
-      <button id="say">Ukázka: „Ahoj, jsem Aira“</button>
     </section>
 
     <section>
@@ -61,6 +55,21 @@
       </div>
       <label>Velikost <input type="range" id="scale" min="0.6" max="1.4" step="0.01" value="1"></label>
       <label>Otočení <input type="range" id="turn" min="-60" max="60" step="1" value="0"></label>
+      <label>Pohled
+        <select id="look">
+          <option value="cursor">Za kurzorem</option>
+          <option value="camera">Do kamery</option>
+          <option value="off">Vypnuto</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h2>Diagnostika</h2>
+      <label>Klip napřímo <select id="clip"></select></label>
+      <label><input type="checkbox" id="springs" checked> Fyzika vlasů, sukně a kravaty</label>
+      <label><input type="checkbox" id="breath" checked> Dýchání a mikropohyby</label>
+      <label><input type="checkbox" id="blink" checked> Automatické mrkání</label>
       <label><input type="checkbox" id="skeleton"> Zobrazit kostru</label>
       <label>Osvětlení
         <select id="shading">
@@ -68,10 +77,6 @@
           <option value="pbr">Původní PBR</option>
         </select>
       </label>
-    </section>
-
-    <section>
-      <h2>Výkon</h2>
       <pre id="stats">–</pre>
     </section>
   </aside>

@@ -1,0 +1,35 @@
+# Opens the P1 viewer in a visible Microsoft Edge window (separate temporary profile, the user's own Edge
+# profile is not touched) with a test scenario, waits for results.json, then closes that window.
+# Example: .\run_live_test.ps1 -Query 'test=clips&only=Original_Idle' -TimeoutSec 120
+param(
+    [Parameter(Mandatory = $true)][string]$Query,
+    [int]$TimeoutSec = 600,
+    [string]$Data = 'D:\AI\AIRA-Next-data'
+)
+$ErrorActionPreference = 'Stop'
+$edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+$profile = Join-Path $env:TEMP 'aira-next-p1-edge'
+$runs = Join-Path $Data 'test-runs'
+New-Item -ItemType Directory -Force $runs | Out-Null
+$before = @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | ForEach-Object Name)
+$url = "http://127.0.0.1:5173/?" + ($Query -replace ' ', '%20')
+$proc = Start-Process $edge -PassThru -ArgumentList @(
+    "--user-data-dir=$profile", '--no-first-run', '--no-default-browser-check', '--new-window',
+    '--hide-crash-restore-bubble', '--disable-session-crashed-bubble', '--restore-last-session=false',
+    # Keep rendering at full rate when other windows cover this one (otherwise rAF stops and the run hangs).
+    '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows',
+    '--autoplay-policy=no-user-gesture-required',
+    '--window-size=1280,900', '--window-position=40,40', '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding', $url)
+$deadline = (Get-Date).AddSeconds($TimeoutSec)
+$result = $null
+while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 3
+    $new = Get-ChildItem $runs -Directory | Where-Object { $before -notcontains $_.Name } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($new -and (Test-Path (Join-Path $new.FullName 'results.json'))) { $result = $new.FullName; break }
+    if ($new -and (Test-Path (Join-Path $new.FullName 'error.json'))) { $result = $new.FullName; break }
+}
+Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" | Where-Object { $_.CommandLine -like "*aira-next-p1-edge*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+if (-not $result) { throw "no result within $TimeoutSec s" }
+$result

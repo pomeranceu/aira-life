@@ -113,8 +113,10 @@ export async function loadMixamoClip(url, vrm, name) {
       tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.quaternion`, track.times, values));
       humanBones.add(bone);
     } else if (property === 'position' && bone === 'hips') {
+      // In place: only the hips height is kept. Horizontal root motion would make the character slide
+      // during cross-fades and walk out of an overlay window; moving the window is the app's job.
       const values = new Float32Array(track.values.length);
-      for (let i = 0; i < values.length; i += 1) values[i] = track.values[i] * hipsScale;
+      for (let i = 0; i < values.length; i += 3) values[i + 1] = track.values[i + 1] * hipsScale;
       tracks.push(new THREE.VectorKeyframeTrack(`${node.name}.position`, track.times, values));
     }
   }

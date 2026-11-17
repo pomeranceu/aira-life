@@ -49,10 +49,26 @@ D:\AI\voice-envs\xtts\Scripts\python.exe test_converted_vrm.py
 | `tools/glb_io.py`, `tools/fbx_io.py`, `tools/fbx_shapes.py` | čtení/zápis GLB, čtení binárního FBX |
 | `tools/analyze_*.py`, `check_*.py`, `scan_fbx.py`, `face_bones.py`, `debug_mapping.py` | diagnostika použitá při zjištěních v P1_REPORT |
 | `src/main.js` | scéna, načtení, UI, měření, testovací háčky `window.__p1` |
-| `src/clips.js` | klipy VRM → normalizovaný rig three-vrm |
-| `src/mixamo.js` | retarget Mixamo FBX → VRM |
-| `src/life.js` | procedurální vrstvy: uvolněná póza, dýchání, pohled, mrkání, emoce, samohlásky |
-| `serve.py` | statický server jen na 127.0.0.1 |
+| `src/catalog.js` | které animace patří ke které situaci, gesta, reakce, pravidla nečinnosti |
+| `src/director.js` | stavový automat situací, vlastní prolínání vah, jednorázová gesta, sezení |
+| `src/life.js` | neutrální postoj, dýchání, postoj podle situace/emoce, pohled, mrkání, výrazy, ústa |
+| `src/speech.js` | přehrávání skutečné řeči a ústa podle obálky zvuku |
+| `src/twist.js` | kosti rotace předloktí (proti zkroucení zápěstí) |
+| `src/clips.js` | klipy VRM → normalizovaný rig; doplnění kostí; horní polovina těla |
+| `src/mixamo.js` | retarget Mixamo FBX → VRM, na místě |
+| `src/harness.js` | živé testy v reálném čase (`?test=clips|situations|tie|faces|rapid|long`) |
+| `tools/run_live_test.ps1` | spustí test ve viditelném okně Edge s dočasným profilem a počká na výsledky |
+| `tools/contact_sheet.py` | skládá snímky z testů do přehledů |
+| `tools/make_speech_demo.py` | ukázkové věty hlasem AIRY (Pocket TTS) do `AIRA-Next-data/speech` |
+| `tools/analyze_tie.py` | kosti kravaty a přední plocha hrudníku |
+| `serve.py` | statický server jen na 127.0.0.1; `POST /p1-log/…` ukládá výsledky testů |
 
-Testovací háčky v konzoli: `__p1.seek(clip, t)`, `__p1.bench(n)`, `__p1.hold(výraz, váha)`, `__p1.pointer(x, y)`,
+Živý test (příklad):
+
+```bash
+powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p1-vrm\tools\run_live_test.ps1 -Query "test=situations&mute=1"
+```
+
+Testovací háčky v konzoli: `__p1.setState(s)`, `__p1.emotion(e)`, `__p1.gesture(g)`, `__p1.speak(n)`,
+`__p1.clip(název)`, `__p1.bench(n)`, `__p1.advance(n, dt)`, `__p1.hold(výraz, váha)`, `__p1.pointer(x, y)`,
 `__p1.frame('face'|'bust'|'full')`, `__p1.stats()`.

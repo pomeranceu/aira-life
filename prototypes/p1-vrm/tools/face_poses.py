@@ -76,30 +76,69 @@ def both_lids(upper, lower):
     return merge(lids("L", upper, lower), lids("R", upper, lower))
 
 
+def side_brow(side, inner=0.0, mid=0.0, outer=0.0, squeeze=0.0):
+    """One eyebrow only (for asymmetric expressions); squeeze > 0 pulls the inner end to the centre."""
+    sx = -squeeze if side == "L" else squeeze
+    return {f"Bon_eyebrow01_{side}": [("move", (sx, inner, 0.0))],
+            f"Bon_eyebrow02_{side}": [("move", (0.0, mid, 0.0))],
+            f"Bon_eyebrow03_{side}": [("move", (0.0, outer, 0.0))]}
+
+
+def side_corner(side, dx=0.0, dy=0.0):
+    """One mouth corner; dx > 0 = outwards."""
+    sx = dx if side == "L" else -dx
+    return {f"Bon_colip_{side}": [("move", (sx, dy, 0.0))], f"Bon_zuiba_{side}": [("move", (sx * 0.4, dy * 0.4, 0.0))]}
+
+
+def mouth_shift(dx):
+    """Moves the whole mouth sideways (not mirrored): dx > 0 = towards the model's left."""
+    ops = {"Bon_uplip_M": [("move", (dx, 0.0, 0.0))], "Bon_Lolip_M": [("move", (dx, 0.0, 0.0))]}
+    for side in ("L", "R"):
+        for b in ("Bon_uplip01", "Bon_uplip02", "Bon_Lolip01", "Bon_Lolip02", "Bon_colip"):
+            ops[f"{b}_{side}"] = [("move", (dx, 0.0, 0.0))]
+    return ops
+
+
+CHEEKS_UP = {"Bon_lianjia": [("move", (0.0, 0.28, 0.06))]}
+
+# Full-weight shapes. At runtime visemes are capped at 0.45-0.62 and emotions run at about 0.8, so these
+# are the maximum, not the typical look. Eyebrows are mostly hidden by the fringe: the eyelids, cheeks and
+# mouth carry the emotion.
 EXPRESSIONS = {
-    # Visemes (VRM presets aa, ih, ou, ee, oh) — Czech a, i, u, e, o.
-    "aa": merge(jaw(15.0), corners(0.1, -0.05), lips(lo_dy=-0.1)),
-    "ih": merge(jaw(5.0), corners(0.35, 0.08), lips(up_dy=0.05)),
-    "ou": merge(jaw(5.0), corners(-0.45, 0.0, 0.25), lips(dx_in=0.18, dz=0.35)),
-    "ee": merge(jaw(8.0), corners(0.25, 0.03), lips(up_dy=0.04)),
-    "oh": merge(jaw(11.0), corners(-0.3, -0.05, 0.15), lips(dx_in=0.1, dz=0.2)),
+    # Visemes (VRM presets aa, ih, ou, ee, oh) — Czech a, i, u, e, o. Rounded lips for o/u (corners in,
+    # lips forward, lips parted vertically) instead of a boxy opening.
+    "aa": merge(jaw(13.0), corners(0.05, -0.04), lips(lo_dy=-0.06)),
+    "ih": merge(jaw(4.0), corners(0.28, 0.06), lips(up_dy=0.04)),
+    "ou": merge(jaw(4.0), corners(-0.4, 0.0, 0.25), lips(dx_in=0.14, dz=0.32, up_dy=0.02, lo_dy=-0.02)),
+    "ee": merge(jaw(7.0), corners(0.2, 0.03), lips(up_dy=0.03)),
+    "oh": merge(jaw(10.0), corners(-0.22, -0.02, 0.12), lips(dx_in=0.06, dz=0.22, up_dy=0.06, lo_dy=-0.05)),
     # Eyes
     "blink": both_lids(62.0, -10.0),
     "blinkLeft": lids("L", 62.0, -10.0),
     "blinkRight": lids("R", 62.0, -10.0),
     # Emotions
-    "happy": merge(both_lids(14.0, -14.0), corners(0.25, 0.35), brows(0.15, 0.15, 0.1),
-                   {"Bon_lianjia": [("move", (0.0, 0.25, 0.05))]}),
-    "relaxed": merge(both_lids(20.0, -6.0), corners(0.1, 0.15)),
-    "sad": merge(both_lids(12.0, 0.0), corners(0.0, -0.3), brows(0.35, 0.05, -0.2)),
-    "angry": merge(both_lids(8.0, -10.0), corners(-0.05, -0.15), brows(-0.35, -0.2, 0.05, squeeze=0.15)),
-    "surprised": merge(both_lids(-12.0, 4.0), jaw(7.0), brows(0.5, 0.5, 0.4)),
+    # Happy: eye smile (lower lids rise), lifted cheeks, corners up and out, mouth softly open.
+    "happy": merge(both_lids(10.0, -20.0), corners(0.25, 0.38), brows(0.15, 0.15, 0.1), CHEEKS_UP,
+                   jaw(3.0), lips(up_dy=0.03)),
+    # Relaxed: soft heavy lids, faint smile.
+    "relaxed": merge(both_lids(22.0, -6.0), corners(0.06, 0.16), brows(0.05, 0.05, 0.0)),
+    # Sad: inner brows up and outer down, drooping lids, corners down, lower lip pushed up (pout).
+    "sad": merge(both_lids(17.0, -4.0), corners(-0.05, -0.36), brows(0.45, 0.1, -0.25), lips(lo_dy=0.05)),
+    # Angry: V-shaped brows pulled together, lowered upper and raised lower lids (glare), pressed lips,
+    # corners down, slight cheek tension.
+    "angry": merge(both_lids(13.0, -15.0), corners(-0.06, -0.22), brows(-0.45, -0.15, 0.1, squeeze=0.25),
+                   lips(up_dy=-0.03, lo_dy=0.04), {"Bon_lianjia": [("move", (0.0, 0.1, 0.0))]}),
+    # Surprised: raised brows, wide eyes, dropped jaw with rounded lips.
+    "surprised": merge(both_lids(-14.0, 4.0), jaw(9.0), brows(0.5, 0.5, 0.4), corners(-0.1, 0.0, 0.05)),
     # AIRA-specific (custom expressions)
-    "thinking": merge(lids("L", 12.0, -4.0), lids("R", 18.0, -8.0), corners(-0.05, -0.05),
-                      {"Bon_eyebrow01_L": [("move", (0.0, 0.3, 0.0))], "Bon_eyebrow02_L": [("move", (0.0, 0.3, 0.0))],
-                       "Bon_eyebrow01_R": [("move", (0.0, -0.15, 0.0))]}),
-    "confused": merge(brows(0.25, 0.1, -0.1), {"Bon_eyebrow01_R": [("move", (0.0, -0.2, 0.0))]},
-                      corners(-0.05, -0.1), lids("R", 10.0, -6.0)),
+    # Thinking: one brow up, the other eye narrowed, mouth pulled to one side and pressed.
+    "thinking": merge(lids("L", 6.0, -2.0), lids("R", 17.0, -10.0), side_brow("L", 0.35, 0.3, 0.1),
+                      side_brow("R", -0.15, -0.05, 0.0, squeeze=0.1), mouth_shift(0.28), side_corner("L", 0.05, 0.1),
+                      side_corner("R", -0.08, -0.04), lips(up_dy=-0.03, lo_dy=0.05)),
+    # Confused: asymmetric brows, one eye wider, mouth slightly open and uneven.
+    "confused": merge(side_brow("L", 0.45, 0.35, 0.15), side_brow("R", -0.25, -0.1, 0.05, squeeze=0.15),
+                      lids("L", -6.0, 2.0), lids("R", 8.0, -4.0), jaw(4.0), side_corner("L", -0.05, -0.1),
+                      side_corner("R", 0.05, 0.05), mouth_shift(-0.08)),
 }
 
 # Preset expressions that should suppress blink/mouth while they are strong (VRM override settings).
