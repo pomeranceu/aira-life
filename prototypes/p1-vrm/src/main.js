@@ -88,13 +88,36 @@ function setShading(mode) {
 }
 
 function frame(kind) {
+  if (kind === 'skirt' || kind === 'skirtSide') {
+    // Follows the hips (sitting, lifted legs), close enough to see the hem against the thighs.
+    const hp = state.vrm.humanoid.getRawBoneNode('hips').getWorldPosition(new THREE.Vector3());
+    controls.target.set(hp.x, hp.y - 0.12, hp.z);
+    if (kind === 'skirt') camera.position.set(hp.x + 0.35, hp.y - 0.05, hp.z + 1.05);
+    else camera.position.set(hp.x + 1.0, hp.y - 0.05, hp.z + 0.35);
+    controls.update();
+    return;
+  }
   const h = state.vrm.humanoid.getRawBoneNode('head').getWorldPosition(new THREE.Vector3());
-  const presets = { face: [0.55, 0.03], bust: [1.5, -0.25], full: [3.6, -0.75] };
-  const [dist, dy] = presets[kind];
+  // [distance, height offset from the head, side (1 = from the model's left)]
+  const presets = { face: [0.55, 0.03, 0], bust: [1.5, -0.25, 0], full: [3.6, -0.75, 0],
+    side: [0.9, -0.2, 1], legs: [2.0, -0.85, 0], legsSide: [2.0, -0.85, 1] };
+  const [dist, dy, side] = presets[kind];
   const s = state.vrm.scene.scale.x;
-  controls.target.set(0, h.y + dy * s, 0);
-  camera.position.set(0, h.y + dy * s + 0.02, dist * s);
+  controls.target.set(0, h.y + dy * s, side ? 0.06 : 0);
+  // Three-quarter side view (60 deg from the front): the jacket sleeve hides the tie in a pure profile.
+  if (side) camera.position.set(dist * s * 0.87, h.y + dy * s, 0.06 + dist * s * 0.5);
+  else camera.position.set(0, h.y + dy * s + 0.02, dist * s);
   controls.update();
+}
+
+/** Cloth test modes: 'off' (no physics), 'nocollide' (gravity and inertia, no colliders), 'full'. */
+function springMode(mode) {
+  const mgr = state.springs;
+  if (!mgr) return;
+  state.colliderBackup ??= new Map([...mgr.joints].map((j) => [j, j.colliderGroups]));
+  for (const j of mgr.joints) j.colliderGroups = mode === 'nocollide' ? [] : state.colliderBackup.get(j);
+  state.vrm.springBoneManager = mode === 'off' ? undefined : mgr;
+  mgr.reset();
 }
 
 function chips(containerId, items, onClick, label = (x) => x) {
@@ -115,7 +138,8 @@ function chips(containerId, items, onClick, label = (x) => x) {
 
 const STATE_LABEL = { idle: 'Nečinná', listening: 'Poslouchá', thinking: 'Přemýšlí', speaking: 'Mluví',
   relaxed: 'Odpočívá', sitting: 'Sedí' };
-const EMOTION_LABEL = { neutral: 'neutrální', happy: 'radost', sad: 'smutek', angry: 'zlost', confused: 'zmatení',
+const EMOTION_LABEL = { neutral: 'neutrální', happy: 'radost', sad: 'smutek', angry: 'zlost', disgust: 'znechucení',
+  confused: 'zmatení',
   surprised: 'překvapení', relaxed: 'klid', thinking: 'zamyšlení' };
 
 async function speak(name) {
@@ -277,6 +301,7 @@ window.__p1 = {
   gesture: (g) => state.director.gesture(g),
   speak,
   frame,
+  springMode,
   shading: setShading,
   look: (mode) => { state.life.lookMode = mode; },
   blink: (on) => { state.life.autoBlink = on; },

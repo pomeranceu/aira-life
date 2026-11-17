@@ -22,6 +22,10 @@ class Probe {
     this.prev = new Map();
     this.tie = ['Bn_r_tie_002', 'Bn_r_tie_003', 'Bn_r_tie_004', 'Bn_r_tie_005']
       .map((n) => vrm.scene.getObjectByName(n)).filter(Boolean);
+    // Skirt joints (spring chains "qun") checked against the thighs.
+    this.skirt = [];
+    // End bones carry no geometry, so they are not checked.
+    vrm.scene.traverse((o) => { if (/^Bn_[lmr]_qun[A-Z]/.test(o.name) && !o.name.includes('_end')) this.skirt.push(o); });
     this.chest = [];
     for (const group of vrm.springBoneManager?.colliderGroups ?? []) {
       for (const c of group.colliders) {
@@ -40,8 +44,8 @@ class Probe {
     this.frames = 0;
     this.frameMs = [];
     this.flags = { handInTorso: 0, handInHead: 0, forearmInTorso: 0, thighsOverlap: 0, headTurn: 0, torsoTwist: 0,
-      wristTwist: 0, snap: 0, tieInside: 0, tieFloating: 0 };
-    this.max = { headTurnDeg: 0, torsoTwistDeg: 0, wristTwistDeg: 0, snapDegPerS: 0, snapBone: '',
+      wristTwist: 0, snap: 0, tieInside: 0, tieFloating: 0, skirtInThigh: 0 };
+    this.max = { skirtDepthMm: 0, headTurnDeg: 0, torsoTwistDeg: 0, wristTwistDeg: 0, snapDegPerS: 0, snapBone: '',
       tiePenetrationMm: 0, tieGapMm: 0 };
   }
 
@@ -122,6 +126,23 @@ class Probe {
     this.max.torsoTwistDeg = Math.max(this.max.torsoTwistDeg, twist);
     if (headTurn > 70) this.flags.headTurn += 1;
     if (twist > 45) this.flags.torsoTwist += 1;
+    // Skirt: skirt joints inside a thigh (thigh = segment hip->knee, radius 6 cm measured on the mesh).
+    if (this.skirt.length) {
+      let deepest = 0;
+      let who = '';
+      for (const o of this.skirt) {
+        const p = o.getWorldPosition(new THREE.Vector3());
+        for (const [a, b] of [lt, rt]) {
+          const d = 0.06 - Probe.segDist(p, a, b);
+          if (d > deepest) { deepest = d; who = o.name; }
+        }
+      }
+      if (deepest > 0.01) this.flags.skirtInThigh += 1;
+      if (Math.round(deepest * 1000) > this.max.skirtDepthMm) {
+        this.max.skirtDepthMm = Math.round(deepest * 1000);
+        this.max.skirtJoint = who;
+      }
+    }
     // Tie: depth inside the chest colliders (penetration) and gap of the upper tie above the chest
     // surface (levitation). Distances are bone centres to sphere surfaces, in millimetres.
     if (this.tie.length && this.chest.length) {
@@ -217,6 +238,45 @@ async function run(p1) {
       await sleep(900 + (i % 3) * 400);
     }
     results.items.push({ sequence: names, ...probe.summary() });
+  } else if (kind === 'cloth') {
+    // Tie step by step, then tie and skirt in motion. Each step: [label, frame, seconds, action].
+    p1.auto(false);
+    const steps = [
+      ['tie-nophysics', 'side', 2, () => { p1.setState('idle'); p1.springMode('off'); }],
+      ['tie-gravity-only', 'side', 3, () => p1.springMode('nocollide')],
+      ['tie-full', 'side', 3, () => p1.springMode('full')],
+      ['tie-idle', 'side', 3, () => p1.setState('idle')],
+      ['tie-walk', 'side', 4, () => p1.clip('Mixamo: Walking')],
+      ['tie-bow', 'side', 3, () => p1.clip('Mixamo: Thankful')],
+      ['tie-turn', 'bust', 4, () => p1.clip('Mixamo: Look Around')],
+      ['tie-sit', 'side', 6, () => p1.setState('sitting')],
+      ['tie-fast', 'bust', 3, () => { p1.setState('idle'); setTimeout(() => p1.clip('Mixamo: Rumba Dancing'), 500);
+        setTimeout(() => p1.gesture('greeting'), 1200); setTimeout(() => p1.setState('thinking'), 2000); }],
+      ['skirt-stand', 'skirt', 2, () => p1.setState('idle')],
+      ['skirt-idle', 'skirtSide', 3, () => p1.setState('relaxed')],
+      ['skirt-walk', 'skirt', 4, () => p1.clip('Mixamo: Walking')],
+      ['skirt-walk-side', 'skirtSide', 3, () => p1.clip('Mixamo: Walking')],
+      ['skirt-sit-cross', 'skirt', 7, () => p1.setState('sitting')],
+      ['skirt-leglift', 'skirtSide', 3, () => p1.clip('Mixamo: Female Standing Pose')],
+      ['skirt-kick', 'skirt', 4, () => p1.clip('Mixamo: Breakdance Uprock Var 2')],
+      ['skirt-fast', 'skirt', 3, () => { p1.setState('idle'); setTimeout(() => p1.clip('Mixamo: Snake Hip Hop Dance'), 400);
+        setTimeout(() => p1.setState('sitting'), 1100); setTimeout(() => p1.setState('idle'), 2000); }],
+    ];
+    let shot = 0;
+    for (const [label, view, seconds, action] of steps) {
+      p1.frame(view);
+      action();
+      probe.reset();
+      const n = Math.max(2, Math.round(seconds / 0.5));
+      for (let s = 0; s < n; s += 1) {
+        await sleep((seconds * 1000) / n);
+        if (view.startsWith('skirt')) p1.frame(view);
+        await capture(`f${String(shot++).padStart(3, '0')}-${label}-x`);
+      }
+      const sum = probe.summary();
+      results.items.push({ step: label, tieGapMm: sum.max.tieGapMm, tiePenMm: sum.max.tiePenetrationMm,
+        skirtDepthMm: sum.max.skirtDepthMm, skirtJoint: sum.max.skirtJoint, flags: sum.flags, fps: sum.fps });
+    }
   } else if (kind === 'rapid') {
     // Fast changes through the director (states, emotions, gestures, speech), 0.3-1.2 s apart.
     const steps = [
@@ -247,7 +307,7 @@ async function run(p1) {
     p1.blink(false);
     await sleep(1500);
     p1.frame('face');
-    const shapes = ['neutral', 'happy', 'relaxed', 'sad', 'angry', 'surprised', 'thinking', 'confused'];
+    const shapes = ['neutral', 'happy', 'relaxed', 'sad', 'angry', 'disgust', 'surprised', 'thinking', 'confused'];
     let n = 0;
     for (const name of shapes) {
       p1.emotion(name, 0.8);
@@ -271,6 +331,13 @@ async function run(p1) {
       await capture(`f${String(n++).padStart(3, '0')}-speech-x`);
     }
     results.items.push({ speech: item.name, syllablePeaks: item.peaks, vowels: item.vowels, ...probe.summary() });
+    // Thinking in motion: gaze wandering, head tilt, changing expression, hand gesture.
+    p1.frame('bust');
+    p1.setState('thinking');
+    for (let k = 0; k < 18; k += 1) {
+      await sleep(600);
+      await capture(`f${String(n++).padStart(3, '0')}-thinking-x`);
+    }
   } else if (kind === 'situations' || kind === 'tie') {
     // Script of [seconds, action]; frames captured every `every` seconds into one numbered film strip.
     const script = kind === 'situations' ? [

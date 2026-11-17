@@ -5,7 +5,7 @@
 // runtime, "" = the relaxed procedural pose.
 
 export const STATES = ['idle', 'listening', 'thinking', 'speaking', 'relaxed', 'sitting'];
-export const EMOTIONS = ['neutral', 'happy', 'sad', 'angry', 'confused', 'surprised', 'relaxed', 'thinking'];
+export const EMOTIONS = ['neutral', 'happy', 'sad', 'angry', 'disgust', 'confused', 'surprised', 'relaxed', 'thinking'];
 
 /** Base loop per state. `fadeIn` is the cross-fade into this state's clip. */
 export const BASE = {
@@ -41,6 +41,7 @@ export const REACTIONS = {
   happy: { expression: 'happy', gesture: null },
   sad: { expression: 'sad', gesture: null },
   angry: { expression: 'angry', gesture: null },
+  disgust: { expression: 'disgust', gesture: null },
   confused: { expression: 'confused', gesture: null },
   surprised: { expression: 'surprised', gesture: null },
   relaxed: { expression: 'relaxed', gesture: null },

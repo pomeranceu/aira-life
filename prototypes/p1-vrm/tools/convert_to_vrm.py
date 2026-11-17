@@ -13,6 +13,7 @@ What it does
 Usage: python convert_to_vrm.py <source.glb> <textures dir> <out.vrm> [--no-anim]
 """
 import argparse
+import collections
 import json
 import os
 import re
@@ -406,7 +407,8 @@ def bake_clip(src, anim, a_rest, t_rest, new_parent, order, hips, hips_ancestors
         old_world[n] = local if p is None else np.einsum("fij,fjk->fik", world_of(p), local)
         return old_world[n]
 
-    animated = {j for j in src.joints if j in channels} | {hips}
+    # End bones are never animated: they only mark segment tips (placed from geometry, see fix_end_bones).
+    animated = {j for j in src.joints if j in channels and "_end" not in src.nodes[j]["name"]} | {hips}
     tracks = {}
     new_world = {}
     for j in order:
@@ -512,8 +514,13 @@ def spring_chains(src, new_parent):
         if not kids:
             chains.append(path)
             return
-        for k in kids:
-            walk(k, path)
+        # A joint may belong to one spring only: the first child continues this chain, every other
+        # branch becomes its own chain starting at its first joint. (Sharing the branch joint, as before,
+        # made two springs overwrite the same rotation each frame: Bn_r_qunD fought itself.)
+        kids = sorted(kids, key=lambda k: src.nodes[k]["name"])
+        walk(kids[0], path)
+        for k in kids[1:]:
+            walk(k, [])
 
     for r in sorted(roots):
         walk(r, [])
@@ -555,6 +562,53 @@ class Builder:
         return len(self.gltf["accessors"]) - 1
 
 
+def fix_end_bones(src, t_rest, new_parent, skinned, min_weight=0.5):
+    """Places each "<bone>_end" joint at the far end of the geometry its parent bone carries.
+
+    End bones skin nothing, and in this export their positions are leftovers (Bn_r_tie_005_end pointed
+    straight back into the chest while the tie hangs down from that bone). Spring bones use the vector
+    joint -> child as the segment's rest direction, so a wrong end bone turns the last segment by up to
+    90 degrees under gravity: the end of the tie stuck out forwards. Rotation stays the parent's.
+    """
+    children = collections.defaultdict(list)
+    for j, p in new_parent.items():
+        children[p].append(j)
+    col = {j: i for i, j in enumerate(src.joints)}
+    fixed = 0
+    for j in src.joints:
+        name = src.nodes[j]["name"]
+        p = new_parent[j]
+        if p is None or "_end" not in name or "_end" in src.nodes[p]["name"] or p not in src.weighted:
+            continue
+        if not SPRING_PATTERN.match(src.nodes[p]["name"]):
+            continue  # only spring chains use the end bone as a segment tip
+        origin = t_rest[p][:3, 3]
+        pts = []
+        for pos, _normals, jidx, w in skinned:
+            mask = ((jidx == col[p]) & (w >= min_weight)).any(1)
+            pts.append(pos[mask])
+        pts = np.concatenate(pts) if pts else np.zeros((0, 3))
+        if len(pts) < 3:
+            continue
+        rel = pts - origin
+        # Direction: from the joint towards the far part of its geometry (mean of the outer half).
+        dist = np.linalg.norm(rel, axis=1)
+        outer = rel[dist >= np.median(dist)]
+        d = outer.mean(0)
+        if np.linalg.norm(d) < 1e-6:
+            continue
+        d /= np.linalg.norm(d)
+        length = max(float((rel @ d).max()), 0.01)
+        tail = origin + d * length
+        t = t_rest[p].copy()
+        t[:3, 3] = tail
+        t_rest[j] = t
+        fixed += 1
+        if "tie" in name:
+            print(f"  end bone {base_name(name)}: direction {np.round(d, 2)}, length {length * 100:.1f} cm")
+    print(f"  end bones placed from geometry: {fixed}")
+
+
 def convert(src_path, tex_dir, out_path, with_anim=True):
     t0 = time.time()
     src = Source(src_path)
@@ -575,6 +629,10 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
 
     for j in src.joints:
         visit(j)
+
+    # Skin every mesh first: the end bones are placed from the geometry their parent bone carries.
+    skinned = [skin_vertices(src, m["primitives"][0], a_rest, t_rest) for m in src.gltf["meshes"]]
+    fix_end_bones(src, t_rest, new_parent, skinned)
 
     bld = Builder()
     g = bld.gltf
@@ -617,7 +675,7 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
     mesh_data = {}
     for mi, mesh in enumerate(src.gltf["meshes"]):
         prim = mesh["primitives"][0]
-        pos, nrm, jidx, w = skin_vertices(src, prim, a_rest, t_rest)
+        pos, nrm, jidx, w = skinned[mi]
         mesh_data[src.gltf["materials"][prim.get("material", 0)]["name"]] = (pos, jidx, w)
         attrs = {"POSITION": bld.accessor(pos.astype(np.float32), "VEC3", 34962, minmax=True)}
         if nrm is not None:
@@ -735,15 +793,70 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
     # The chest used to be one capsule (Spine2->Neck, r 9 cm). Near the neck it stuck out in front of the
     # shirt (surface only 4-8 cm ahead of the spine there) and held the tie in the air. Now spheres follow
     # the measured front of the shirt.
-    chest = (surface_spheres("MI_player_051_mint_4", "Bip001-Spine2", np.arange(1.20, 1.37, 0.03), 0.05, tie_joints)
-             + surface_spheres("MI_player_051_mint_4", "Bip001-Spine1", np.arange(1.08, 1.20, 0.04), 0.06, tie_joints))
+    def behind_tie(radius=0.05, hit=0.008, margin=0.002):
+        """Spheres right behind the tie bones' rest positions (fixed to the chest).
+
+        The tie bones run 1.5-2 cm inside the cloth surface, so spheres fitted to the shirt surface pushed
+        them about 2 cm forward at rest and the tie stood off the chest. Placed from the bones themselves,
+        the colliders touch nothing at rest and only stop the tie from moving into the body.
+        """
+        names = ["Bn_r_tie_001", "Bn_r_tie_002", "Bn_r_tie_003", "Bn_r_tie_004", "Bn_r_tie_005", "Bn_r_tie_005_end"]
+        pts = [t_rest[src.joint(n)][:3, 3] for n in names]
+        inv = np.linalg.inv(t_rest[src.joint("Bip001-Spine2")])
+        out = []
+        for i in range(1, len(pts)):
+            a, b = pts[i - 1], pts[i]
+            d = (b - a) / np.linalg.norm(b - a)
+            normal = np.array([0.0, -d[2], d[1]]) if d[1] < 0 else np.array([0.0, d[2], -d[1]])
+            if normal[2] < 0:
+                normal = -normal
+            for p in (a, (a + b) / 2):
+                centre = p - normal * (radius + hit + margin)
+                local = (inv @ np.r_[centre, 1])[:3]
+                out.append(sphere("Bip001-Spine2", [round(float(x), 4) for x in local], radius))
+        print(f"  tie colliders: {len(out)} spheres behind the tie bones")
+        return out
+
+    chest = behind_tie() + surface_spheres("MI_player_051_mint_4", "Bip001-Spine1", np.arange(1.08, 1.17, 0.04), 0.06,
+                                           tie_joints)
     body = [sphere("Bip001-Head", [round(float(x), 4) for x in head_local], 0.085),
             sphere("Bip001-Neck", [0, 0, 0], 0.045),
             capsule("Bip001-L-UpperArm", "Bip001-L-Forearm", 0.04),
             capsule("Bip001-R-UpperArm", "Bip001-R-Forearm", 0.04)] + chest
-    # Kept slightly inside the body surface: larger colliders pushed the skirt outwards at rest.
-    legs = [capsule("Bip001-L-Thigh", "Bip001-L-Calf", 0.055),
-            capsule("Bip001-R-Thigh", "Bip001-R-Calf", 0.055)]
+    def thigh_spheres(side, hit=0.015, margin=0.003):
+        """Spheres along the thigh, sized from the measured leg mesh (radius 72-78 mm at the hip tapering to
+        ~47 mm at the knee). A single 55 mm capsule let the legs sink 2-3 cm into the skirt before anything
+        collided. Each sphere is also kept clear of every skirt joint at rest, so the skirt is not pushed
+        out while standing (the skirt hugs the hips)."""
+        thigh, calf = src.joint(f"Bip001-{side}-Thigh"), src.joint(f"Bip001-{side}-Calf")
+        a, c = t_rest[thigh][:3, 3], t_rest[calf][:3, 3]
+        leg_cols = [i for i, j in enumerate(src.joints)
+                    if re.search(r"Thigh|Calf|legMuscle|LegMuscle|legRing|knee", src.nodes[j]["name"])
+                    and f"-{side}-" in src.nodes[j]["name"] or f"_{side.lower()}_" in src.nodes[j]["name"]
+                    and re.search(r"leg|Leg|knee", src.nodes[j]["name"])]
+        pos, jidx, w = mesh_data["MI_player_051_mint_4"]
+        leg_v = pos[(np.isin(jidx, leg_cols) & (w > 0.5)).any(1)]
+        skirt_joints = [t_rest[j][:3, 3] for j in src.joints if SPRING_PATTERN.match(src.nodes[j]["name"])
+                        and re.search(r"qun|peplum", src.nodes[j]["name"])]
+        skirt_joints = np.array(skirt_joints)
+        ab = c - a
+        t_all = np.clip(((leg_v - a) @ ab) / (ab @ ab), 0, 1)
+        d_all = np.linalg.norm(leg_v - (a + np.outer(t_all, ab)), axis=1)
+        inv = np.linalg.inv(t_rest[thigh])
+        out = []
+        for t in (0.08, 0.22, 0.36, 0.5, 0.64, 0.78):
+            centre = a + ab * t
+            sel = np.abs(t_all - t) < 0.07
+            measured = float(np.median(d_all[sel])) if sel.any() else 0.06
+            clear = float(np.min(np.linalg.norm(skirt_joints - centre, axis=1))) - hit - margin
+            radius = max(0.02, min(measured * 0.95, clear))
+            local = (inv @ np.r_[centre, 1])[:3]
+            out.append(sphere(f"Bip001-{side}-Thigh", [round(float(x), 4) for x in local], round(radius, 4)))
+            print(f"  {side} thigh collider t={t:.2f}: measured r {measured * 1000:.0f} mm, clear {clear * 1000:.0f} mm"
+                  f" -> {radius * 1000:.0f} mm")
+        return out
+
+    legs = thigh_spheres("L") + thigh_spheres("R")
     groups.append({"name": "body", "colliders": body})
     groups.append({"name": "legs", "colliders": legs})
     springs = []
@@ -753,12 +866,16 @@ def convert(src_path, tex_dir, out_path, with_anim=True):
         name = base_name(src.nodes[chain[0]]["name"])
         is_skirt = any(k in name for k in ("qun", "peplum")) and "Tie" not in name
         is_tie = "tie" in name.lower()
-        if is_tie:
+        if is_tie and "qun" in name:
+            # Decorative tie on the skirt: hangs and swings a little, kept off the thighs.
+            params = {"hitRadius": 0.012, "stiffness": 0.8, "gravityPower": 0.3, "dragForce": 0.7}
+        elif is_tie:
             # Cloth: soft, clearly weighted and well damped, so it lies on the chest, hangs below the bust
             # and trails the body slightly without fluttering.
             params = {"hitRadius": 0.008, "stiffness": 0.35, "gravityPower": 0.55, "dragForce": 0.75}
         elif is_skirt:
-            params = {"hitRadius": 0.01, "stiffness": 1.6, "gravityPower": 0.03, "dragForce": 0.6}
+            # Pleated skirt: holds its shape but yields to the legs and swings a little with the hips.
+            params = {"hitRadius": 0.015, "stiffness": 1.0, "gravityPower": 0.12, "dragForce": 0.6}
         else:
             params = {"hitRadius": 0.012, "stiffness": 1.0, "gravityPower": 0.05, "dragForce": 0.45}
         joints = [{"node": node_of[k], "gravityDir": [0, -1, 0], **params} for k in chain]

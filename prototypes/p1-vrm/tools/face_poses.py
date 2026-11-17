@@ -101,6 +101,30 @@ def mouth_shift(dx):
 
 CHEEKS_UP = {"Bon_lianjia": [("move", (0.0, 0.28, 0.06))]}
 
+# Upper-lid bones from the inner to the outer corner of the eye (measured positions, see face_bones.py).
+UPPER_INNER = ("BON_eyelid04_up", "BON_eyelid02_up")
+UPPER_MID = ("BON_eyelid_up",)
+UPPER_OUTER = ("BON_eyelid03_up", "BON_eyelid05_up")
+
+
+def shaped_lids(inner, mid, outer, lower):
+    """Upper lid shape per region (degrees, + = closing) and lower lids; both eyes."""
+    ops = {}
+    for side in ("L", "R"):
+        for names, deg in ((UPPER_INNER, inner), (UPPER_MID, mid), (UPPER_OUTER, outer)):
+            for b in names:
+                ops[f"{b}_{side}"] = [("rot", "x", deg, _eye(side))]
+        for b in LOWER_LIDS:
+            ops[f"{b}_{side}"] = [("rot", "x", lower, _eye(side))]
+    return ops
+
+
+def sneer(side, up=0.12):
+    """Raises the upper lip and the corner on one side (disgust)."""
+    sx = 0.05 if side == "L" else -0.05
+    return {f"Bon_uplip01_{side}": [("move", (0.0, up, 0.02))], f"Bon_uplip02_{side}": [("move", (0.0, up * 0.8, 0.02))],
+            f"Bon_colip_{side}": [("move", (sx, up * 0.7, 0.0))], "Bon_uplip_M": [("move", (0.0, up * 0.4, 0.0))]}
+
 # Full-weight shapes. At runtime visemes are capped at 0.45-0.62 and emotions run at about 0.8, so these
 # are the maximum, not the typical look. Eyebrows are mostly hidden by the fringe: the eyelids, cheeks and
 # mouth carry the emotion.
@@ -122,12 +146,18 @@ EXPRESSIONS = {
                    jaw(3.0), lips(up_dy=0.03)),
     # Relaxed: soft heavy lids, faint smile.
     "relaxed": merge(both_lids(22.0, -6.0), corners(0.06, 0.16), brows(0.05, 0.05, 0.0)),
-    # Sad: inner brows up and outer down, drooping lids, corners down, lower lip pushed up (pout).
-    "sad": merge(both_lids(17.0, -4.0), corners(-0.05, -0.36), brows(0.45, 0.1, -0.25), lips(lo_dy=0.05)),
-    # Angry: V-shaped brows pulled together, lowered upper and raised lower lids (glare), pressed lips,
-    # corners down, slight cheek tension.
-    "angry": merge(both_lids(13.0, -15.0), corners(-0.06, -0.22), brows(-0.45, -0.15, 0.1, squeeze=0.25),
-                   lips(up_dy=-0.03, lo_dy=0.04), {"Bon_lianjia": [("move", (0.0, 0.1, 0.0))]}),
+    # Sad: lids droop towards the OUTER corners while the inner ends lift (the anime "tare-me" look),
+    # inner brows up and outer down, corners clearly down, a slight pout; the gaze is lowered at runtime.
+    "sad": merge(shaped_lids(inner=-4.0, mid=12.0, outer=24.0, lower=-3.0), corners(-0.06, -0.42),
+                 brows(0.5, 0.15, -0.3), lips(lo_dy=0.06), jaw(1.0)),
+    # Angry: the former "sad" shape (user review 2026-11-17: it read as anger) — heavy level lids, pressed
+    # corners down, brows inner up/outer down.
+    "angry": merge(both_lids(17.0, -4.0), corners(-0.05, -0.36), brows(0.45, 0.1, -0.25), lips(lo_dy=0.05)),
+    # Disgust: the former "angry" glare plus a one-sided sneer (upper lip and corner raised on the left),
+    # squinting lower lids and tense cheeks.
+    "disgust": merge(both_lids(13.0, -18.0), corners(-0.04, -0.15), brows(-0.45, -0.15, 0.1, squeeze=0.25),
+                     sneer("L", 0.13), side_corner("R", -0.05, -0.12),
+                     {"Bon_lianjia_L": [("move", (0.0, 0.2, 0.03))], "Bon_lianjia_R": [("move", (0.0, 0.08, 0.0))]}),
     # Surprised: raised brows, wide eyes, dropped jaw with rounded lips.
     "surprised": merge(both_lids(-14.0, 4.0), jaw(9.0), brows(0.5, 0.5, 0.4), corners(-0.1, 0.0, 0.05)),
     # AIRA-specific (custom expressions)

@@ -1,5 +1,94 @@
 # P1 – doladění animací, mimiky a fyziky: report (2026-11-17)
 
+## 2. kolo: kravata, sukně, emoce, přemýšlení (podle tvých snímků z vizuální kontroly)
+
+Srovnávací snímky před/po: `D:\AI\AIRA-Next-data\test-runs\comparison-2026-11-17\` (`tie.png`, `skirt.png`,
+`faces.png`, `emotions-after-zoom.png`). Model „před“ zůstal pro srovnání jako
+`models/esper-zero/esper-zero-before-cloth-fix.vrm`. Konečné měření: běh `cloth-2026-11-17T18-40-05-327Z`.
+
+### Kravata – analýza příčiny (`tools/analyze_tie_deep.py`)
+
+| Kontrola | Zjištění |
+|---|---|
+| Vrcholy a váhy po celé délce | 425 vrcholů (geometrie kravaty jako souvislý celek), **0 bez váhy**. Uzel: Spine2 59 % + tie_001 36 % (pevně na hrudníku). Délka pokrytá kostmi 001–005; spodních 6 cm nese tie_005 (99 %). Kostra tedy nechybí. |
+| Bind pose, inverse bind matrices | Geometrie kravaty ve zdroji (GLB, cm) a ve VRM (m) **shodná** (bbox i rozložení vah na milimetr) – převod FBX→VRM ji nezměnil. V klidové póze leží na košili (mezera −27 až +14 mm, tj. přiléhá; pod poprsím přirozeně visí). |
+| Kosti řetězce | 001→004 vedou podél svahu hrudníku (0, −0,67, 0,74), 004→005 strměji. **005 → 005_end mířilo (0, 0,06, −1): přímo dozadu do hrudníku**, zatímco geometrie pod 005 visí dolů (0, −1, −0,06). |
+| Souřadnice simulace | three-vrm počítá ve světových souřadnicích, gravitace (0, −1, 0) svět, kolidery v lokálu kosti – správně. Problém byl ve vstupních datech simulace. |
+
+**Příčina 1 (převodník):** poslední segment pružiny má klidový směr kost→koncová kost. Koncové kosti nemají váhy a
+jejich polohu převodník bral ze zdrojové hierarchie (nesmyslná). Gravitace stočila „dozadu mířící“ segment dolů → kost
+005 se otočila o ~90° → spodní část kravaty trčela vodorovně dopředu (tvůj první snímek).
+**Příčina 2 (kolidery):** kosti kravaty vedou 1,5–2 cm *pod* povrchem látky; koule kolideru stály na povrchu košile, takže
+už v klidu tlačily kosti ~2 cm ven → celá kravata odstávala.
+
+**Oprava:** koncové kosti řetězců s fyzikou se umísťují podle geometrie, kterou rodičovská kost nese (`fix_end_bones`:
+tie_005_end teď (0, −1, −0,04), 6,1 cm; 43 koncových kostí vlasů, sukně a kravat). Kolidery kravaty stojí těsně za
+klidovými polohami jejích kostí (10 koulí na Spine2) – v klidu se nedotýkají, jen brání pohybu dovnitř. Žádné nové
+pružiny; parametry kravaty beze změny.
+
+**Ověření krok za krokem** (šikmý pohled 60°, živě v Edge): bez fyziky leží na košili → jen gravitace (bez kolizí)
+leží → plná fyzika leží (odstup 9 mm) → idle 8 mm → chůze 8 mm (pohupuje se) → poklona: odpadne od těla → otočení 8 mm →
+sezení 11 mm → rychlé přechody: při předklonu (vstávání ze sedu) odpadne, jinak leží. **Průnik do hrudníku 0 mm ve všech.**
+
+### Sukně – analýza a oprava (`tools/analyze_skirt.py`)
+
+| Kontrola | Zjištění |
+|---|---|
+| Kostra a skinning | 17 řetězců (qunA–F vlevo/střed/vpravo, peplum, qunTie), 7 140 vrcholů, **žádný vrchol sukně nemá váhu na kostech nohou** – skinning je čistý. |
+| Kolidery nohou | Jedna kapsle r 55 mm na stehno; skutečné stehno má r 72–78 mm u kyčle → 47 mm u kolena ⇒ noha vnikla 2–3 cm do sukně dřív, než kolize zabrala. |
+| Pružiny | Tuhost 1,6, gravitace 0,03 = tuhá skořepina, na nohy nereagovala. |
+| Větvení | Řetězec Bn_r_qunD se větví (asymetrický zadní díl); oba řetězce sdílely kořen ⇒ **dvě pružiny přepisovaly rotaci téhož kloubu** (podobně jedna větev vlasů). |
+
+**Oprava:** 6 koulí na každé stehno podle naměřeného průřezu (67–72 mm u kyčle → 46–49 mm u kolena), každá zmenšená tak,
+aby se v klidu nedotkla žádného kloubu sukně; sukně tuhost 1,0, gravitace 0,12, tlumení 0,6, poloměr 15 mm (látka, která
+drží tvar, ale ustoupí noze); větve jako samostatné řetězce (43 → 41); ozdobná kravatka sukně vlastní parametry.
+
+**Měření (klouby sukně uvnitř stehna, hloubka / počet snímků; před → po):**
+
+| Situace | Před | Po |
+|---|---|---|
+| Stoj, idle | 0 | 0 |
+| Chůze (zepředu / z boku) | 0 / 0 (nový model před opravou větví 16 mm / 48 sn.) | **0 / 0** |
+| Sezení s překříženýma nohama | 0 | 0 |
+| Zvednutí nohy | 9 mm | **8 mm** (jen ozdobná kravatka, 0 snímků nad 1 cm) |
+| Kop (breakdance) | 16 mm / 18 sn. | 15 mm / 15 sn. |
+| Rychlé změny | 13 mm / 35 sn. | **10 mm / 9 sn.** |
+
+Vizuálně (`skirt.png`): při chůzi z boku už zadní díl nezajíždí do stehna, při zvednutí nohy se okraj o nohu opírá,
+při kopu se sukně zvedá se stehny. Zbytky při kopu v breakdance (taneční klip, jen na požádání) – viz nedostatky.
+Měření kontroluje klouby, ne celou síť; plochy mezi klouby mohou stehno lehce protnout (proto i snímky).
+
+### Emoce
+
+| Nový název | Původ | Popis |
+|---|---|---|
+| **Angry** | dosavadní „Sad“ (podle tebe působil naštvaně) | těžká rovná víčka, koutky dolů; postoj: ramena nahoru |
+| **Disgust** (nové jméno) | dosavadní „Angry“ + jednostranný úšklebek | zvednutý horní ret a koutek vlevo, přimhouřené oči, napjatá tvář; hlava odtažená a odvrácená |
+| **Sad** (nový) | — | víčka svěšená k **vnějším** koutkům, vnitřní zvednutá (tare-me), koutky dolů, lehké našpulení, pohled mírně dolů, skleslá ramena |
+
+### Thinking
+
+Dříve: pohled trvale odvrácený nahoru (působilo nezaujatě). Nyní: pohled putuje mezi několika místy (nahoru vlevo,
+nahoru vpravo, dolů) a **pravidelně se krátce vrací k uživateli**; náklon hlavy se mění s pohledem (±7°); výraz
+zamyšlení pomalu sílí a slábne (0,45–0,7); ruka u brady z klipu Thinking (horní polovina těla) se pohybuje. Ověřeno
+18 snímky po 0,6 s (`faces-2026-11-17T18-29-23-658Z`, f047–f064).
+
+### Regrese (živě, po všech změnách)
+
+Situace: 233–240 snímků/s, p99 ≤ 6,4 ms, kravata 0 mm průniku, sukně max 8 mm. Rychlé přechody: bez skoků v jednom snímku
+(nejrychlejší kost 1 691°/s = plynulý pohyb ruky při gestu přerušujícím přemýšlení); kravata odpadá od těla jen při
+předklonu. VRM self-test 29/29.
+
+### Zbývající nedostatky (2. kolo)
+
+1. Kop v breakdance a rychlé taneční změny: klouby sukně až 15 mm ve stehně v ~15 snímcích (tanec jen na požádání).
+2. Síť sukně mezi klouby může stehno při extrémních pózách lehce protnout (fyzika pracuje s klouby, ne s plochou).
+3. Měření smutku/zlosti je vizuální; posouzení přirozenosti je na tobě.
+
+---
+
+# 1. kolo
+
 Prototyp: `prototypes/p1-vrm`. Model Esper Zero, převodník VRM a funkční části z P1 zůstaly; P2 nezahájeno.
 
 ## Jak se testovalo

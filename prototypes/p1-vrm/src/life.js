@@ -72,6 +72,8 @@ const POSTURES = {
   sad: { head: [3, 0, -3], neck: [1, 0, 0], upperChest: [4, 0, 0], chest: [2, 0, 0],
     leftShoulder: [0, -5, -4], rightShoulder: [0, 5, 4] },
   angry: { head: [2, 0, 0], upperChest: [3, 0, 0], leftShoulder: [0, 0, 4], rightShoulder: [0, 0, -4] },
+  // Disgust pulls the head back and away.
+  disgust: { head: [-3, -7, -3], neck: [-1, -2, 0], upperChest: [-2, 0, 0] },
   confused: { head: [-2, 6, 11], neck: [0, 0, 2] },
   surprised: { head: [-5, 0, 0], upperChest: [-3, 0, 0], leftShoulder: [0, 0, 3], rightShoulder: [0, 0, -3] },
   relaxed: { head: [1, 0, 3], leftShoulder: [0, 0, -3], rightShoulder: [0, 0, 3] },
@@ -81,7 +83,11 @@ const POSTURE_BONES = ['head', 'neck', 'upperChest', 'chest', 'leftShoulder', 'r
 export const VISEMES = ['aa', 'ih', 'ou', 'ee', 'oh'];
 // Maximum weight per mouth shape: wide open shapes are capped harder so speech never looks mechanical.
 const VISEME_GAIN = { aa: 0.62, oh: 0.55, ou: 0.5, ee: 0.5, ih: 0.45 };
-const FACE_EMOTIONS = ['happy', 'relaxed', 'sad', 'angry', 'surprised', 'thinking', 'confused'];
+const FACE_EMOTIONS = ['happy', 'relaxed', 'sad', 'angry', 'disgust', 'surprised', 'thinking', 'confused'];
+// Where the eyes go per emotion (offset of the gaze target, metres at the target distance).
+const EMOTION_GAZE = { sad: [0, -0.08], disgust: [-0.1, 0.02] };
+// Thinking: the eyes wander between "searching" spots and come back to the user now and then.
+const THINK_SPOTS = [[0.24, 0.2, -6], [0.0, 0.0, 3], [-0.14, 0.22, 5], [0.2, -0.08, -4], [0.06, 0.26, -7], [0.0, 0.0, 2]];
 
 export class Life {
   constructor(vrm, camera) {
@@ -232,21 +238,45 @@ export class Life {
       this.saccadeTimer = 0.5 + Math.random() * 2.0;
     }
     this.aversionTimer -= dt;
-    if (this.activity === 'thinking') this.aversion = damp(this.aversion, 1, 3, dt);
-    else if (this.activity === 'speaking' && this.aversionTimer < 0.8) this.aversion = damp(this.aversion, 0.5, 4, dt);
-    else this.aversion = damp(this.aversion, 0, 3, dt);
+    // Gaze offset goal: thinking wanders between spots (with a matching head tilt), speaking glances
+    // away briefly, emotions lower or turn the eyes; everything eases in.
+    let goalX = 0;
+    let goalY = 0;
+    let goalTilt = 0;
+    if (this.activity === 'thinking') {
+      this.thinkTimer = (this.thinkTimer ?? 0) - dt;
+      if (this.thinkTimer <= 0) {
+        this.thinkSpot = ((this.thinkSpot ?? -1) + 1) % THINK_SPOTS.length;
+        const back = THINK_SPOTS[this.thinkSpot][0] === 0;
+        this.thinkTimer = back ? 0.7 + Math.random() * 0.5 : 1.3 + Math.random() * 1.4;
+      }
+      [goalX, goalY, goalTilt] = THINK_SPOTS[this.thinkSpot];
+    } else if (this.activity === 'speaking' && this.aversionTimer < 0.8) {
+      goalX = 0.12;
+      goalY = 0.09;
+    }
+    const eg = EMOTION_GAZE[this.emotion];
+    if (eg) {
+      goalX += eg[0] * this.intensity;
+      goalY += eg[1] * this.intensity;
+    }
+    this.gazeOffset ??= new THREE.Vector3();
+    this.gazeOffset.x = damp(this.gazeOffset.x, goalX, 5, dt);
+    this.gazeOffset.y = damp(this.gazeOffset.y, goalY, 5, dt);
+    this.gazeOffset.z = damp(this.gazeOffset.z, goalTilt, 1.5, dt);
+    add('head', 0, 0, this.gazeOffset.z);
     if (this.aversionTimer <= 0) this.aversionTimer = 3 + Math.random() * 3;
 
     const target = this._v;
-    const toCamera = this.lookMode === 'camera' || this.activity === 'listening' || this.activity === 'speaking';
+    const toCamera = this.lookMode === 'camera' || ['listening', 'speaking', 'thinking'].includes(this.activity);
     if (this.lookMode === 'cursor' && !toCamera) {
       target.set(this.pointer.x, this.pointer.y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
       target.multiplyScalar(this.camera.position.distanceTo(this._head) * 0.8).add(this.camera.position);
     } else {
       target.copy(this.camera.position);
     }
-    target.x += this.saccade.x + this.aversion * 0.25;
-    target.y += this.saccade.y + this.aversion * 0.18;
+    target.x += this.saccade.x + this.gazeOffset.x;
+    target.y += this.saccade.y + this.gazeOffset.y;
     this.gaze.x = damp(this.gaze.x, target.x, 12, dt);
     this.gaze.y = damp(this.gaze.y, target.y, 12, dt);
     this.gaze.z = damp(this.gaze.z, target.z, 12, dt);
@@ -287,7 +317,11 @@ export class Life {
     if (!em) return;
     for (const name of FACE_EMOTIONS) {
       if (!this.names.has(name)) continue;
-      const goal = this.emotion === name ? this.intensity : 0;
+      let goal = this.emotion === name ? this.intensity : 0;
+      // While thinking, a mild thinking face that slowly comes and goes (never a frozen mask).
+      if (name === 'thinking' && this.activity === 'thinking') {
+        goal = Math.max(goal, 0.45 + 0.25 * Math.sin(this.time * 0.6));
+      }
       const w = damp(this.weights.get(name) ?? 0, goal, 5, dt);
       this.weights.set(name, w);
       em.setValue(name, w);
