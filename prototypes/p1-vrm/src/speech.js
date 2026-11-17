@@ -49,7 +49,8 @@ function analyse(buffer) {
 /**
  * Mouth source (?lips=…):
  *  - 'wlipsync' (P3, default): vowels A I U E O and closed-mouth class S recognised from the audio itself
- *    with the Czech profile (lipsync.js); openness = loudness, closed on consonants.
+ *    with the profile of that voice (lipsync/<engine>-<lang>.json); openness = loudness. A voice without
+ *    a profile falls back to 'rms' for its sentences.
  *  - 'rms': loudness -> 'aa' only (fallback named in the architecture when no profile is available).
  *  - 'text': P1 method, loudness + vowels guessed from the sentence text.
  */
@@ -75,23 +76,33 @@ export class SpeechPlayer {
     this.current = null;
     this.onEnd = null;
     this.mode = LIPS;
-    this.lips = null;
+    this.lipsNodes = new Map(); // "<engine>-<lang>" -> wLipSync node, or null when that voice has no profile
   }
 
-  /** Creates the wLipSync node once; falls back to the 'text' method if that fails. */
-  async ensureLips() {
-    if (this.mode !== 'wlipsync' || this.lips) return;
-    try {
-      const [{ createWLipSyncNode }, { PROFILE_URL }] = await Promise.all([import('wlipsync'), import('./lipsync.js')]);
-      const profile = await (await fetch(PROFILE_URL)).json();
-      this.lips = await createWLipSyncNode(this.ctx, profile);
-      this.lips.minVolume = LIP_VOLUME.min;
-      this.lips.maxVolume = LIP_VOLUME.max;
-      this.lips.smoothness = LIP_SMOOTHNESS;
-    } catch (err) {
-      console.warn('[p3] wLipSync unavailable, falling back to text vowels', err);
-      this.mode = 'text';
+  /**
+   * wLipSync node for one voice (TTS engine + language, architecture 6.4a), created once. Null when the
+   * voice has no calibrated profile (or wLipSync fails): that speech then uses the RMS fallback.
+   * The profile may carry its own loudness range (`volume: {min, max}`), since voices differ in level.
+   */
+  async lipsFor(engine, lang) {
+    const key = `${engine}-${lang}`;
+    if (!this.lipsNodes.has(key)) {
+      let node = null;
+      try {
+        const [{ createWLipSyncNode }, { profileUrl }] = await Promise.all([import('wlipsync'), import('./lipsync.js')]);
+        const res = await fetch(profileUrl(engine, lang));
+        if (!res.ok) throw new Error(`no lip-sync calibration for ${key}`);
+        const profile = await res.json();
+        node = await createWLipSyncNode(this.ctx, profile);
+        node.minVolume = profile.volume?.min ?? LIP_VOLUME.min;
+        node.maxVolume = profile.volume?.max ?? LIP_VOLUME.max;
+        node.smoothness = LIP_SMOOTHNESS;
+      } catch (err) {
+        console.warn(`[p3] ${key}: wLipSync unavailable, RMS mouth instead`, err);
+      }
+      this.lipsNodes.set(key, node);
     }
+    return this.lipsNodes.get(key);
   }
 
   /** Seconds the audio is held back: lead for the mouth minus what the device adds anyway. */
@@ -118,15 +129,16 @@ export class SpeechPlayer {
     return item;
   }
 
-  async play(name) {
+  /** Plays a speech file. `engine`/`lang` say whose voice it is (all demo files: Pocket TTS, Czech). */
+  async play(name, { engine = 'pocket', lang = 'cs' } = {}) {
     const item = await this.load(name);
     this.stop();
     await this.ctx.resume();
-    await this.ensureLips();
+    const lips = this.mode === 'wlipsync' ? await this.lipsFor(engine, lang) : null;
     const src = this.ctx.createBufferSource();
     src.buffer = item.buffer;
     // The analysis sees the audio at once; what is heard (and recorded) is delayed by audioDelay.
-    if (this.lips) src.connect(this.lips);
+    if (lips) src.connect(lips);
     const delay = this.ctx.createDelay(1);
     delay.delayTime.value = this.audioDelay;
     src.connect(delay);
@@ -140,7 +152,9 @@ export class SpeechPlayer {
       setTimeout(() => { if (this.current?.src === src) this.finish(); }, this.audioDelay * 1000 + 30);
     };
     src.start();
-    this.current = { item, src, start: this.ctx.currentTime, delay: this.audioDelay };
+    // Mouth method for this sentence: wLipSync needs a calibrated profile for this voice, else RMS.
+    const method = this.mode === 'wlipsync' && !lips ? 'rms' : this.mode;
+    this.current = { item, src, start: this.ctx.currentTime, delay: this.audioDelay, lips, method, voice: `${engine}-${lang}` };
     return item;
   }
 
@@ -179,16 +193,16 @@ export class SpeechPlayer {
   /** Called every frame: mouth for what is audible right now. */
   update() {
     if (!this.current) return;
-    const { item, start, delay } = this.current;
-    if (this.mode === 'wlipsync') {
+    const { item, start, delay, lips, method } = this.current;
+    if (method === 'wlipsync') {
       // Vowel weights from the node (one-hot, smooth-damped), openness from its loudness; S closes.
       // Gamma 0.7 and a partial S: with plain volume x (1 - S) the closed vowels e, i, u (quieter than a, o)
       // barely opened the mouth in the P3 stills.
-      const w = this.lips.weights;
-      const open = this.lips.volume ** 0.7 * (1 - 0.7 * (w.S ?? 0));
+      const w = lips.weights;
+      const open = lips.volume ** 0.7 * (1 - 0.7 * (w.S ?? 0));
       const weights = {};
       for (const [name, viseme] of Object.entries(VISEME_OF)) weights[viseme] = (w[name] ?? 0) * open;
-      this.life.setMouth(weights, this.lips.volume);
+      this.life.setMouth(weights, lips.volume);
       return;
     }
     // Position in the buffer that is audible right now (P1 methods).
@@ -196,7 +210,7 @@ export class SpeechPlayer {
     const f = Math.max(0, Math.min(item.env.length - 1, Math.floor(t / FRAME)));
     const energy = item.env[f];
     const open = Math.min(1, Math.max(0, (energy - 0.06) / 0.7)) ** 0.8;
-    if (this.mode === 'rms') {
+    if (method === 'rms') {
       this.life.setMouth({ aa: open }, energy);
       return;
     }

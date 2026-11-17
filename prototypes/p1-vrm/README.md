@@ -59,7 +59,7 @@ D:\AI\voice-envs\xtts\Scripts\python.exe test_converted_vrm.py
 | `src/director.js` | stavový automat situací, vlastní prolínání vah, jednorázová gesta, sezení |
 | `src/life.js` | neutrální postoj, dýchání, postoj podle situace/emoce, pohled, mrkání, výrazy, ústa |
 | `src/speech.js` | přehrávání řeči; ústa z wLipSync (`?lips=wlipsync`, výchozí), `rms` nebo `text` (P1); kompenzace zpoždění |
-| `src/lipsync.js` | P3: offline běh WASM wLipSync (MFCC), sestavení profilu; `src/lipsync-profile-cs.json` = český profil |
+| `src/lipsync.js` | P3: offline běh WASM wLipSync (MFCC), sestavení profilu; profily `src/lipsync/<engine>-<jazyk>.json` (dnes `pocket-cs`) |
 | `video-lag.html` | P3: posun rtů změřený přímo z nahraného videa |
 | `src/twist.js` | kosti rotace předloktí (proti zkroucení zápěstí) |
 | `src/clips.js` | klipy VRM → normalizovaný rig; doplnění kostí; horní polovina těla |

@@ -17,9 +17,14 @@ Stav: [x] hotovo, [ ] zbývá, [?] čeká na uživatele.
   varianty klidu, gesta z textu a typu věty (`docs/P2_REPORT.md`)
 - [x] P2 schválení dvouminutové nahrávky uživatelem (2026-11-17): `AIRA-Next-data/p2/p2-demo-2min.webm`
 - [x] P3 Lip-sync wLipSync s českým profilem z hlasu AIRY, kompenzace zpoždění, srovnání s RMS (`docs/P3_REPORT.md`)
-- [?] P3 posouzení uživatelem: `AIRA-Next-data/p3/p3-lipsync.webm`, `p3-vowels.png`
+- [x] P3 schváleno uživatelem (2026-11-18)
 - [ ] P4 Overlay okno na Windows 11 (Electron)
 - [ ] P5 Jádro bez okna + protokol + mikrofon/AEC
+
+## Hlas (požadavek 2026-11-18)
+- [x] Architektura: modulární TTS, profil lip-sync na engine + jazyk (kap. 6.4a, 11.5)
+- [x] Prototyp: profily `src/lipsync/<engine>-<jazyk>.json`, chybějící profil → RMS
+- [ ] V1 Hodnocení kvality hlasů a porovnání lokálních českých neuronových TTS (termín určí uživatel)
 
 ## Další etapy
 E2 jádro, E3 aplikace, E4 postava, E5 hlas (globální PTT F2), E6 chování, E7 výkon, E8 stabilizace, E9 instalátor.

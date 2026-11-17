@@ -430,7 +430,19 @@ Rozšiřitelnost:
 2. Kalibrační profil wLipSync vznikne z nahrávek hlasu AIRY (Pocket TTS). Pro každou českou samohlásku se vygeneruje několik vzorků. Profil pro angličtinu (Qwen) se nahraje zvlášť.
 3. Záloha: RMS hlasitost → `aa` (když profil chybí).
 4. Kompenzace zpoždění výstupu `AudioContext.outputLatency`.
-5. **Měřítko úspěchu (P3):** posun rtů proti zvuku ≤ 60 ms na nahrávce obrazovky, uzavřená ústa při pauzách a odlišitelné tvary pro a, e, i, o, u při pomalém přehrání. Posoudí uživatel.
+5. **Měřítko úspěchu (P3):** posun rtů proti zvuku ≤ 60 ms na nahrávce obrazovky, uzavřená ústa při pauzách a odlišitelné tvary pro a, e, i, o, u při pomalém přehrání. Posoudí uživatel. **Splněno a schváleno 2026-11-18** (`docs/P3_REPORT.md`).
+
+### 6.4a Modulární TTS a profily lip-sync (rozhodnutí 11.5)
+
+- **Engine = adaptér** v jádře (`cz.aira.voice.tts`) se stejným rozhraním: `id`, `jazyky`, `syntéza(věta) →
+  PCM + formát`, stav (`ready / preparing / unavailable`), spouštění na vyžádání. Směrování podle jazyka
+  věty a nastavení (výchozí `cs → pocket`, `en → qwen`). Nový engine = nový adaptér + záznam v konfiguraci.
+- Každá věta `speech.begin` nese `engine` a `jazyk`, takže UI ví, čí hlas hraje.
+- **Profil lip-sync na dvojici engine + jazyk:** `lipsync/<engine>-<jazyk>.json` (dnes `pocket-cs.json`).
+  Chybí-li profil, UI použije RMS a v diagnostice ukáže „chybí kalibrace“. Kalibrace je skript, ne ruční
+  práce: vygeneruje jednovokálové věty daným enginem, spočítá MFCC týmž WASM a vybere parametry podle
+  přesnosti na oddělených slovech (postup z P3, ~2 min na dvojici).
+- Porovnání enginů (etapa V1) používá tutéž sadu vět a stejné měření pro všechny enginy.
 
 ### 6.5 Zdroje animací a jejich licence
 
@@ -588,6 +600,7 @@ Každá etapa končí, až projdou testy a výsledek je zapsaný v `docs/TEST_RE
 | **E7 Výkon** | Qwen na vyžádání, limity snímků, herní režim, měření VRAM a RAM | Rozpočet z kapitoly 7 splněn měřením |
 | **E8 Stabilizace** | Dlouhý běh (8 h), úniky paměti, chybové stavy služeb, dokumentace | Bez pádu a bez růstu VRAM/RAM; `FINAL_HANDOFF.md` |
 | **E9 Instalátor** | electron-builder NSIS + přibalené JRE (jlink) + licence | Až po E8; instalace na čistý účet funguje |
+| **V1 Kvalita hlasu** (samostatně, termín určí uživatel; nejdřív po E5) | Hodnocení hlasů: přirozenost, intonace, emoce, česká výslovnost, rytmus a pauzy. Porovnání dostupných lokálních českých neuronových TTS (licence, VRAM/CPU, latence, kvalita) na společné sadě vět; poslechový test naslepo; kalibrace lip-sync pro vybrané | Zpráva s nahrávkami a doporučením; výběr schválí uživatel |
 
 Původní projekt `D:\AI\AIRA-Desktop-v0.8.3` se během všech etap jen čte.
 
@@ -607,6 +620,14 @@ Původní projekt `D:\AI\AIRA-Desktop-v0.8.3` se během všech etap jen čte.
    zachytit uvolnění klávesy mimo vlastní okno. Bezpečnost: háček reaguje jen na nastavenou klávesu, nic
    neukládá ani neloguje, jde vypnout; v UI je vidět, že je aktivní. Alternativa bez závislosti: malý
    pomocník přes `SetWindowsHookEx(WH_KEYBOARD_LL)` v jádře přes JNA – rozhodne se v E5 podle prototypu.
+5. **Hlas (2026-11-18, při schválení P3):**
+   - Výchozí zůstává **Pocket TTS pro češtinu** a **Qwen TTS pro angličtinu**.
+   - TTS musí zůstat **modulární**: další engine se přidá bez zásahu do zbytku aplikace a engines půjdou
+     porovnávat (kap. 6.4a).
+   - **Každá dvojice engine + jazyk má vlastní kalibraci lip-sync** (vlastní profil wLipSync).
+   - Kvalita samotného hlasu (přirozenost, intonace, emoce, česká výslovnost, rytmus a pauzy) se bude řešit
+     **samostatně**: hodnocení kvality hlasů a porovnání dostupných lokálních českých neuronových TTS
+     (etapa **V1** v kap. 10). Ladění lip-sync teď není priorita.
 
 ## 12. Hlavní rizika
 

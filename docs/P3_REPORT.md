@@ -3,7 +3,9 @@
 Datum: 2026-11-18. Prototyp: `prototypes/p1-vrm` (stejná laboratoř postavy jako P1/P2; animační systém P1/P2
 se neměnil, P3 mění jen zdroj tvaru úst v `speech.js`).
 Kritérium podle architektury (kap. 6.4, roadmapa): **posun rtů ≤ 60 ms, uzavřená ústa v pauzách,
-rozlišitelné a, e, i, o, u při pomalém přehrání, schválení uživatelem.** Čeká na posouzení.
+rozlišitelné a, e, i, o, u při pomalém přehrání, schválení uživatelem.**
+**Stav: P3 uzavřeno, schváleno uživatelem 2026-11-18** („vizuálně dobře, další ladění zatím není prioritou“).
+Navazující požadavky na hlas: architektura kap. 11.5, 6.4a a etapa V1.
 
 ## Ke kontrole
 

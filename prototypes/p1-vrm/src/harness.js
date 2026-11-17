@@ -623,6 +623,7 @@ async function run(p1) {
     const EXPECT = { 'cal-a-test': 'aa', 'cal-e-test': 'ee', 'cal-i-test': 'ih', 'cal-o-test': 'oh', 'cal-u-test': 'ou' };
     for (const name of names) {
       const item = await p1.speak(name);
+      const method = sp.current?.method;
       const rows = [];
       await new Promise((resolve) => {
         const tick = () => {
@@ -655,7 +656,7 @@ async function run(p1) {
       const loud = rows.filter((r) => envAt(r.heard) > 0.4);
       const dominant = {};
       for (const r of loud) { const v = VIS.reduce((a, b) => (r.mouth[b] > r.mouth[a] ? b : a)); dominant[v] = (dominant[v] ?? 0) + 1; }
-      results.items.push({ name, mode: sp.mode, delayMs: Math.round(sp.audioDelay * 1000),
+      results.items.push({ name, mode: method, delayMs: Math.round(sp.audioDelay * 1000),
         outputLatencyMs: Math.round((sp.ctx.outputLatency || 0) * 1000), frames: rows.length,
         lagMs: Math.round(best.lag * 1000), r: +best.r.toFixed(3), rAtZero: +corr(0).toFixed(3),
         pauseFrames: pauses.length, closedInPauses: +(pauses.filter((r) => r.open < 0.08).length / Math.max(1, pauses.length)).toFixed(3),
@@ -742,6 +743,15 @@ async function run(p1) {
     results.mime = rec.mime;
     results.videoMB = +(blob.size / 1e6).toFixed(1);
     await upload('p2-demo.webm', blob);
+  } else if (kind === 'voices') {
+    // Architecture 6.4a: lip-sync profile per engine + language; a voice without one falls back to RMS.
+    const sp = p1.speech;
+    for (const [engine, lang, want] of [['pocket', 'cs', 'wlipsync'], ['qwen', 'en', 'rms'], ['xtts', 'cs', 'rms']]) {
+      await sp.play('demo-cs-3', { engine, lang });
+      results.items.push({ voice: `${engine}-${lang}`, method: sp.current?.method, want, ok: sp.current?.method === want });
+      sp.stop();
+    }
+    results.ok = results.items.every((x) => x.ok);
   } else if (kind === 'lipvideo') {
     // P3 recording for the user and for the end-to-end lag measurement (video-lag.html): face close-up,
     // each sentence spoken with wLipSync and then with the RMS fallback. Top left: white bar = mouth

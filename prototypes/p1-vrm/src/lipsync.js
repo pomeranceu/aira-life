@@ -7,7 +7,11 @@
 const WASM_URL = './vendor/wlipsync/dist/wlipsync.wasm';
 const MFCC_NUM = 12;
 
-export const PROFILE_URL = './src/lipsync-profile-cs.json';
+/**
+ * One calibrated profile per TTS engine + language (architecture 6.4a): every voice has its own MFCC.
+ * Today only pocket-cs exists; a missing profile makes the speech player fall back to RMS.
+ */
+export const profileUrl = (engine, lang) => `./src/lipsync/${engine}-${lang}.json`;
 /** Profile phoneme name -> VRM viseme. */
 export const VISEME_OF = { A: 'aa', I: 'ih', U: 'ou', E: 'ee', O: 'oh' };
 
