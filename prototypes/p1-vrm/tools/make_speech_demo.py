@@ -25,11 +25,17 @@ def synth(text):
 def main(name="demo-cs", text="Ahoj, jsem Aira. Ráda tě vidím. Jak se dnes máš a co spolu podnikneme?"):
     # One request per sentence (Pocket TTS sometimes ended a longer input after its first "?" or "!"),
     # joined with 0.25 s of silence - the same way AIRA streams replies sentence by sentence.
+    # "||" = a 1.3 s pause inside the utterance (a user who stops to think in mid-sentence).
     pcm = b""
-    for sentence in re.findall(r"[^.!?]+[.!?]*", text):
-        if sentence.strip():
-            rate, channels, part = synth(sentence.strip())
-            pcm += part + b"\0\0" * channels * int(rate * 0.25)
+    rate, channels = 24000, 1
+    for i, chunk in enumerate(text.split("||")):
+        if i:
+            pcm += b"\0\0" * channels * int(rate * 1.3)
+        for sentence in re.findall(r"[^.!?]+[.!?]*", chunk):
+            if sentence.strip():
+                rate, channels, part = synth(sentence.strip())
+                pcm += part + b"\0\0" * channels * int(rate * 0.25)
+    text = text.replace("||", " ")
     folder = os.path.join(DATA, "speech")
     os.makedirs(folder, exist_ok=True)
     with wave.open(os.path.join(folder, f"{name}.wav"), "wb") as w:

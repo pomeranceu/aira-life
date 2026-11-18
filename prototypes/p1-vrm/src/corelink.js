@@ -8,10 +8,32 @@
 // bytes, so the core's notion of "AIRA is speaking" (barge-in gate) follows the real sound. speech.flush
 // (Stop, barge-in, new question) silences everything at once.
 import { parseCues } from './cues.js';
+import { EMOTIONS } from './catalog.js';
 
-// AIRA's action whitelist (ReplyStreamParser.ACTIONS) -> catalog tags.
-const ACTION_TAG = { wave: 'action:wave', nod: 'action:nod', thanks: 'action:thanks', greeting: 'action:greet',
-  think: 'action:tilt', look: 'action:tilt', stretch: 'action:stretch' };
+// Co-speech gestures the model may put into a sentence ([[action:x]]) -> catalog tags. The first block is
+// advertised to the core (avatar.capabilities); the rest are AIRA's older names, still understood.
+const GESTURE_TAG = { nod: 'action:nod', shake: 'action:shake', tilt: 'action:tilt', shrug: 'action:shrug',
+  explain: 'action:explain', wave: 'action:wave', thanks: 'action:thanks', celebrate: 'action:celebrate',
+  greet: 'action:greet' };
+const ACTION_TAG = { ...GESTURE_TAG, greeting: 'action:greet', think: 'action:tilt', look: 'action:tilt',
+  stretch: 'action:stretch' };
+// Longer actions the model starts with the avatar_action tool (core: AvatarBridge). entry = one catalog
+// animation, tag = the catalog picks a variant, posture = a lasting position.
+const BODY_ACTIONS = {
+  dance: { tag: 'action:dance', description: 'zatančí, vybere jeden ze svých tanců' },
+  dance_rumba: { entry: 'dance-rumba', description: 'tanec rumba' },
+  dance_snake: { entry: 'dance-snake', description: 'hadí tanec' },
+  dance_uprock: { entry: 'dance-uprock', description: 'hip-hopový tanec uprock' },
+  stretch: { tag: 'action:stretch', description: 'protáhne se' },
+  bow: { entry: 'thanks-bow', description: 'ukloní se' },
+  greet_bow: { entry: 'greeting-wave-bow', description: 'zamává a ukloní se na pozdrav' },
+  celebrate: { tag: 'action:celebrate', description: 'zajásá s rukama nahoře' },
+  sit_down: { posture: 'sitting', description: 'sedne si a zůstane sedět' },
+  stand_up: { posture: null, description: 'vstane, vrátí se do běžného postoje' },
+  relax: { posture: 'relaxed', description: 'uvolněný postoj s rukou v bok' },
+};
+const ACTION_FALLBACK_MS = 1200; // an action waits for the next heard sentence at most this long
+const STATE_KEEPS_POSTURE = ['speaking', 'thinking', 'listening', 'idle'];
 const SCHEDULE_AHEAD = 0.08; // s of buffer before the first chunk of a burst plays (network jitter)
 const THINK_AFTER = 0.25; // s: the thinking pose only when the answer does not start sounding sooner
 const IDLE_AFTER = 0.7; // s after the last audible sample before the body leaves "speaking"
@@ -80,6 +102,7 @@ export class CoreLink {
       this.gen = null;
       this.mark('connected', { outputLatencyMs: Math.round((this.ctx.outputLatency || 0) * 1000),
         audioDelayMs: Math.round(this.speech.audioDelay * 1000) });
+      this.send({ type: 'avatar.capabilities', ...this.capabilities() });
       this.showState();
     };
     ws.onmessage = (e) => (typeof e.data === 'string' ? this.onJson(JSON.parse(e.data)) : this.onBinary(e.data));
@@ -175,9 +198,133 @@ export class CoreLink {
   }
 
   setState(state, why) {
+    // A posture the model chose (sitting, relaxed) stays while she talks, listens or thinks; a running body
+    // action (dance) is not cut by a state change: the state is applied when the action ends.
+    if (this.posture && STATE_KEEPS_POSTURE.includes(state)) return;
+    if (this.bodyBusy) {
+      this.deferredState = state;
+      return;
+    }
     if (this.director.state === state) return;
     this.mark('state', { state, why });
     this.director.setState(state);
+  }
+
+  // ---- the body as the model sees it (core: AvatarBridge) ----------------------------------------------
+
+  // Same rule as Catalog.pick: undefined = failed to load; null = procedural keys (nod, shake…), usable.
+  loaded(entry) { return Boolean(entry) && entry.clip !== undefined; }
+
+  hasTag(tag) { return this.director.catalog.byTag(tag).some((e) => this.loaded(e)); }
+
+  /** What this body can really do now (only animations that loaded). */
+  capabilities() {
+    const catalog = this.director.catalog;
+    const actions = Object.entries(BODY_ACTIONS).filter(([, a]) => ('posture' in a ? (a.posture !== 'sitting' || this.hasTag('sit:enter'))
+      : a.entry ? this.loaded(catalog.get(a.entry)) : this.hasTag(a.tag))).map(([id, a]) => ({ id, description: a.description }));
+    const gestures = Object.keys(GESTURE_TAG).filter((g) => this.hasTag(GESTURE_TAG[g]));
+    return { actions, gestures, emotions: EMOTIONS.filter((e) => e !== 'disgust') };
+  }
+
+  get bodyBusy() {
+    const o = this.director.oneShot;
+    return Boolean(o) && o.kind !== 'sitExit' && performance.now() < (this.bodyUntil ?? 0);
+  }
+
+  clipSeconds(id) { return this.director.catalog.get(id)?.clip?.duration ?? 0; }
+
+  /** avatar.command from the core: answer at once (started? how long?), run with the next heard sentence. */
+  onAvatarCommand(m) {
+    const answer = (ok, durationS, message = '') => {
+      this.send({ type: 'avatar.result', id: m.id, ok, durationS: +durationS.toFixed(1), message });
+      this.mark('avatar.command', { action: m.action, ok, durationS: +durationS.toFixed(1), message });
+    };
+    const spec = BODY_ACTIONS[m.action];
+    if (!spec) return answer(false, 0, 'tuhle akci tělo nemá');
+    let run;
+    let duration;
+    if ('posture' in spec) {
+      if (spec.posture === (this.posture ?? null) && (spec.posture || this.director.state !== 'sitting')) {
+        return answer(true, 0, 'v té pozici už je');
+      }
+      duration = spec.posture === 'sitting' ? this.clipSeconds('sit-down') : this.posture === 'sitting' ? this.clipSeconds('sit-up') : 0.6;
+      run = () => this.setPosture(spec.posture);
+    } else {
+      const entry = spec.entry ? this.director.catalog.get(spec.entry)
+        : this.director.pick(spec.tag, (e) => this.loaded(e) && e.layer !== 'base', { ignoreCooldown: true });
+      if (!this.loaded(entry)) return answer(false, 0, 'animace se nenačetla');
+      const standUp = entry.layer === 'body' && this.director.state === 'sitting' ? this.clipSeconds('sit-up') : 0;
+      duration = (entry.clip?.duration ?? 1.5) + standUp;
+      run = () => this.runBody(entry);
+    }
+    this.queueAction(run, m.action);
+    return answer(true, duration);
+  }
+
+  /** The action starts with the next sentence she is heard saying, or after ACTION_FALLBACK_MS. */
+  queueAction(run, name) {
+    this.cancelQueuedAction();
+    const fire = () => {
+      if (!this.queuedAction) return;
+      clearTimeout(this.queuedAction.timer);
+      this.queuedAction = null;
+      this.mark('avatar.start', { action: name });
+      run();
+    };
+    this.queuedAction = { fire, timer: setTimeout(fire, ACTION_FALLBACK_MS) };
+  }
+
+  cancelQueuedAction() {
+    if (this.queuedAction) clearTimeout(this.queuedAction.timer);
+    this.queuedAction = null;
+  }
+
+  setPosture(posture) {
+    this.posture = posture;
+    this.bodyUntil = 0;
+    this.director.setState(posture ?? 'idle');
+    this.mark('posture', { posture });
+  }
+
+  /** A full-body one-shot (dance) or a gesture; full-body after standing up when she sits. */
+  runBody(entry) {
+    if (entry.layer !== 'body') {
+      this.director.run(entry);
+      return;
+    }
+    const start = () => {
+      this.director.run(entry);
+      this.bodyUntil = performance.now() + ((entry.clip?.duration ?? 1.5) + (entry.fadeOut ?? 0.5)) * 1000;
+      clearTimeout(this.bodyTimer);
+      this.bodyTimer = setTimeout(() => this.afterBody(), this.bodyUntil - performance.now() + 20);
+    };
+    if (this.director.state === 'sitting' || this.posture) {
+      this.posture = null;
+      this.director.setState('idle'); // sitting: plays the stand-up first
+      const wait = () => (this.director.oneShot ? setTimeout(wait, 100) : start());
+      wait();
+    } else {
+      start();
+    }
+  }
+
+  afterBody() {
+    const state = this.deferredState ?? (this.speakingSince ? 'speaking' : 'idle');
+    this.deferredState = null;
+    this.bodyUntil = 0;
+    this.mark('state', { state, why: 'body action ended' });
+    this.director.setState(state);
+  }
+
+  /** "Přestaň" from the user: the body stops a running action too (posture stays). */
+  stopBody() {
+    this.cancelQueuedAction();
+    clearTimeout(this.bodyTimer);
+    if (this.bodyBusy) {
+      this.bodyUntil = 0;
+      this.director.setState(this.posture ?? 'idle');
+      this.mark('avatar.stop');
+    }
   }
 
   onJson(m) {
@@ -185,7 +332,7 @@ export class CoreLink {
       case 'hello': this.mark('hello'); break;
       case 'turn.state': this.onTurnState(m); break;
       case 'chat.delta': this.text += m.text; break;
-      case 'chat.done': this.mark('chat.done', { cancelled: m.cancelled }); this.text = ''; break;
+      case 'chat.done': this.mark('chat.done', { cancelled: m.cancelled, text: m.text, turnId: m.turnId }); this.text = ''; break;
       case 'speech.begin':
       case 'speech.end':
         // Speech waits with its PCM while audio is locked, so begin / PCM / end stay in order.
@@ -196,6 +343,14 @@ export class CoreLink {
         this.pending = []; // cancelled by Stop / barge-in / new question: nothing of it may play later
         this.onFlush(m);
         break;
+      case 'avatar.command': this.onAvatarCommand(m); break;
+      case 'approval.request':
+        this.mark('approval.request', { tool: m.tool, action: m.action });
+        if (this.onApproval) this.onApproval(m, (approved) => this.send({ type: 'approval.answer', id: m.id, approved }));
+        else this.send({ type: 'approval.answer', id: m.id, approved: false });
+        break;
+      case 'tool.activity': this.mark('tool', { tool: m.tool, phase: m.phase, ms: m.ms }); this.onActivity?.(m); break;
+      case 'history.result': this.onHistory?.(m); break;
       case 'barge': this.mark('barge', { stopMs: m.stopMs }); break;
       case 'transcript': this.mark('transcript', { text: m.text, sttMs: m.sttMs }); break;
       case 'metrics': this.mark('metrics', m); break;
@@ -206,7 +361,9 @@ export class CoreLink {
   }
 
   onTurnState(m) {
-    this.mark('core.state', { state: m.state });
+    this.mark('core.state', { state: m.state, stopped: m.stopped });
+    if (m.stopped) this.stopBody();
+    if (m.state === 'idle' && m.stopped) this.setState('idle', 'stop command');
     if (m.state === 'thinking') {
       this.turnSince = performance.now(); // a new turn is coming: a pending flush does not go idle
       // Only when the answer is not already sounding and does not start within THINK_AFTER.
@@ -310,9 +467,11 @@ export class CoreLink {
   onSentenceHeard(s) {
     const now = performance.now();
     this.mark('sentence.heard', { seq: s.seq, text: s.text.slice(0, 40) });
+    this.send({ type: 'speech.heard', seq: s.seq }); // the core keeps what was really heard (interruptions)
     clearTimeout(this.thinkTimer);
     if (!this.speakingSince) this.speakingSince = now;
     if (this.director.state !== 'sitting') this.setState('speaking', `sentence ${s.seq}`);
+    this.queuedAction?.fire(); // a longer action the model started goes with this sentence
     const method = this.speech.mode === 'wlipsync' && !s.lips ? 'rms' : this.speech.mode === 'text' ? 'rms' : this.speech.mode;
     this.speech.current = { stream: true, start: 0, delay: this.speech.audioDelay, lips: s.lips, method, voice: `${s.engine}-${s.lang}`,
       energyAt: (t) => this.energyAt(t) };

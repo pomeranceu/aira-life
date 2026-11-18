@@ -3,7 +3,9 @@ package cz.aira.next.p5;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -44,6 +46,18 @@ public final class CueTracker {
     private record Mark(String kind, String value, int offset) { }
 
     private final Object lock = new Object();
+    // Values accepted as inline cues: by default AIRA's own whitelists; with a character window connected,
+    // what its body really has (avatar.capabilities), so the model can use every co-speech gesture.
+    private final Supplier<Set<String>> emotions;
+    private final Supplier<Set<String>> actions;
+
+    public CueTracker() { this(() -> ReplyStreamParser.EMOTIONS, () -> ReplyStreamParser.ACTIONS); }
+
+    public CueTracker(Supplier<Set<String>> emotions, Supplier<Set<String>> actions) {
+        this.emotions = emotions;
+        this.actions = actions;
+    }
+
     // Visible text of the current turn (all rounds) WITHOUT whitespace: offsets are counted in non-space
     // characters, because the mirror parser (fed char by char) and the orchestrator's parser (fed in chunks)
     // may leave different spaces around a removed directive; the letters are always the same.
@@ -108,8 +122,8 @@ public final class CueTracker {
                 String value = m.group(2).toLowerCase(Locale.ROOT);
                 if (!key.equals("emotion") && !key.equals("action") && !key.equals("avatar_action")) continue;
                 // Same whitelists as the parser; models mix up the keys, so the value decides the kind.
-                String kind = ReplyStreamParser.EMOTIONS.contains(value) ? "emotion"
-                        : ReplyStreamParser.ACTIONS.contains(value) ? "action" : null;
+                String kind = emotions.get().contains(value) ? "emotion"
+                        : actions.get().contains(value) ? "action" : null;
                 if (kind != null) marks.add(new Mark(kind, value, visible.length()));
             }
         }

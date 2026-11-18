@@ -1,0 +1,9 @@
+# Czech neural TTS bridge, Pocket TTS engine (CPU only, no graphics memory).
+# Install into its own virtual environment (Python 3.12):
+#   py -3.12 -m venv D:\AI\voice-envs\pocket
+#   D:\AI\voice-envs\pocket\Scripts\python.exe -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+#   D:\AI\voice-envs\pocket\Scripts\python.exe -m pip install -r tools\tts\requirements-pocket.txt
+# Model weights (vvolhejn/pocket-tts-czech, CC-BY 4.0, derived from ParCzech4Speech, UFAL Charles University)
+# are downloaded from Hugging Face on first start.
+pocket-tts==4.0.1
+numpy==2.5.5

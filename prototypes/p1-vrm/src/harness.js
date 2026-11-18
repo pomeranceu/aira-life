@@ -839,6 +839,134 @@ async function run(p1) {
     results.coreLog = core.log;
     results.directorLog = p1.director.log.filter((x) => x.run || x.clip);
     results.states = rows.reduce((acc, r) => { if (!acc.length || acc.at(-1).state !== r.state) acc.push({ t: +r.t.toFixed(0), state: r.state }); return acc; }, []);
+  } else if (kind === 'conv') {
+    // Conversation quality suite with the live model: body actions, gestures, interruptions (text and
+    // voice), stop command, pause inside an utterance, short answers, internet and file tools, a failing
+    // tool, context after an interruption, greeting only once. Raw texts go to the results for review.
+    for (let i = 0; i < 100 && !p1.core?.connected; i += 1) await sleep(100);
+    const core = p1.core;
+    setInterval(() => { document.title = `AIRA Next · zvuk ${core?.ctx?.state}`; }, 300);
+    if (!core?.connected) throw new Error('no core connection');
+    for (let i = 0; i < 600 && !core.audioOn; i += 1) await sleep(100); // the driver's click
+    p1.auto(true);
+    p1.frame('full');
+    const ctx = core.ctx;
+    core.onApproval = (m, answer) => { core.mark('approved', { action: m.action }); setTimeout(() => answer(true), 300); };
+    const waitFor = async (pred, ms) => { const end = performance.now() + ms; while (performance.now() < end) { if (pred()) return true; await sleep(50); } return false; };
+    const since = (t, ev) => core.log.filter((x) => x.ev === ev && x.t > t);
+    const decode = async (name) => ctx.decodeAudioData(await (await fetch(`./speech/${name}.wav`)).arrayBuffer());
+    const micMix = ctx.createGain();
+    await core.startMic({ source: micMix });
+    const echo = ctx.createGain(); // what is left of AIRA's voice in the microphone after echo cancellation
+    echo.gain.value = Number(params.get('echo') ?? 0.06);
+    p1.speech.output().delay.connect(echo).connect(micMix);
+    const speak = async (name) => {
+      const src = ctx.createBufferSource();
+      src.buffer = await decode(name);
+      src.connect(micMix);
+      core.mark('user.voice', { name, s: +src.buffer.duration.toFixed(2) });
+      src.start();
+      return src.buffer.duration;
+    };
+    /** Waits until the turn started at t0 is answered and heard to the end (or stopped). */
+    const settle = async (t0, ms = 120000) => {
+      // The interrupted reply ends with a cancelled chat.done; the answer to the interruption comes after it.
+      const answered = () => since(t0, 'chat.done').filter((x) => !x.cancelled);
+      await waitFor(() => answered().length, ms);
+      const tDone = answered().at(-1)?.t ?? performance.now();
+      await waitFor(() => since(tDone, 'speech.ended').length || (!core.speakingSince && !core.sentences.length
+        && performance.now() - tDone > 2500), 90000);
+      await sleep(1200);
+    };
+    const firstHeard = (t0) => waitFor(() => since(t0, 'sentence.heard').length, 60000);
+    const report = (n, name, t0, extra = {}) => {
+      const L = core.log.filter((x) => x.t > t0);
+      const done = L.filter((x) => x.ev === 'chat.done');
+      const heard = L.find((x) => x.ev === 'sentence.heard');
+      const item = { n, name, ...extra,
+        transcripts: L.filter((x) => x.ev === 'transcript').map((x) => x.text),
+        replies: done.map((x) => ({ text: x.text, cancelled: x.cancelled })),
+        heard: L.filter((x) => x.ev === 'sentence.heard').map((x) => x.text),
+        firstAudioMs: heard ? Math.round(heard.t - t0) : null,
+        tools: L.filter((x) => x.ev === 'tool').map((x) => `${x.tool}:${x.phase}`),
+        avatar: L.filter((x) => x.ev === 'avatar.command' || x.ev === 'avatar.start' || x.ev === 'posture').map((x) => `${x.ev}:${x.action ?? x.posture}${x.ok === false ? `(ne: ${x.message})` : ''}`),
+        cues: L.filter((x) => x.ev === 'cues').flatMap((x) => x.tags).filter((t) => !t.startsWith('sentence')),
+        emotions: L.filter((x) => x.ev === 'emotion' && x.value !== 'neutral').map((x) => x.value),
+        flushes: L.filter((x) => x.ev === 'flush').length, barges: L.filter((x) => x.ev === 'barge').map((x) => x.stopMs),
+        states: L.filter((x) => x.ev === 'core.state').map((x) => x.state + (x.stopped ? '(stop)' : '')),
+        approvals: L.filter((x) => x.ev === 'approved').map((x) => x.action),
+        directorRuns: p1.director.log.filter((x) => x.run && x.t * 1000 > t0).map((x) => x.run) };
+      results.items.push(item);
+      core.mark('case.done', { n });
+      return item;
+    };
+    const ask = async (n, name, text, opts = {}) => {
+      const t0 = performance.now();
+      core.mark('case', { n, name });
+      core.say(text);
+      await settle(t0);
+      return report(n, name, t0, { input: text, ...opts });
+    };
+    /** Long reply, then after `afterMs` of hearing it: `interrupt()` (a new message, voice, stop). */
+    const interrupted = async (n, name, first, afterMs, interrupt, label) => {
+      const t0 = performance.now();
+      core.mark('case', { n, name });
+      core.say(first);
+      await firstHeard(t0);
+      await sleep(afterMs);
+      const tI = performance.now();
+      core.mark('interrupt.at');
+      await interrupt();
+      const silent = await waitFor(() => since(tI, 'flush').length, 6000);
+      const silenceMs = silent ? Math.round(since(tI, 'flush')[0].t - tI) : null;
+      await settle(tI);
+      return report(n, name, t0, { input: first, interruptedBy: label, silenceAfterMs: silenceMs });
+    };
+
+    await ask(1, 'Pozdrav a gesta během řeči', 'Ahoj Airo, jak se dneska máš?');
+    await ask(2, 'Tanec (akce těla)', 'Zatanči mi.');
+    await sleep(6000); // let the dance finish
+    await ask(3, 'Jednoduchá otázka = krátká odpověď', 'Kolik je dvakrát sedm?');
+    await interrupted(4, 'Přerušení uprostřed věty (text)', 'Vysvětli mi podrobně, jak funguje fotosyntéza.', 2500,
+      async () => core.say('A proč jsou vlastně listy zelené?'), 'A proč jsou vlastně listy zelené?');
+    await interrupted(5, 'Změna tématu během odpovědi', 'Vyprávěj mi dlouze o historii Prahy.', 2500,
+      async () => core.say('Nech to být, doporuč mi radši nějaký dobrý film.'), 'Nech to být, doporuč mi radši nějaký dobrý film.');
+    {
+      const t0 = performance.now();
+      core.mark('case', { n: 6, name: 'Přestaň mluvit (hlasem)' });
+      core.say('Popiš mi podrobně, jak se doma peče kváskový chleba.');
+      await firstHeard(t0);
+      await sleep(2500);
+      const tI = performance.now();
+      await speak('conv-stop');
+      await waitFor(() => since(tI, 'transcript').length, 20000);
+      const tT = performance.now();
+      await sleep(6000); // nothing new may start
+      const after = core.log.filter((x) => x.t > tT);
+      report(6, 'Přestaň mluvit (hlasem)', t0, { input: 'Popiš mi podrobně, jak se doma peče kváskový chleba.', interruptedBy: 'hlas: Přestaň mluvit.',
+        silenceAfterMs: since(tI, 'flush')[0] ? Math.round(since(tI, 'flush')[0].t - tI) : null,
+        newReplyAfterStop: after.some((x) => x.ev === 'sentence.heard' || (x.ev === 'core.state' && x.state === 'thinking')) });
+    }
+    await interrupted(7, 'Uživatel mluví během řeči (hlasem)', 'Řekni mi něco o elektromobilech.', 2500,
+      async () => { await speak('conv-barge'); }, 'hlas: Počkej, a kolik to vlastně stojí?');
+    await ask(8, 'Kontext po přerušení', 'Na co jsem se tě ptal, než jsem tě přerušil?');
+    {
+      const t0 = performance.now();
+      core.mark('case', { n: 9, name: 'Dlouhá pauza uprostřed věty (hlasem)' });
+      await speak('conv-pause');
+      await waitFor(() => since(t0, 'chat.done').length, 120000);
+      await settle(t0);
+      report(9, 'Dlouhá pauza uprostřed věty (hlasem)', t0, { input: 'hlas: Chtěla bych vědět, jestli … (1,3 s) … zítra v Praze bude pršet.' });
+    }
+    await ask(10, 'Aktuální informace (internet)', 'Jaké jsou dnes hlavní zprávy v Česku? Stačí dvě.');
+    await ask(11, 'Použití nástroje (soubor)', 'Vytvoř mi v pracovní složce soubor nakup.txt se seznamem: mléko, chleba, máslo.');
+    await ask(12, 'Nástroj selže', 'Přečti mi stránku http://192.168.1.1/ a řekni mi, co na ní je.');
+    await ask(13, 'Pohyb, který tělo neumí', 'Udělej salto dozadu.');
+    await ask(14, 'Sednout si a mluvit vsedě', 'Sedni si, chvíli si odpočineš. Co máš ráda?');
+    await sleep(2000);
+    results.finalState = p1.director.state;
+    core.stopMic();
+    results.coreLog = core.log;
   } else if (kind === 'p5long') {
     // Long run with the core: every ~40 s a streamed reply (some stopped, some interrupted by a new
     // question), idle in between. Per minute: memory, frame rate, snaps, audio gaps, connection.

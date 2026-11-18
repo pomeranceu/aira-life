@@ -1,0 +1,7 @@
+# Optional XTTS-v2 engine for the Czech TTS bridge (GPU, roughly 2-3 GB of graphics memory).
+# The XTTS-v2 weights are under the Coqui Public Model License (non-commercial use only); they are
+# downloaded on first start only after you accept that license (environment variable COQUI_TOS_AGREED=1).
+#   py -3.12 -m venv D:\AI\voice-envs\xtts
+#   D:\AI\voice-envs\xtts\Scripts\python.exe -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+#   D:\AI\voice-envs\xtts\Scripts\python.exe -m pip install -r tools\tts\requirements-xtts.txt
+coqui-tts[codec]==0.28.0

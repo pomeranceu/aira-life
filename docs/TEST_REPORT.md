@@ -1,5 +1,24 @@
 # AIRA Next – test report
 
+## 2026-11-18 – konverzace, tělo, přerušování, nástroje, backend
+
+Podrobně v `docs/CONVERSATION_QUALITY_REPORT.md`.
+- **Samokontroly:** `EngineCheck` 52/52, `CueTrackerCheck` ok.
+- **Sada 14 případů** (běžný Edge, qwen3.5:9b, 3 běhy):
+  - v závěrečném běhu tanec, sezení, internet, selhání nástroje a neznámý pohyb proběhly správně;
+  - Stop povel bez nové odpovědi;
+  - pauza 1,3 s spojena do jedné otázky;
+  - 0 opakovaných pozdravů.
+- **Slabiny modelu:** mužský rod, občasné tvary, 1× chybné „na co jsem se ptal“.
+- **Regrese:**
+  - P5: ústa −10 až +10 ms, gesta 0–3 ms, Stop 4 ms, barge-in 293 ms, 0 falešných přerušení;
+  - `cues` 11/11, `rapid` 0 skoků, `voices` 3/3, `lipsync` jako P3.
+- **Backend:**
+  - Pocket 0 varování o tokenech;
+  - 10054 bez výpisů chyb;
+  - STT turbo na GPU 0,28 s (CPU small 1,93 s), chybovost 0,20 (0,35).
+- **Neověřeno:** P4 se skutečnou myší (nespuštěn), skutečný mikrofon, Qwen `english`.
+
 ## 2026-11-18 – P5 oprava po živém testu (běžný Edge, bez výjimky pro autoplay)
 
 - Samostatná postava bez jádra: připravená 2,7 s, hýbe se. Jádro neběží: postava běží, stav v panelu, nový pokus po 3 s;

@@ -25,8 +25,11 @@ if ($BuildOnly) { return }
 if ($Check) {
     & java -ea '-Dfile.encoding=UTF-8' -cp "$out;$cp" cz.aira.next.p5.CueTrackerCheck
     if ($LASTEXITCODE -ne 0) { throw 'CueTrackerCheck failed' }
+    Push-Location $here
+    try { & java -ea '-Dfile.encoding=UTF-8' -cp "$out;$cp" cz.aira.next.p5.EngineCheck } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { throw 'EngineCheck failed' }
     return
 }
 if (-not $Token -or $Token.Length -lt 16) { throw 'Token (min. 16 znaků) chybí: -Token nebo AIRA_CORE_TOKEN' }
 $env:AIRA_CORE_TOKEN = $Token
-& java '-Dfile.encoding=UTF-8' "-Daira.p5.speakingGate=$SpeakingGate" -cp "$out;$cp" cz.aira.next.p5.CoreGateway "--port=$Port"
+& java '-Dfile.encoding=UTF-8' "-Daira.p5.speakingGate=$SpeakingGate" "-Daira.p5.prompt=$here\prompts\aira-system.cs.txt" -cp "$out;$cp" cz.aira.next.p5.CoreGateway "--port=$Port"

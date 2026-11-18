@@ -34,7 +34,25 @@
         <button id="core-stop">Stop</button>
         <button id="core-mic">Mikrofon</button>
       </div>
+      <p id="core-activity"></p>
+      <div id="core-approval" hidden>
+        <p id="core-approval-text"></p>
+        <div class="chips">
+          <button id="core-approve">Povolit</button>
+          <button id="core-deny">Zamítnout</button>
+        </div>
+      </div>
       <p id="core-reply"></p>
+      <details id="core-history">
+        <summary>Historie rozhovorů</summary>
+        <input id="history-q" type="search" placeholder="Hledat v rozhovorech…">
+        <div class="chips">
+          <button id="history-search">Hledat</button>
+          <button id="history-list">Poslední</button>
+          <button id="history-new">Nový rozhovor</button>
+        </div>
+        <ol id="history-items"></ol>
+      </details>
     </section>
 
     <section>

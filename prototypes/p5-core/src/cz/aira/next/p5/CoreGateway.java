@@ -8,7 +8,12 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Logger;
 
 import org.java_websocket.WebSocket;
@@ -20,10 +25,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import cz.aira.agent.approvals.ApprovalService;
 import cz.aira.agent.broker.ToolBroker;
+import cz.aira.agent.policy.PathGuard;
+import cz.aira.agent.tools.BuiltInTools;
 import cz.aira.ai.ollama.OllamaProvider;
-import cz.aira.ai.orchestration.AiraOrchestrator;
-import cz.aira.ai.prompts.PersonaPromptBuilder;
-import cz.aira.ai.prompts.PersonaPromptBuilder.CharacterInfo;
+import cz.aira.ai.orchestration.ReplyStreamParser;
 import cz.aira.core.AiraPaths;
 import cz.aira.core.config.AiraConfig;
 import cz.aira.core.config.AiraConfig.Keys;
@@ -51,7 +56,9 @@ import cz.aira.voice.vad.VadProvider;
  * comes from it ({@code mic.pcm}). One WebSocket on 127.0.0.1, guarded by a token from the environment.
  *
  * <p>Data: its own home ({@code --home}, default {@code D:\AI\AIRA-Next-data\p5-home}) and an in-memory
- * database; AIRA's real data in {@code ~/.aira} is never opened. Tools are switched off.
+ * database; AIRA's real data in {@code ~/.aira} is never opened. Conversations: {@link ConversationEngine}
+ * (replaces AIRA's orchestrator), stored in {@code conversations.db}; tools: internet (read-only) and files
+ * (allowed folders, writing only after the user confirms in the window).
  */
 public final class CoreGateway extends WebSocketServer {
     private static final Logger LOG = Logger.getLogger("aira.p5.gateway");
@@ -65,10 +72,17 @@ public final class CoreGateway extends WebSocketServer {
 
     private final AiraEventBus bus = new AiraEventBus();
     private final AiraConfig config;
-    private final AiraOrchestrator orchestrator;
+    private final AvatarBridge avatar = new AvatarBridge(this::sendJson);
+    private final ConversationStore store;
+    private final ConversationEngine engine;
     private final SpeechOutputController speech;
     private final VoiceSessionController voice;
-    private final CueTracker cues = new CueTracker();
+    private final Map<String, CompletableFuture<Boolean>> approvals = new ConcurrentHashMap<>();
+    private final CueTracker cues = new CueTracker(() -> avatar.emotions(), () -> {
+        Set<String> all = new HashSet<>(ReplyStreamParser.ACTIONS);
+        all.addAll(avatar.gestures());
+        return all;
+    });
     private final UiPcmLine.Counter played = new UiPcmLine.Counter();
     private volatile AudioInputService.FrameListener micListener;
 
@@ -81,14 +95,31 @@ public final class CoreGateway extends WebSocketServer {
         config = AiraConfig.load(paths.configFile());
         if (config.get(Keys.OLLAMA_MODEL).isBlank()) config.set(Keys.OLLAMA_MODEL, "qwen3.5:9b");
 
+        // End of a spoken sentence: 800 ms of silence cut users off mid-thought (live test); 1100 ms plus the
+        // fragment merge in ConversationEngine. -Daira.p5.vadSilenceMs overrides.
+        config.set(Keys.VAD_SILENCE_MS, System.getProperty("aira.p5.vadSilenceMs", "1100"));
+        // Qwen voice is English (P3 decision); "auto" let the server guess the language per sentence.
+        if ("auto".equals(config.get(Keys.TTS_LANGUAGE))) config.set(Keys.TTS_LANGUAGE, "english");
+
         MemoryService memory = new MemoryService(Database.openInMemory(), config, bus);
-        ToolBroker broker = new ToolBroker(new ApprovalService(), memory.audit(), () -> false);
+        ApprovalService approvalService = new ApprovalService();
+        approvalService.setHandler(this::askApproval);
+        boolean toolsOn = Boolean.parseBoolean(System.getProperty("aira.p5.tools", "true"));
+        ToolBroker broker = new ToolBroker(approvalService, memory.audit(), () -> toolsOn);
+        registerTools(broker, paths);
         OllamaProvider ollama = new OllamaProvider(() -> new OllamaProvider.Settings(config.get(Keys.OLLAMA_BASE_URL),
                 Duration.ofSeconds(config.getInt(Keys.AI_CONNECT_TIMEOUT_S, 1, 60)),
                 Duration.ofSeconds(config.getInt(Keys.AI_REQUEST_TIMEOUT_S, 5, 3600)),
                 Duration.ofSeconds(config.getInt(Keys.AI_STALL_TIMEOUT_S, 5, 3600))));
-        orchestrator = new AiraOrchestrator(config, bus, cues.provider(new ScriptOrModelProvider(ollama)), memory, broker,
-                new PersonaPromptBuilder(config), () -> new CharacterInfo("AIRA", "", ""));
+        ConversationStore opened = null;
+        try {
+            opened = new ConversationStore(home.resolve("conversations.db"));
+        } catch (java.sql.SQLException e) {
+            LOG.warning("Historie konverzací se neotevřela, běžím bez ní: " + e.getMessage());
+        }
+        store = opened;
+        engine = new ConversationEngine(config, bus, cues.provider(new ScriptOrModelProvider(ollama)), broker, avatar, store,
+                Path.of(System.getProperty("aira.p5.prompt", "prompts/aira-system.cs.txt")), this::sendJson);
 
         // TTS exactly as AIRA wires it; each engine tagged so the window knows whose voice (lip-sync profile).
         Duration ttsTimeout = Duration.ofSeconds(config.getInt(Keys.TTS_TIMEOUT_S, 5, 600));
@@ -103,14 +134,14 @@ public final class CoreGateway extends WebSocketServer {
         var router = new RoutingTtsProvider(() -> new RoutingTtsProvider.Settings(
                 RoutingTtsProvider.parseMode(config.get(Keys.TTS_PROVIDER)), config.get(Keys.PERSONA_LANGUAGE),
                 RoutingTtsProvider.neuralLanguages(neuralEngine)), neural, qwen, windows);
-        var tts = new AnnouncingTts(router, cues, this::sendJson,
-                engine -> "qwen".equals(engine) ? "en" : config.get(Keys.PERSONA_LANGUAGE));
+        var tts = new AnnouncingTts(router, cues, this::sendJsonIf,
+                engineId -> "qwen".equals(engineId) ? "en" : config.get(Keys.PERSONA_LANGUAGE), engine::onAnnounced);
         AudioOutputService output = new AudioOutputService(() -> new UiPcmLine(played, new UiPcmLine.Window() {
             @Override public void pcm(long generation, byte[] data, int offset, int length) { sendPcm(generation, data, offset, length); }
             @Override public void flush(long generation) { sendJson(Map.of("type", "speech.flush", "gen", generation)); }
         }));
         speech = new SpeechOutputController(tts, output, bus, () -> true);
-        orchestrator.setSpeechSink(cues.sink(speech));
+        engine.setSpeechSink(cues.sink(speech));
 
         var stt = new LocalWhisperSttProvider(() -> new LocalWhisperSttProvider.Settings(config.get(Keys.STT_BASE_URL),
                 Duration.ofSeconds(config.getInt(Keys.STT_TIMEOUT_S, 5, 600))));
@@ -119,8 +150,68 @@ public final class CoreGateway extends WebSocketServer {
             @Override public void stop() { micListener = null; }
             @Override public String activeDevice() { return "okno postavy (WebAudio, potlačení ozvěny)"; }
         }, speakingGate(new EnergyVad(() -> config.getDouble(Keys.VAD_SENSITIVITY, 0, 1))), stt, speech,
-                text -> orchestrator.submit(text, TurnSource.VOICE), orchestrator::cancelActiveTurn);
+                engine::onTranscript, engine::interrupt);
         forwardEvents();
+        warmUp(ollama);
+    }
+
+    /** Loads the chat model into memory now: the first reply took 9 s with a cold model (live test). */
+    private void warmUp(OllamaProvider ollama) {
+        Thread.ofVirtual().name("aira-warmup").start(() -> {
+            long t0 = System.nanoTime();
+            cz.aira.core.cancellation.CancellationToken token = new cz.aira.core.cancellation.CancellationToken();
+            try {
+                ollama.streamChat(new cz.aira.ai.api.AiTypes.ChatRequest(config.get(Keys.OLLAMA_MODEL),
+                        java.util.List.of(cz.aira.ai.api.AiTypes.ChatMessage.user("Ahoj")), java.util.List.of(), 0, 0, false),
+                        delta -> token.cancel(), token);
+                LOG.info("Model připraven za " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+            } catch (Exception e) {
+                LOG.warning("Model se nepodařilo předem načíst: " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Tools the model may use: internet (read-only) and files. Reading is limited to the allowed folders
+     * (config {@code tools.allowedDirectories}) plus AIRA's workspace; writing only into the workspace and
+     * only after the user confirms it in the window (risk MEDIUM -> {@link #askApproval}).
+     */
+    private void registerTools(ToolBroker broker, AiraPaths paths) throws java.io.IOException {
+        Path workspace = config.get(Keys.TOOLS_WORKSPACE).isBlank() ? paths.workspace() : Path.of(config.get(Keys.TOOLS_WORKSPACE));
+        Files.createDirectories(workspace);
+        java.util.function.Supplier<java.util.List<Path>> allowed = () -> {
+            java.util.List<Path> out = new java.util.ArrayList<>();
+            out.add(workspace);
+            for (String dir : config.getList(Keys.TOOLS_ALLOWED_DIRS)) {
+                try {
+                    Path p = Path.of(dir);
+                    if (p.isAbsolute()) out.add(p);
+                } catch (java.nio.file.InvalidPathException ignored) { /* skipped */ }
+            }
+            return out;
+        };
+        PathGuard guard = new PathGuard(allowed);
+        broker.register(new WebTools.Search());
+        broker.register(new WebTools.Read());
+        broker.register(new BuiltInTools.ListDirectory(guard));
+        broker.register(new BuiltInTools.SearchFiles(guard));
+        broker.register(new BuiltInTools.ReadTextFile(guard));
+        broker.register(new BuiltInTools.CreateTextFile(() -> workspace));
+        LOG.info("Nástroje: web_search, web_read, soubory v " + allowed.get());
+    }
+
+    /** MEDIUM/HIGH tool call: the window shows the exact action and the user confirms or refuses it. */
+    private CompletableFuture<Boolean> askApproval(ApprovalService.ApprovalRequest request) {
+        CompletableFuture<Boolean> answer = new CompletableFuture<>();
+        if (client == null) {
+            answer.complete(false);
+            return answer;
+        }
+        approvals.put(request.token(), answer);
+        answer.whenComplete((v, e) -> approvals.remove(request.token()));
+        sendJson(Map.of("type", "approval.request", "id", request.token(), "tool", request.toolName(),
+                "risk", request.risk().name(), "action", request.actionPreview()));
+        return answer;
     }
 
     /**
@@ -155,8 +246,10 @@ public final class CoreGateway extends WebSocketServer {
         bus.subscribe(AiraEvent.SpeechStarted.class, e -> sendJson(Map.of("type", "turn.state", "state", "speaking", "turnId", e.turnId())));
         bus.subscribe(AiraEvent.SpeechFinished.class, e -> sendJson(Map.of("type", "turn.state", "state", "idle",
                 "turnId", e.turnId(), "interrupted", e.interrupted())));
-        bus.subscribe(AiraEvent.ListeningChanged.class, e -> sendJson(Map.of("type", "turn.state",
-                "state", e.listening() ? "user_speaking" : "transcribing")));
+        bus.subscribe(AiraEvent.ListeningChanged.class, e -> {
+            engine.onListening(e.listening());
+            sendJson(Map.of("type", "turn.state", "state", e.listening() ? "user_speaking" : "transcribing"));
+        });
         bus.subscribe(AiraEvent.TranscriptReady.class, e -> sendJson(Map.of("type", "transcript", "text", e.text(), "sttMs", e.sttMillis())));
         bus.subscribe(AiraEvent.BargeIn.class, e -> sendJson(Map.of("type", "barge", "stopMs", e.stopMillis())));
         bus.subscribe(AiraEvent.MicrophoneStateChanged.class, e -> sendJson(Map.of("type", "mic.state", "open", e.capturing())));
@@ -189,9 +282,21 @@ public final class CoreGateway extends WebSocketServer {
         try {
             JsonNode m = JSON.readTree(text);
             switch (m.path("type").asText()) {
-                case "chat.send" -> orchestrator.submit(m.path("text").asText(""), TurnSource.TEXT);
-                case "turn.stop" -> orchestrator.cancelActiveTurn();
+                case "chat.send" -> engine.submit(m.path("text").asText(""), TurnSource.TEXT);
+                case "chat.new" -> engine.newConversation();
+                case "turn.stop" -> engine.interrupt();
                 case "speech.played" -> played.played(m.path("gen").asLong(), m.path("bytes").asLong());
+                case "speech.heard" -> engine.onHeard(m.path("seq").asLong());
+                case "avatar.capabilities" -> {
+                    avatar.capabilities(m);
+                    LOG.info("Tělo: " + avatar.promptText().replace('\n', ' '));
+                }
+                case "avatar.result" -> avatar.result(m);
+                case "approval.answer" -> {
+                    CompletableFuture<Boolean> f = approvals.get(m.path("id").asText());
+                    if (f != null) f.complete(m.path("approved").asBoolean(false));
+                }
+                case "history.list", "history.search", "history.export", "history.messages" -> history(m);
                 case "mic.start" -> {
                     config.set(Keys.VOICE_MODE, "hands_free");
                     voice.startHandsFree();
@@ -218,26 +323,60 @@ public final class CoreGateway extends WebSocketServer {
     @Override public void onClose(WebSocket conn, int code, String reason, boolean remote) {
         if (conn == client) {
             client = null;
-            orchestrator.cancelActiveTurn();
+            engine.interrupt();
+            avatar.disconnected();
+            approvals.values().forEach(f -> f.complete(false));
             voice.stopMicrophone();
         }
+    }
+
+    /** History browsing from the window: list, full-text search, one conversation, export (txt/md/json). */
+    private void history(JsonNode m) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("type", "history.result");
+        out.put("request", m.path("type").asText());
+        try {
+            if (store == null) throw new java.sql.SQLException("historie není dostupná");
+            switch (m.path("type").asText()) {
+                case "history.list" -> out.put("items", store.conversations(m.path("limit").asInt(30)));
+                case "history.search" -> out.put("items", store.search(m.path("q").asText(""), m.path("limit").asInt(30)));
+                case "history.messages" -> out.put("items", store.messages(m.path("id").asLong()));
+                default -> {
+                    String format = m.path("format").asText("md");
+                    if (!format.equals("txt") && !format.equals("json")) format = "md";
+                    out.put("format", format);
+                    out.put("text", store.export(m.path("id").asLong(), format));
+                }
+            }
+        } catch (Exception e) {
+            out.put("error", e.getMessage());
+        }
+        sendJson(out);
     }
 
     @Override public void onError(WebSocket conn, Exception ex) { LOG.warning("WebSocket: " + ex); }
 
     @Override public void onStart() { LOG.info("AIRA core (P5) na ws://127.0.0.1:" + getPort()); }
 
-    void sendJson(Map<String, Object> message) {
+    void sendJson(Map<String, Object> message) { sendJsonIf(() -> true, message); }
+
+    /** Sends only while {@code stillValid} holds; checked under the send lock (see AnnouncingTts). */
+    boolean sendJsonIf(BooleanSupplier stillValid, Map<String, Object> message) {
         WebSocket c = client;
-        if (c == null || !c.isOpen()) return;
+        if (c == null || !c.isOpen()) return false;
         try {
             Map<String, Object> out = new LinkedHashMap<>(message);
             out.put("v", 1);
             out.put("t", System.currentTimeMillis());
             String text = JSON.writeValueAsString(out);
-            synchronized (sendLock) { c.send(text); }
+            synchronized (sendLock) {
+                if (!stillValid.getAsBoolean()) return false;
+                c.send(text);
+                return true;
+            }
         } catch (Exception e) {
             LOG.warning("Odeslání selhalo: " + e.getMessage());
+            return false;
         }
     }
 

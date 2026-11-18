@@ -231,6 +231,46 @@ async function connectCore(port, token) {
     setInterval(() => { reply.textContent = core.text; }, 200);
     $('core-send').onclick = () => { core.say($('core-text').value); $('core-text').value = ''; };
     $('core-stop').onclick = () => core.stop();
+    const TOOL_LABEL = { web_search: 'Hledám na internetu', web_read: 'Čtu stránku', avatar_action: 'Pohyb těla',
+      list_allowed_directory: 'Prohlížím složku', search_files: 'Hledám soubory', read_text_file: 'Čtu soubor', create_text_file: 'Vytvářím soubor' };
+    core.onActivity = (m) => {
+      const label = TOOL_LABEL[m.tool] ?? m.tool;
+      $('core-activity').textContent = m.phase === 'start' ? `${label}…` : `${label}: ${m.phase === 'success' ? 'hotovo' : 'nepovedlo se'}`;
+    };
+    // Risky tool calls (writing a file…) wait for the user's decision here; the exact action is shown.
+    core.onApproval = (m, answer) => {
+      $('core-approval-text').textContent = `AIRA žádá o povolení: ${m.action}`;
+      $('core-approval').hidden = false;
+      const done = (ok) => { $('core-approval').hidden = true; answer(ok); };
+      $('core-approve').onclick = () => done(true);
+      $('core-deny').onclick = () => done(false);
+    };
+    const items = $('history-items');
+    core.onHistory = (m) => {
+      items.replaceChildren();
+      if (m.error) { items.textContent = `Historie: ${m.error}`; return; }
+      if (m.request === 'history.export') {
+        const blob = new Blob([m.text], { type: m.format === 'json' ? 'application/json' : 'text/plain' });
+        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `aira-rozhovor.${m.format}` });
+        a.click();
+        return;
+      }
+      for (const it of m.items ?? []) {
+        const li = document.createElement('li');
+        li.textContent = m.request === 'history.list' ? `${it.startedAt?.slice(0, 16).replace('T', ' ')} · ${it.messages} zpráv · ${it.first ?? ''}`
+          : `${it.role === 'user' ? 'Ty' : 'AIRA'}: ${it.text}`;
+        const conv = it.conversationId ?? it.id;
+        for (const f of ['md', 'txt', 'json']) {
+          const b = Object.assign(document.createElement('button'), { textContent: f.toUpperCase() });
+          b.onclick = () => core.send({ type: 'history.export', id: conv, format: f });
+          li.append(' ', b);
+        }
+        items.append(li);
+      }
+    };
+    $('history-search').onclick = () => core.send({ type: 'history.search', q: $('history-q').value });
+    $('history-list').onclick = () => core.send({ type: 'history.list' });
+    $('history-new').onclick = () => core.send({ type: 'chat.new' });
     $('core-mic').onclick = (e) => {
       const on = !e.target.classList.contains('active');
       e.target.classList.toggle('active', on);
