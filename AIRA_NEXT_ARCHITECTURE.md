@@ -1,6 +1,8 @@
 # AIRA Next – architektura nové aplikace
 
-Stav: návrh k odsouhlasení (2026-11-17). Kód zatím nevzniká.
+Stav: návrh schválen 2026-11-17; prototypy P1–P4 hotové (viz `docs/TASKS.md`).
+**Cílová platforma: výhradně Windows 10 x64** (rozhodnutí uživatele 2026-11-18, kap. 11.6). Windows 11 se
+nepodporuje ani netestuje.
 Podklady:
 - zdrojové kódy pěti projektů naklonované jen ke čtení do `D:\AI\_research\` (nic z nich se nespouštělo);
 - současná AIRA v `D:\AI\AIRA-Desktop-v0.8.3` (větev `aira-2.0`; zůstává beze změny);
@@ -590,7 +592,7 @@ Každá etapa končí, až projdou testy a výsledek je zapsaný v `docs/TEST_RE
 | **E1 Prototypy** (každý zvlášť v `prototypes/`) | **P1** Esper Zero → VRM 1.0 (kosti, look-at, spring bones, tvarové klíče, 2K textury, VRMA z 25 klipů) | Model v three-vrm stojí, mrká, dívá se, vlasy se hýbou; snímky schválené; změřená VRAM |
 | | **P2** Vrstvy animace: idle varianty + gesto horní poloviny + dýchání + sakády, přechody bez skoků | Nahrávka 2 min schválená uživatelem |
 | | **P3** wLipSync s českým profilem na řeči Pocket TTS, porovnání s RMS | Posun ≤ 60 ms, samohlásky rozlišitelné, schváleno |
-| | **P4** Overlay na Windows 11: průhlednost, klikání skrz mimo postavu, tažení, změna velikosti, více monitorů a DPI, VRAM a CPU | Funguje na obou monitorech; ≤ 0,4 GB VRAM; 30/60 snímků/s |
+| | **P4** Overlay na Windows 10: průhlednost, klikání skrz mimo postavu, tažení, změna velikosti, více monitorů a DPI, VRAM a CPU | Funguje na obou monitorech; ≤ 0,4 GB VRAM; 30/60 snímků/s |
 | | **P5** Jádro bez okna: gateway, streamovaný chat a Stop, mikrofon přes WebSocket, potlačení ozvěny a barge-in | Živý test: AIRA se nechá přerušit hlasem i během vlastní řeči |
 | **E2 Jádro** | `core/` z AIRY bez `desktop`, gateway, protokol v1, migrace dat (import kopie) | 119 přenesených testů + testy protokolu zelené; `LiveBackendsIT` 5/5 |
 | **E3 Aplikace** | Electron, okno Aplikace: navigace, chat, historie, paměť, nastavení, schvalování, tray | Vitest + Playwright snímky všech stránek; ruční průchod |
@@ -628,6 +630,33 @@ Původní projekt `D:\AI\AIRA-Desktop-v0.8.3` se během všech etap jen čte.
    - Kvalita samotného hlasu (přirozenost, intonace, emoce, česká výslovnost, rytmus a pauzy) se bude řešit
      **samostatně**: hodnocení kvality hlasů a porovnání dostupných lokálních českých neuronových TTS
      (etapa **V1** v kap. 10). Ladění lip-sync teď není priorita.
+6. **Platforma (2026-11-18): výhradně Windows 10 x64.** Windows 11 se nepodporuje ani netestuje.
+   Požadavky na kompatibilitu:
+   - **Referenční systém** = PC uživatele: Windows 10 Home 22H2 (build 19045), x64, RTX 4070 12 GB,
+     dva monitory (2560×1440 a 1920×1080). Testuje se jen tam, včetně instalátoru (E9).
+   - **Použít jen API dostupná ve Windows 10:**
+     - průhlednost okna přes DWM a `setIgnoreMouseEvents` (ověřeno v P4);
+     - DPI „Per-Monitor v2“;
+     - nízkoúrovňové háčky klávesnice a myši (F2, E5);
+     - WASAPI a potlačení ozvěny v Chromiu;
+     - Windows SAPI jako nouzový hlas.
+   - **Nepoužívat funkce jen pro Windows 11:**
+     - materiály Mica/Acrylic (`backgroundMaterial`);
+     - Snap Layouts a zaoblené rohy přes DWM atributy Windows 11;
+     - nová kontextová nabídka;
+     - widgety;
+     - Windows App SDK funkce vyžadující Windows 11.
+   - Vzhled oken vlastní CSS a průhledností, ne systémovými materiály.
+   - **Verze komponent** se volí podle podpory Windows 10 x64:
+     - Electron 45 (Chromium);
+     - JDK 21 a přibalené JRE;
+     - Python bridge (Pocket, Qwen, XTTS, Whisper);
+     - ovladač NVIDIA pro Windows 10.
+     Když Chromium nebo Electron oznámí konec podpory Windows 10, zamkne se poslední podporovaná verze a
+     bezpečnostní opravy se budou sledovat jen v ní.
+   - **Instalátor (E9):** NSIS pro Windows 10 x64; žádný MSIX/Store, žádné závislosti na Windows 11.
+   - **Testy** (prototypy i aplikace) běží jen na Windows 10. Testovací nástroje už jsou psané pro Windows
+     PowerShell 5.1, který je součástí Windows 10, takže nic dalšího se instalovat nemusí.
 
 ## 12. Hlavní rizika
 
@@ -636,5 +665,7 @@ Původní projekt `D:\AI\AIRA-Desktop-v0.8.3` se během všech etap jen čte.
 | Tvarové klíče Esper Zero nepůjdou spolehlivě pojmenovat | Obličej bez vizémů | P1 jako první; záloha přes obličejové kosti, nebo VRoid model |
 | Potlačení ozvěny v Chromiu nestačí pro barge-in | Postava přeruší sama sebe | P5; záloha WebRTC AEC3 (wasm) nebo dnešní energetický práh |
 | Rezerva VRAM 1,2 GB, když běží Qwen | Výkyvy, přesun paměti mimo kartu | Qwen na vyžádání, limity snímků, herní režim |
-| Klikání skrz průhledné pixely na Windows 11 s více monitory a DPI | Postava blokuje plochu | P4 před jakýmkoli UI |
+| Klikání skrz průhledné pixely na Windows 10 s více monitory a DPI | Postava blokuje plochu | P4 před jakýmkoli UI (splněno, `docs/P4_REPORT.md`) |
+| Chromium/Electron ukončí podporu Windows 10 | Nové verze Electronu nepůjdou spustit | sledovat oznámení; zamknout poslední verzi s podporou Windows 10 (kap. 11.6) |
+| Windows 10 už nedostává bezpečnostní aktualizace od Microsoftu | Vyšší riziko systému | AIRA naslouchá jen na 127.0.0.1, nic nevystavuje do sítě; zbytek je na správě PC uživatele |
 | Dva runtime (JVM + Electron) | Složitější instalace | Jeden protokol, jádro spouští Electron; instalátor přibalí JRE (E9) |

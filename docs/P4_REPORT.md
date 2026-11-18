@@ -72,8 +72,8 @@ Kritérium (architektura, roadmapa): **funguje na obou monitorech; ≤ 0,4 GB VR
   125/150 % a spusť `p4_test.ps1 -Only ui` (~2 min), nebo mi dej vědět a spustím ho.
 - **Pořadí mezi „vždy navrchu“ okny:** jiná aplikace na ploše s vyšší úrovní (na snímcích kočičí nálepka
   vpravo dole) je nad postavou. Úroveň a chování ve hře / na celé obrazovce řeší E4 a E7.
-- Windows 10 Home 19045 (ne Windows 11, jak uvádí architektura). Electron API pro okna je stejné,
-  test na Windows 11 zbývá.
+- Platforma: testováno na Windows 10 Home 22H2 (19045), což je podle rozhodnutí 2026-11-18 jediná cílová
+  platforma (architektura kap. 11.6). Windows 11 se netestuje.
 - Test pixelu bere jeden pixel. Na průsvitných okrajích vlasů (alfa < 40) jde klik skrz – záměr.
 
 **Do P5 se nepokračuje bez schválení.**

@@ -9,7 +9,8 @@
 - 60 fps: VRAM 201 MB, CPU 1,6 %, GPU 3 %. 30 fps: VRAM 201 MB, CPU 1,0 %.
 - `voices`: profil podle hlasu (pocket-cs → wLipSync, qwen-en a xtts-cs → RMS) 3/3.
 
-Neověřeno: skutečně rozdílné škálování monitorů (systémové nastavení), Windows 11.
+Neověřeno: skutečně rozdílné škálování monitorů (systémové nastavení).
+Platforma testů: Windows 10 Home 22H2 (19045) = jediná cílová platforma (architektura kap. 11.6).
 
 ## 2026-11-18 – P3 synchronizace rtů
 

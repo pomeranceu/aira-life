@@ -2,6 +2,8 @@
 
 Stav: [x] hotovo, [ ] zbývá, [?] čeká na uživatele.
 
+Platforma: výhradně Windows 10 x64 (rozhodnutí 2026-11-18, architektura kap. 11.6); Windows 11 se netestuje.
+
 ## E0 Základ
 - [x] Repozitář `D:\AI\AIRA-Next`, `.gitignore` pro modely a vendor knihovny
 - [x] `docs/INVENTORY.md` – povely, nástroje, prompty, konfigurace, DB, události, služby

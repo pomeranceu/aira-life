@@ -1,4 +1,5 @@
-// P4 prototype: AIRA's character window as a desktop overlay on Windows 11 (Electron).
+// P4 prototype: AIRA's character window as a desktop overlay on Windows 10 (Electron; Windows 10 x64 is
+// the only target platform, see architecture 11.6).
 // Transparent, frameless, always on top; clicks pass through everywhere except on the character
 // (decided per pixel in the page, see p1-vrm/src/overlay.js); drag to move, Ctrl + wheel to resize;
 // several monitors with different scaling. The page is the P1-P3 viewer in overlay mode, served by
