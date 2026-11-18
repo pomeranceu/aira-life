@@ -1,0 +1,8 @@
+{
+  "name": "aira-next-p4-overlay",
+  "version": "0.0.1",
+  "private": true,
+  "description": "P4 prototype: AIRA character as a transparent click-through desktop overlay (Electron 45)",
+  "main": "main.js",
+  "license": "UNLICENSED"
+}

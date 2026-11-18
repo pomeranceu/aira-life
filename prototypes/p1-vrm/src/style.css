@@ -62,6 +62,10 @@ button.active { background: var(--chip-active); color: #111; }
 
 pre { margin: 0; font: 12px/1.5 Consolas, monospace; color: var(--muted); white-space: pre-wrap; }
 
+/* P4 overlay window (?overlay=1): only the character on a fully transparent page. */
+html.overlay, html.overlay body { background: transparent; }
+html.overlay #panel { display: none; }
+
 @media (max-width: 700px) {
   #panel { top: auto; left: 12px; width: auto; height: 45%; }
 }

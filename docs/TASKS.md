@@ -18,7 +18,8 @@ Stav: [x] hotovo, [ ] zbývá, [?] čeká na uživatele.
 - [x] P2 schválení dvouminutové nahrávky uživatelem (2026-11-17): `AIRA-Next-data/p2/p2-demo-2min.webm`
 - [x] P3 Lip-sync wLipSync s českým profilem z hlasu AIRY, kompenzace zpoždění, srovnání s RMS (`docs/P3_REPORT.md`)
 - [x] P3 schváleno uživatelem (2026-11-18)
-- [ ] P4 Overlay okno na Windows 11 (Electron)
+- [x] P4 Overlay okno (Electron 45): průhlednost, klikání skrz po pixelech, tažení, Ctrl+kolečko, 2 monitory, 201 MB VRAM, 60/30 fps (`docs/P4_REPORT.md`)
+- [?] P4 posouzení uživatelem; skutečné rozdílné škálování monitorů (vyžaduje nastavení Windows) neověřeno
 - [ ] P5 Jádro bez okna + protokol + mikrofon/AEC
 
 ## Hlas (požadavek 2026-11-18)

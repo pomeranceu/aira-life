@@ -1,5 +1,16 @@
 # AIRA Next – test report
 
+## 2026-11-18 – P4 overlay okno
+
+`prototypes/p4-overlay/tools/p4_test.ps1`, skutečné vstupy myši, dva monitory (2560×1440, 1920×1080, 100 %).
+- Klikání skrz / na postavu: 35/35 (2× po sobě).
+- Tažení přesně; okno puštěné mimo obrazovku se vrátí; Ctrl + kolečko ×0,827 po 2 krocích, nohy na místě.
+- Přetažení mezi monitory: funguje.
+- 60 fps: VRAM 201 MB, CPU 1,6 %, GPU 3 %. 30 fps: VRAM 201 MB, CPU 1,0 %.
+- `voices`: profil podle hlasu (pocket-cs → wLipSync, qwen-en a xtts-cs → RMS) 3/3.
+
+Neověřeno: skutečně rozdílné škálování monitorů (systémové nastavení), Windows 11.
+
 ## 2026-11-18 – P3 synchronizace rtů
 
 Podrobnosti v `docs/P3_REPORT.md`. Edge, viditelné okno, výstupní latence zařízení 56 ms.

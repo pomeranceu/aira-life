@@ -16,7 +16,11 @@ import { Catalog, EMOTIONS, STATES } from './catalog.js';
 import { GestureLayer } from './gestures.js';
 import { parseCues } from './cues.js';
 
-const MODEL_URL = new URLSearchParams(location.search).get('model') ?? './models/esper-zero/esper-zero.vrm';
+const PARAMS = new URLSearchParams(location.search);
+const MODEL_URL = PARAMS.get('model') ?? './models/esper-zero/esper-zero.vrm';
+const OVERLAY = PARAMS.get('overlay') === '1'; // P4: inside the transparent Electron window
+const FPS_CAP = Number(PARAMS.get('fps')) || 0; // P4: 30 or 60 frames/s limit (0 = display rate)
+if (OVERLAY) document.documentElement.classList.add('overlay'); // transparent from the first frame
 const $ = (id) => document.getElementById(id);
 
 const canvas = $('stage');
@@ -49,11 +53,17 @@ const findClip = (name) => (name === '' ? state.relaxed : state.clips.find((c) =
 function resize() {
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
+  // Pixel ratio again on every resize: moving the window to a monitor with another scale (DPI) changes it.
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
+// A DPI change alone (same CSS size on a monitor with another scale) fires no resize event.
+const watchDpr = () => matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+  .addEventListener('change', () => { resize(); watchDpr(); }, { once: true });
+watchDpr();
 resize();
 
 canvas.addEventListener('pointermove', (e) => {
@@ -295,6 +305,10 @@ async function load() {
   setShading('toon');
   state.director.setState('idle');
   frame('full');
+  if (OVERLAY) {
+    const { startOverlay } = await import('./overlay.js');
+    state.overlay = startOverlay({ renderer, controls, canvas });
+  }
   state.ready = true;
   status(`Načteno za ${(state.loadMs / 1000).toFixed(1)} s · ${state.clips.length} klipů`);
 }
@@ -310,23 +324,28 @@ function step(dt) {
   state.vrm.update(dt);
   state.twist.update();
 }
-function tick() {
+let lastFrame = 0;
+function tick(now) {
   requestAnimationFrame(tick);
+  // Frame limit: skip display frames until 1/FPS_CAP has passed (2 ms slack for vsync jitter).
+  if (FPS_CAP && now - lastFrame < 1000 / FPS_CAP - 2) return;
+  lastFrame = now;
   const dt = Math.min(clock.getDelta(), 0.1);
   const c0 = performance.now();
   if (state.ready) step(dt);
   controls.update();
   renderer.render(scene, camera);
   window.__afterRender?.(canvas); // screen recording copies the frame here (same task, buffer still valid)
+  window.__overlayAfterRender?.(); // P4 hit test under the cursor (same reason)
   perf.cpu += performance.now() - c0;
   perf.frames += 1;
-  const now = performance.now();
-  if (now - perf.last > 500) {
-    perf.fps = (perf.frames * 1000) / (now - perf.last);
+  const t = performance.now();
+  if (t - perf.last > 500) {
+    perf.fps = (perf.frames * 1000) / (t - perf.last);
     perf.cpuMs = perf.cpu / perf.frames;
     perf.frames = 0;
     perf.cpu = 0;
-    perf.last = now;
+    perf.last = t;
     const i = renderer.info;
     const heap = performance.memory ? `${(performance.memory.usedJSHeapSize / 1e6).toFixed(0)} MB` : 'n/a';
     $('stats').textContent =
@@ -336,7 +355,7 @@ function tick() {
       `stav       ${state.director?.state ?? '-'}\nklip       ${state.director?.current?.clip.name ?? '-'}`;
   }
 }
-tick();
+requestAnimationFrame(tick);
 
 window.__p1 = {
   get ready() { return state.ready; },
@@ -344,6 +363,7 @@ window.__p1 = {
   get director() { return state.director; },
   get speech() { return state.speech; },
   get life() { return state.life; },
+  get overlay() { return state.overlay; },
   stats: () => ({ fps: perf.fps, cpuMs: perf.cpuMs, calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures,
     geometries: renderer.info.memory.geometries, loadMs: state.loadMs,

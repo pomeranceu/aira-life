@@ -11,6 +11,7 @@ zůstávají v platnosti. Modely, textury a animace nejsou v gitu; leží v `D:\
 | fflate (součást three/examples) | dle three 0.185.1 | MIT | dekomprese FBX |
 | @pixiv/three-vrm | 3.5.5 | MIT | VRM 1.0: humanoid, výrazy, look-at, spring bones |
 | @pixiv/three-vrm-animation | 3.5.5 | MIT | VRMA soubory (P2: složka vlastních animací) |
+| Electron (OpenJS Foundation) | 45.3.4 | MIT (Chromium a další: `vendor/electron/LICENSES.chromium.html`) | P4: okno postavy; binárka z GitHub releases, SHA-256 ověřené |
 | wlipsync (Noeri Huisman, port uLipSync od hecomi) | 1.3.1 | MIT | P3: synchronizace rtů ze zvuku (AudioWorklet + WASM); český profil je náš vlastní, spočítaný z hlasu AIRY |
 
 ## Převzaté algoritmy a postupy

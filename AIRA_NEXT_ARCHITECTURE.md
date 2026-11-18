@@ -479,7 +479,7 @@ Rozšiřitelnost:
 | Ollama `qwen3.5:9b`, kontext 8192 | 5,6 GB | změřeno |
 | Qwen TTS (angličtina) | 2,2 GB | změřeno; **nově se spouští, až je potřeba** (kapitola 7.3) |
 | XTTS-v2 (volitelně, místo Qwenu) | 2,2 GB | změřeno |
-| Okno postavy (Electron + three.js + VRM) | cíl ≤ 0,4 GB; **P1 změřeno 0,19 GB** (Esper Zero, 1024×768) | Electron okno změří P4 |
+| Okno postavy (Electron + three.js + VRM) | cíl ≤ 0,4 GB; **P1 změřeno 0,19 GB** (Esper Zero, 1024×768) | **P4 změřeno 0,20 GB** (Electron okno 469×756, 60 fps) |
 | Okno aplikace | cíl ≤ 0,1 GB | odhad |
 | aira-core (JVM), Pocket TTS, Whisper STT | 0 | CPU |
 | **Čeština (Qwen neběží)** | **≈ 8,8 GB** | rezerva ~3,4 GB |
