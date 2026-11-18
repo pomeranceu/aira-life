@@ -1,5 +1,16 @@
 # AIRA Next – test report
 
+## 2026-11-18 – P5 kritická oprava (vypadávání vět, tělo, identita)
+
+Podrobně v `docs/P5_CRITICAL_FIX_REPORT.md`.
+- **Příčina vypadávání:** Pocket TTS končí po první větě bloku, na číslici a na pomlčce (změřeno přepisem zvuku). Dále se slepovaly věty před nástrojem a tečka v názvu ukončila větu. Oprava: jedna věta na požadavek, čísla a zkratky slovy, věta před nástrojem do řeči hned.
+- **Hlasový rozhovor** 4,1 min / 40 vět: 0 ztrát textu, kontrola zvuku bez výpadku úseku.
+- **Sada 14:** 1 náhodný výpadek Pocketu (zachycen kontrolou).
+- **Tělo:** každý pokyn i oznámený pohyb se provedl a animační systém ho potvrdil (sednout, tanec vsedě, vstát + protáhnout se, úklona, uvolnit se).
+- **„Přestaň mluvit“** 0,43–0,76 s, bez nové odpovědi (9 běhů). Identita konzistentní, pravdivě k otázce na AI.
+- **Regrese** P5 a P1–P3 bez změny; `EngineCheck` 74/74.
+- **Nedostatky:** rod a tvary modelu 9B, prodleva přemýšlení u nástrojů, nedeterminismus Pocketu; neověřen skutečný mikrofon.
+
 ## 2026-11-18 – konverzace, tělo, přerušování, nástroje, backend
 
 Podrobně v `docs/CONVERSATION_QUALITY_REPORT.md`.

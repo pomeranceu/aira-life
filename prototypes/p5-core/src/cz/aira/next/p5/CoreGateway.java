@@ -73,6 +73,7 @@ public final class CoreGateway extends WebSocketServer {
     private final AiraEventBus bus = new AiraEventBus();
     private final AiraConfig config;
     private final AvatarBridge avatar = new AvatarBridge(this::sendJson);
+    private SpeechTrace trace;
     private final ConversationStore store;
     private final ConversationEngine engine;
     private final SpeechOutputController speech;
@@ -91,6 +92,7 @@ public final class CoreGateway extends WebSocketServer {
         this.token = token.getBytes();
         setReuseAddr(true);
         Files.createDirectories(home);
+        trace = new SpeechTrace(home.resolve("trace"));
         AiraPaths paths = new AiraPaths(home);
         config = AiraConfig.load(paths.configFile());
         if (config.get(Keys.OLLAMA_MODEL).isBlank()) config.set(Keys.OLLAMA_MODEL, "qwen3.5:9b");
@@ -119,7 +121,7 @@ public final class CoreGateway extends WebSocketServer {
         }
         store = opened;
         engine = new ConversationEngine(config, bus, cues.provider(new ScriptOrModelProvider(ollama)), broker, avatar, store,
-                Path.of(System.getProperty("aira.p5.prompt", "prompts/aira-system.cs.txt")), this::sendJson);
+                Path.of(System.getProperty("aira.p5.prompt", "prompts/aira-system.cs.txt")), this::sendJson, trace);
 
         // TTS exactly as AIRA wires it; each engine tagged so the window knows whose voice (lip-sync profile).
         Duration ttsTimeout = Duration.ofSeconds(config.getInt(Keys.TTS_TIMEOUT_S, 5, 600));
@@ -134,8 +136,12 @@ public final class CoreGateway extends WebSocketServer {
         var router = new RoutingTtsProvider(() -> new RoutingTtsProvider.Settings(
                 RoutingTtsProvider.parseMode(config.get(Keys.TTS_PROVIDER)), config.get(Keys.PERSONA_LANGUAGE),
                 RoutingTtsProvider.neuralLanguages(neuralEngine)), neural, qwen, windows);
+        // Czech replies go to the Czech voice (router: persona language); that voice gets numbers as words etc.
+        java.util.function.UnaryOperator<String> voiceText = text ->
+                config.get(Keys.PERSONA_LANGUAGE).toLowerCase().startsWith("cs") ? TtsText.forCzechVoice(text) : text;
         var tts = new AnnouncingTts(router, cues, this::sendJsonIf,
-                engineId -> "qwen".equals(engineId) ? "en" : config.get(Keys.PERSONA_LANGUAGE), engine::onAnnounced);
+                engineId -> "qwen".equals(engineId) ? "en" : config.get(Keys.PERSONA_LANGUAGE), engine::onAnnounced,
+                voiceText, trace, Boolean.getBoolean("aira.p5.verifySpeech") ? this::verifySpeech : null);
         AudioOutputService output = new AudioOutputService(() -> new UiPcmLine(played, new UiPcmLine.Window() {
             @Override public void pcm(long generation, byte[] data, int offset, int length) { sendPcm(generation, data, offset, length); }
             @Override public void flush(long generation) { sendJson(Map.of("type", "speech.flush", "gen", generation)); }
@@ -153,6 +159,42 @@ public final class CoreGateway extends WebSocketServer {
                 engine::onTranscript, engine::interrupt);
         forwardEvents();
         warmUp(ollama);
+    }
+
+    private final java.util.concurrent.ExecutorService verifyWorker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "aira-speech-verify");
+        t.setDaemon(true);
+        return t;
+    });
+    private final java.net.http.HttpClient http = java.net.http.HttpClient.newHttpClient();
+
+    /**
+     * Test mode (-Daira.p5.verifySpeech=true): the audio of each sentence is transcribed by the STT bridge and
+     * compared with the text the voice got, so a word the voice skipped shows up in the trace ("tts.verify").
+     * The audio stays in memory only.
+     */
+    private void verifySpeech(long seq, String voiceText, byte[] pcm, int rate) {
+        verifyWorker.execute(() -> {
+            try {
+                // 0.3 s of silence around: Whisper's VAD filter clipped words starting at the very first sample
+                // ("Máš" heard as "Znáš"); with padding the same audio was transcribed correctly.
+                byte[] padded = new byte[pcm.length + 2 * (rate * 3 / 10) * 2];
+                System.arraycopy(pcm, 0, padded, (rate * 3 / 10) * 2, pcm.length);
+                java.io.ByteArrayOutputStream wav = new java.io.ByteArrayOutputStream();
+                javax.sound.sampled.AudioFormat format = new javax.sound.sampled.AudioFormat(rate, 16, 1, true, false);
+                javax.sound.sampled.AudioSystem.write(new javax.sound.sampled.AudioInputStream(new java.io.ByteArrayInputStream(padded),
+                        format, padded.length / 2), javax.sound.sampled.AudioFileFormat.Type.WAVE, wav);
+                var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(config.get(Keys.STT_BASE_URL).replaceAll("/+$", "")
+                        + "/v1/transcribe?language=cs")).header("Content-Type", "audio/wav")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(wav.toByteArray())).build();
+                String heard = JSON.readTree(http.send(req, java.net.http.HttpResponse.BodyHandlers.ofString()).body()).path("text").asText("");
+                java.util.List<String> missing = SpeechTrace.missing(voiceText, heard);
+                trace.log("tts.verify", "seq", seq, "voiceText", voiceText, "heard", heard, "missing", missing);
+                engine.onVerified(seq, missing, heard);
+            } catch (Exception e) {
+                trace.log("tts.verify", "seq", seq, "error", e.toString());
+            }
+        });
     }
 
     /** Loads the chat model into memory now: the first reply took 9 s with a cold model (live test). */
@@ -250,7 +292,10 @@ public final class CoreGateway extends WebSocketServer {
             engine.onListening(e.listening());
             sendJson(Map.of("type", "turn.state", "state", e.listening() ? "user_speaking" : "transcribing"));
         });
-        bus.subscribe(AiraEvent.TranscriptReady.class, e -> sendJson(Map.of("type", "transcript", "text", e.text(), "sttMs", e.sttMillis())));
+        bus.subscribe(AiraEvent.TranscriptReady.class, e -> {
+            trace.log("transcript", "text", e.text(), "sttMs", e.sttMillis());
+            sendJson(Map.of("type", "transcript", "text", e.text(), "sttMs", e.sttMillis()));
+        });
         bus.subscribe(AiraEvent.BargeIn.class, e -> sendJson(Map.of("type", "barge", "stopMs", e.stopMillis())));
         bus.subscribe(AiraEvent.MicrophoneStateChanged.class, e -> sendJson(Map.of("type", "mic.state", "open", e.capturing())));
         bus.subscribe(AiraEvent.SpeechMetrics.class, e -> sendJson(Map.of("type", "metrics", "firstAudioMs", e.firstAudioMillis(),
@@ -286,12 +331,17 @@ public final class CoreGateway extends WebSocketServer {
                 case "chat.new" -> engine.newConversation();
                 case "turn.stop" -> engine.interrupt();
                 case "speech.played" -> played.played(m.path("gen").asLong(), m.path("bytes").asLong());
-                case "speech.heard" -> engine.onHeard(m.path("seq").asLong());
+                case "speech.heard" -> {
+                    trace.log("heard", "seq", m.path("seq").asLong());
+                    engine.onHeard(m.path("seq").asLong());
+                }
                 case "avatar.capabilities" -> {
                     avatar.capabilities(m);
                     LOG.info("Tělo: " + avatar.promptText().replace('\n', ' '));
                 }
                 case "avatar.result" -> avatar.result(m);
+                case "avatar.state" -> avatar.state(m);
+                case "avatar.event" -> avatar.event(m);
                 case "approval.answer" -> {
                     CompletableFuture<Boolean> f = approvals.get(m.path("id").asText());
                     if (f != null) f.complete(m.path("approved").asBoolean(false));

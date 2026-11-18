@@ -32,4 +32,6 @@ if ($Check) {
 }
 if (-not $Token -or $Token.Length -lt 16) { throw 'Token (min. 16 znaků) chybí: -Token nebo AIRA_CORE_TOKEN' }
 $env:AIRA_CORE_TOKEN = $Token
-& java '-Dfile.encoding=UTF-8' "-Daira.p5.speakingGate=$SpeakingGate" "-Daira.p5.prompt=$here\prompts\aira-system.cs.txt" -cp "$out;$cp" cz.aira.next.p5.CoreGateway "--port=$Port"
+# Extra core options for tests, e.g. $env:AIRA_P5_JAVA_OPTS = '-Daira.p5.verifySpeech=true'
+$extra = @(if ($env:AIRA_P5_JAVA_OPTS) { $env:AIRA_P5_JAVA_OPTS -split '\s+' })
+& java '-Dfile.encoding=UTF-8' "-Daira.p5.speakingGate=$SpeakingGate" "-Daira.p5.prompt=$here\prompts\aira-system.cs.txt" @extra -cp "$out;$cp" cz.aira.next.p5.CoreGateway "--port=$Port"

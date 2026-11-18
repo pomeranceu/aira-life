@@ -5,7 +5,10 @@
 #   -NormalAutoplay: Edge as the user runs it (audio only after a gesture); the script clicks once into the
 #   page after -ClickAfter seconds (real mouse input, the cursor is put back) to unlock the voice.
 param([switch]$Record, [string]$Extra = '', [int]$TimeoutSec = 600, [double]$SpeakingGate = 1.5,
-      [switch]$NormalAutoplay, [int]$ClickAfter = 14, [string]$Kind = 'p5')
+      [switch]$NormalAutoplay, [int]$ClickAfter = 14, [string]$Kind = 'p5',
+      # -VerifySpeech: the core transcribes the audio of every sentence and records words the voice skipped.
+      [switch]$VerifySpeech)
+if ($VerifySpeech) { $env:AIRA_P5_JAVA_OPTS = '-Daira.p5.verifySpeech=true' } else { $env:AIRA_P5_JAVA_OPTS = '' }
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 # Leftovers of an aborted earlier run (its test window would keep reconnecting to the new core and its

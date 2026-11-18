@@ -92,8 +92,25 @@ public final class WebTools {
                     backend = "Brave";
                     results = brave(brave, query);
                 } else {
+                    // DuckDuckGo answers HTTP 202 (a challenge) after a series of automated queries (measured
+                    // 2026-11-18; its light page answers 403); then one retry and Wikipedia's official search API.
                     backend = "DuckDuckGo";
-                    results = duckDuckGo(query);
+                    results = List.of();
+                    IOException last = null;
+                    for (int attempt = 0; attempt < 2 && results.isEmpty(); attempt++) {
+                        try {
+                            if (attempt > 0) Thread.sleep(1200);
+                            results = duckDuckGo(query);
+                        } catch (IOException e) {
+                            last = e;
+                        }
+                    }
+
+                    if (results.isEmpty()) {
+                        backend = "Wikipedie";
+                        results = wikipedia(query);
+                    }
+                    if (results.isEmpty() && last != null) throw last;
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -137,6 +154,25 @@ public final class WebTools {
             }
             if (href.contains("duckduckgo.com/y.js")) continue; // advertisement
             out.add(new String[] {text(m.group(2)), href, text(m.group(3))});
+        }
+        return out;
+    }
+
+    /** Wikipedia's search API (cs, then en): no key, an official interface. */
+    static List<String[]> wikipedia(String query) throws IOException, InterruptedException {
+        List<String[]> out = new ArrayList<>();
+        for (String lang : List.of("cs", "en")) {
+            URI uri = URI.create("https://" + lang + ".wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=5&srsearch="
+                    + URLEncoder.encode(query, StandardCharsets.UTF_8));
+            HttpResponse<String> res = HTTP.send(HttpRequest.newBuilder(uri).timeout(TIMEOUT).header("User-Agent", AGENT).build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (res.statusCode() != 200) continue;
+            for (JsonNode r : JSON.readTree(res.body()).path("query").path("search")) {
+                String title = r.path("title").asText();
+                out.add(new String[] {title, "https://" + lang + ".wikipedia.org/wiki/" + URLEncoder.encode(title.replace(' ', '_'),
+                        StandardCharsets.UTF_8), text(r.path("snippet").asText())});
+            }
+            if (!out.isEmpty()) break;
         }
         return out;
     }

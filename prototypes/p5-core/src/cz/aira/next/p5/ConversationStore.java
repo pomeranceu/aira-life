@@ -50,6 +50,9 @@ public final class ConversationStore implements AutoCloseable {
                   spoken_text TEXT, model TEXT, prompt_version TEXT, first_token_ms INTEGER, total_ms INTEGER,
                   status TEXT, error TEXT, tts_engine TEXT, speech_parts TEXT, tool_calls TEXT, avatar_events TEXT)""");
             s.execute("CREATE INDEX IF NOT EXISTS message_conv ON message(conversation_id, id)");
+            try {
+                s.execute("ALTER TABLE message ADD COLUMN speech_check TEXT"); // did every word reach the speaker
+            } catch (SQLException alreadyThere) { /* column exists */ }
             s.execute("""
                 CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
                   text, content='message', content_rowid='id', tokenize='unicode61 remove_diacritics 2')""");
@@ -97,11 +100,12 @@ public final class ConversationStore implements AutoCloseable {
     /** Final state of an assistant message (text, what was really spoken, timing, status, tools, avatar). */
     public synchronized void finishAssistant(long messageId, String text, String spokenText, Long firstTokenMs, long totalMs,
                                              String status, String error, String ttsEngine, List<String> speechParts,
-                                             List<Map<String, Object>> toolCalls, List<Map<String, Object>> avatarEvents)
+                                             List<Map<String, Object>> toolCalls, List<Map<String, Object>> avatarEvents,
+                                             Map<String, Object> speechCheck)
             throws SQLException {
         try (PreparedStatement p = db.prepareStatement("""
                 UPDATE message SET text=?, spoken_text=?, first_token_ms=?, total_ms=?, status=?, error=?, tts_engine=?,
-                  speech_parts=?, tool_calls=?, avatar_events=? WHERE id=?""")) {
+                  speech_parts=?, tool_calls=?, avatar_events=?, speech_check=? WHERE id=?""")) {
             p.setString(1, Redactor.redact(text == null ? "" : text));
             p.setString(2, spokenText == null ? null : Redactor.redact(spokenText));
             if (firstTokenMs == null || firstTokenMs < 0) p.setNull(3, java.sql.Types.INTEGER); else p.setLong(3, firstTokenMs);
@@ -112,7 +116,8 @@ public final class ConversationStore implements AutoCloseable {
             p.setString(8, json(speechParts));
             p.setString(9, Redactor.redact(json(toolCalls)));
             p.setString(10, json(avatarEvents));
-            p.setLong(11, messageId);
+            p.setString(11, json(speechCheck));
+            p.setLong(12, messageId);
             p.executeUpdate();
         }
     }
@@ -199,7 +204,7 @@ public final class ConversationStore implements AutoCloseable {
             ArrayNode arr = JSON.createArrayNode();
             for (Map<String, Object> row : rows) {
                 ObjectNode n = JSON.valueToTree(row);
-                for (String f : new String[] {"speech_parts", "tool_calls", "avatar_events"}) {
+                for (String f : new String[] {"speech_parts", "tool_calls", "avatar_events", "speech_check"}) {
                     Object v = row.get(f);
                     if (v instanceof String s) {
                         try { n.set(f, JSON.readTree(s)); } catch (Exception ignored) { /* keep as text */ }

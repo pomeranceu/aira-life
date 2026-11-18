@@ -80,12 +80,21 @@ public final class EngineCheck {
             check(!Utterances.looksUnfinished(s), "dokončené: " + s);
         }
 
-        check(Utterances.needsTools("Zatanči mi.") && Utterances.needsTools("Jaké je dnes počasí v Brně?")
+        check(!Utterances.needsTools("Zatanči mi.") && Utterances.needsTools("Jaké je dnes počasí v Brně?")
                 && Utterances.needsTools("Vytvoř mi soubor nakup.txt") && !Utterances.needsTools("Jak se dneska máš?")
                 && !Utterances.needsTools("Kolik je dvakrát sedm?"), "rozpoznání žádosti o nástroj/akci");
         check(Utterances.needsTools("Chtěla bych vědět, jestli zítra v Praze bude pršet."), "dotaz na počasí bez slova počasí");
         check(Utterances.asksForAction("Zatanči mi.", "dance") && Utterances.asksForAction("Sedni si.", "sit_down")
                 && !Utterances.asksForAction("Udělej salto dozadu.", "stretch"), "akce ze značky jen na žádost uživatele");
+        check("sit_down".equals(AvatarBridge.claimedAction("Jasně, sednu si.")) && "sit_down".equals(AvatarBridge.claimedAction("Tak, sedím.", a -> a.equals("sit_down")))
+                && AvatarBridge.claimedAction("Jsem tady na obrazovce, tančím, sedím si, bavím se s tebou.", a -> false) == null
+                && "dance".equals(AvatarBridge.claimedAction("Tak se dívej, zatančím ti!"))
+                && AvatarBridge.claimedAction("Můžu si sednout, jestli chceš.") == null && AvatarBridge.claimedAction("Mám si sednout?") == null
+                && AvatarBridge.claimedAction("Tohle neumím, ale klidně zatančím.") == null, "oznámený pohyb poznán, nabídka a otázka ne");
+        check(ConversationEngine.pseudoToolCalls("Jasně, podívám se! [[web_search query=\"zajímavé fakta o vesmíru\"]]").toString()
+                .contains("zajímavé fakta o vesmíru"), "nástroj napsaný jako text se provede: "
+                + ConversationEngine.pseudoToolCalls("Jasně! [[web_search query=\"zajímavé fakta o vesmíru\"]]"));
+        check(SpeechTrace.words("Jasně! [[web_search query=\"vesmír\"]]").equals(List.of("jasně")), "zápis nástroje se nepočítá do slov");
         check(ConversationEngine.dropGreeting("Ahoj! Historie Prahy je dlouhá.").equals("Historie Prahy je dlouhá.")
                 && ConversationEngine.dropGreeting("Ahoj znovu, tak co dál?").equals("Tak co dál?")
                 && ConversationEngine.dropGreeting("Ahojky jsou fajn.").equals("Ahojky jsou fajn."), "opakovaný pozdrav se vynechá");
@@ -100,7 +109,37 @@ public final class EngineCheck {
         check(SpeechChunker.split("Krátká věta.").size() == 1, "krátká věta zůstane celá");
         List<String> dash = SpeechChunker.split("Začínáme tím, že si nejdřív v klidu připravíme kvásek z mouky a vody – obvykle smícháme "
                 + "polovinu včerejšího těsta s novou moukou.");
-        check(dash.stream().noneMatch(p -> p.startsWith("–")), "část nezačíná pomlčkou: " + dash);
+        check(String.join(" ", dash).equals("Začínáme tím, že si nejdřív v klidu připravíme kvásek z mouky a vody – obvykle smícháme "
+                + "polovinu včerejšího těsta s novou moukou."), "dělení u pomlčky nic neztratí: " + dash);
+        check(SpeechChunker.split("Super! Povedlo se! Děkuju ti moc za pomoc. Dnes jsme toho stihli opravdu hodně.").equals(List.of(
+                "Super! Povedlo se! Děkuju ti moc za pomoc.", "Dnes jsme toho stihli opravdu hodně.")), "věty zvlášť, krátké připojené k další");
+        check(TtsText.forCzechVoice("Super! Povedlo se! Děkuju ti moc za pomoc.").equals("Super, Povedlo se, Děkuju ti moc za pomoc."),
+                "hlas dostane jednu větu: " + TtsText.forCzechVoice("Super! Povedlo se! Děkuju ti moc za pomoc."));
+        check(SpeechChunker.split("Přijď např. v 5. hodin, tj. ráno. Hotovo, jdeme na to.").equals(List.of("Přijď např. v 5. hodin, tj. ráno.", "Hotovo, jdeme na to.")),
+                "zkratky a řadové číslovky větu neukončí: " + SpeechChunker.split("Přijď např. v 5. hodin, tj. ráno. Hotovo, jdeme na to."));
+
+        // ---- text for the Czech voice
+        check(TtsText.forCzechVoice("Stojí to asi 250 000 korun, tedy 10 % platu.").equals("Stojí to asi dvě stě padesát tisíc korun, tedy deset procent platu."),
+                "čísla slovy: " + TtsText.forCzechVoice("Stojí to asi 250 000 korun, tedy 10 % platu."));
+        check(TtsText.forCzechVoice("Rok 2026, v 14:30, cena 40,22 Kč.").equals("Rok dva tisíce dvacet šest, v čtrnáct třicet, cena čtyřicet celých dvacet dva korun."),
+                "rok, čas, desetinné: " + TtsText.forCzechVoice("Rok 2026, v 14:30, cena 40,22 Kč."));
+        check(TtsText.forCzechVoice("Listy jsou zelené – kvůli chlorofylu „zelenému“.").equals("Listy jsou zelené, kvůli chlorofylu zelenému."),
+                "pomlčka a uvozovky: " + TtsText.forCzechVoice("Listy jsou zelené – kvůli chlorofylu „zelenému“."));
+        check(TtsText.forCzechVoice("Je až 100 000krát jasnější.").equals("Je až sto tisíckrát jasnější."), "číslo s příponou: " + TtsText.forCzechVoice("Je až 100 000krát jasnější."));
+        check(TtsText.forCzechVoice("Stojí od cca 420 tisíc Kč, např. Dacia.").equals("Stojí od cirka čtyři sta dvacet tisíc korun, například Dacia."),
+                "zkratky pro hlas: " + TtsText.forCzechVoice("Stojí od cca 420 tisíc Kč, např. Dacia."));
+        check(ConversationEngine.PROMISE.matcher("Dobrá, tvořím ti nákupní seznam!").find() && !ConversationEngine.PROMISE.matcher("Čtrnáct.").find(),
+                "slib bez nástroje se pozná");
+        check(TtsText.forCzechVoice("Auta jako Volkswagen ID.3 či BMW iX.").equals("Auta jako Volkswagen ID tři či BMW iX."),
+                "tečka uvnitř názvu: " + TtsText.forCzechVoice("Auta jako Volkswagen ID.3 či BMW iX."));
+        check(Utterances.asksForTool("Vytvoř mi v pracovní složce soubor nakup.txt se seznamem.") && Utterances.asksForTool("A kolik to vlastně stojí?")
+                && Utterances.asksForTool("Jaké jsou dnes hlavní zprávy v Česku?") && !Utterances.asksForTool("Řekni mi něco zajímavého.")
+                && !Utterances.asksForTool("Zatanči mi."), "jasná žádost o nástroj");
+        check(TtsText.forCzechVoice("Hahahaha, to je dobré.").equals("haha, to je dobré."), "dlouhý smích zkrácen: " + TtsText.forCzechVoice("Hahahaha, to je dobré."));
+        check(TtsText.words(1_000_001).equals("jeden milion jedna") && TtsText.words(2_000).equals("dva tisíce") && TtsText.words(21).equals("dvacet jedna"),
+                "číslovky");
+        check(SpeechTrace.missing("Stojí to 250 korun.", "Stojí to dvě stě padesát korun.").isEmpty()
+                && SpeechTrace.missing("Super, povedlo se, děkuju ti.", "Super, povedlo se.").equals(List.of("děkuju", "ti")), "porovnání slov");
 
         // ---- engine with a scripted model
         Path home = Files.createTempDirectory("aira-check");
@@ -124,7 +163,9 @@ public final class EngineCheck {
         Script model = new Script();
         ConversationStore store = new ConversationStore(home.resolve("c.db"));
         Path prompt = Path.of("prompts/aira-system.cs.txt");
-        ConversationEngine engine = new ConversationEngine(config, bus, model, broker, bridge[0], store, prompt, sent::add);
+        ConversationEngine engine = new ConversationEngine(config, bus, model, broker, bridge[0], store, prompt, sent::add,
+                new SpeechTrace(home.resolve("trace")));
+        boolean[] autoHeard = {true};
         List<String> spoken = new CopyOnWriteArrayList<>();
         long[] seq = {0};
         String[] currentTurn = {""};
@@ -135,8 +176,13 @@ public final class EngineCheck {
                 currentTurn[0] = turnId;
                 spoken.add(sentence);
                 engine.onAnnounced(++seq[0], sentence, "pocket");
+                if (autoHeard[0]) engine.onHeard(seq[0]);
             }
-            @Override public void endTurn(String turnId) { }
+            @Override public void endTurn(String turnId) {
+                if (!autoHeard[0]) return; // still "playing"
+                currentTurn[0] = "";
+                bus.publish(new AiraEvent.SpeechFinished(turnId, false));
+            }
             @Override public void stop() {
                 // Like SpeechOutputController: "interrupted" only for a turn whose speech is still playing.
                 String playing = currentTurn[0];
@@ -154,7 +200,9 @@ public final class EngineCheck {
         check(model.requests.get(0).messages().get(0).content().contains("[[action:point]]"), "prompt zná gesta těla");
         check(model.requests.get(0).tools().stream().anyMatch(t -> t.name().equals("avatar_action")), "nástroj avatar_action nabídnut");
 
-        currentTurn[0] = ""; // its speech ended normally
+        Thread.sleep(1800); // coverage is checked 1.5 s after the speech ended
+        check(traceVerdicts(home).equals(List.of("complete")), "pokrytí slov: vše zaznělo " + traceVerdicts(home));
+        autoHeard[0] = false;
         // 2) interrupted while speaking: only the first sentence was heard
         long firstSeq = seq[0] + 1;
         model.replies.add("Fotosyntéza je proces, kterým rostliny vyrábějí cukr. Probíhá v chloroplastech. Potřebuje světlo a vodu.");
@@ -169,6 +217,9 @@ public final class EngineCheck {
         check(h.stream().anyMatch(x -> x.startsWith("ASSISTANT: Fotosyntéza je proces") && x.endsWith("…")
                 && !x.contains("chloroplastech")), "v historii jen to, co zaznělo");
         check(h.stream().anyMatch(x -> x.startsWith("NOTE: Uživatel tě přerušil")), "poznámka o přerušení pro další tah");
+        Thread.sleep(1800);
+        check(traceVerdicts(home).equals(List.of("complete", "cut-by-user")), "pokrytí slov: přerušení zaznamenáno " + traceVerdicts(home));
+        autoHeard[0] = true;
 
         // 3) the next turn carries the note and says "greeted already"
         model.replies.add("Jasně, tak jinak.");
@@ -194,7 +245,18 @@ public final class EngineCheck {
         ChatRequest second = model.requests.get(model.requests.size() - 1);
         ChatMessage toolMsg = second.messages().get(second.messages().size() - 1);
         check(sent.stream().anyMatch(m -> "avatar.command".equals(m.get("type")) && "dance".equals(m.get("action"))), "okno dostalo avatar.command dance");
-        check(toolMsg.content().contains("úspěch") && toolMsg.content().contains("9 s"), "výsledek akce vrácen modelu: " + toolMsg.content());
+        check(second.messages().get(0).content().contains("Na žádost uživatele právě děláš pohyb dance") && second.messages().get(0).content().contains("9 s"),
+                "pokyn k tanci proveden před odpovědí, model ví, že tančí");
+        check(toolMsg.content().contains("už právě děláš")
+                && sent.stream().filter(m -> "avatar.command".equals(m.get("type")) && "dance".equals(m.get("action"))).count() == 1,
+                "druhé volání téhož pohybu nespustí druhý tanec: " + toolMsg.content());
+        check(Utterances.commandedActions("Vstaň a protáhni se.").equals(List.of("stand_up", "stretch"))
+                && Utterances.commandedActions("Sedni si, ať si odpočineš.").equals(List.of("sit_down"))
+                && Utterances.commandedActions("Neumíš tančit, že?").isEmpty() && Utterances.commandedActions("Netancuj.").isEmpty(),
+                "výslovné pokyny k pohybu: " + Utterances.commandedActions("Vstaň a protáhni se."));
+        check(ConversationEngine.sentenceAround("Ahoj! [[action:greet_bow]] Rád tě vidím. Můžu se protáhnout [[action:stretch]], chceš?", 7, 25)
+                .equals("Rád tě vidím.") && AvatarBridge.isOffer(ConversationEngine.sentenceAround(
+                "Ahoj! Můžu se protáhnout [[action:stretch]], chceš?", 25, 43)), "věta kolem značky, nabídka nespustí pohyb");
         model.replies.add(new ToolCallRequest("avatar_action", new ObjectMapper().readTree("{\"action\":\"backflip\"}")));
         model.replies.add("Salto zatím neumím, ale můžu zatančit.");
         engine.submit("Udělej salto", TurnSource.TEXT);
@@ -232,6 +294,19 @@ public final class EngineCheck {
         store.close();
         System.out.println(failures == 0 ? "EngineCheck: vše v pořádku" : "EngineCheck: " + failures + " chyb");
         System.exit(failures == 0 ? 0 : 1);
+    }
+
+    private static List<String> traceVerdicts(Path home) throws java.io.IOException {
+        List<String> out = new java.util.ArrayList<>();
+        try (var files = Files.list(home.resolve("trace"))) {
+            for (Path f : files.toList()) {
+                for (String line : Files.readAllLines(f)) {
+                    var n = new ObjectMapper().readTree(line);
+                    if (n.path("ev").asText().equals("turn.coverage")) out.add(n.path("coverage").path("verdict").asText());
+                }
+            }
+        }
+        return out;
     }
 
     private static void waitIdle(ConversationEngine engine, long ms) throws InterruptedException {

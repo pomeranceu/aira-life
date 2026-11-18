@@ -103,6 +103,7 @@ export class CoreLink {
       this.mark('connected', { outputLatencyMs: Math.round((this.ctx.outputLatency || 0) * 1000),
         audioDelayMs: Math.round(this.speech.audioDelay * 1000) });
       this.send({ type: 'avatar.capabilities', ...this.capabilities() });
+      this.sendState();
       this.showState();
     };
     ws.onmessage = (e) => (typeof e.data === 'string' ? this.onJson(JSON.parse(e.data)) : this.onBinary(e.data));
@@ -243,40 +244,94 @@ export class CoreLink {
     if (!spec) return answer(false, 0, 'tuhle akci tělo nemá');
     let run;
     let duration;
+    let verify; // checks right after starting that the animation system really plays it
     if ('posture' in spec) {
       if (spec.posture === (this.posture ?? null) && (spec.posture || this.director.state !== 'sitting')) {
-        return answer(true, 0, 'v té pozici už je');
+        return answer(true, 0, spec.posture === 'sitting' ? 'už sedíš' : 'už v té pozici jsi');
       }
       duration = spec.posture === 'sitting' ? this.clipSeconds('sit-down') : this.posture === 'sitting' ? this.clipSeconds('sit-up') : 0.6;
       run = () => this.setPosture(spec.posture);
+      verify = () => (spec.posture === 'sitting' ? this.director.state === 'sitting' : this.director.state !== 'sitting')
+        || `stav těla je ${this.director.state}`;
     } else {
       const entry = spec.entry ? this.director.catalog.get(spec.entry)
         : this.director.pick(spec.tag, (e) => this.loaded(e) && e.layer !== 'base', { ignoreCooldown: true });
       if (!this.loaded(entry)) return answer(false, 0, 'animace se nenačetla');
       const standUp = entry.layer === 'body' && this.director.state === 'sitting' ? this.clipSeconds('sit-up') : 0;
       duration = (entry.clip?.duration ?? 1.5) + standUp;
-      run = () => this.runBody(entry);
+      run = () => this.runBody(entry, m.id, m.action);
+      verify = () => (entry.layer === 'body' ? this.director.oneShot?.kind === entry.id
+        : this.director.gestures.active.some((g) => g.entry === entry)) || 'animace nehraje';
+      verify.clip = entry.id;
     }
-    this.queueAction(run, m.action);
+    this.queueAction({ id: m.id, name: m.action, run, verify, duration });
     return answer(true, duration);
   }
 
-  /** The action starts with the next sentence she is heard saying, or after ACTION_FALLBACK_MS. */
-  queueAction(run, name) {
-    this.cancelQueuedAction();
-    const fire = () => {
-      if (!this.queuedAction) return;
-      clearTimeout(this.queuedAction.timer);
-      this.queuedAction = null;
-      this.mark('avatar.start', { action: name });
-      run();
+  /** Tells the core where the body is and what it is doing (goes into AIRA's prompt). */
+  sendState() {
+    const posture = this.posture ?? (this.director.state === 'sitting' ? 'sitting' : 'standing');
+    this.send({ type: 'avatar.state', posture, action: this.runningAction ?? '' });
+  }
+
+  /** Reports to the core what really happened with command `id` (started / finished / failed). */
+  avatarEvent(id, action, phase, extra = {}) {
+    this.send({ type: 'avatar.event', id, action, phase, ...extra });
+    this.mark(`avatar.${phase}`, { id, action, ...extra });
+  }
+
+  /**
+   * Actions start with the next sentence she is heard saying, or after ACTION_FALLBACK_MS. Several actions of
+   * one reply (stand up, then dance) run one after another; none is dropped.
+   */
+  queueAction(item) {
+    this.actionQueue ??= [];
+    this.actionQueue.push(item);
+    if (!this.queuedAction) this.queuedAction = { fire: () => this.fireActions(), timer: setTimeout(() => this.fireActions(), ACTION_FALLBACK_MS) };
+  }
+
+  fireActions() {
+    if (!this.queuedAction) return;
+    clearTimeout(this.queuedAction.timer);
+    this.queuedAction = null;
+    const next = () => {
+      const item = this.actionQueue?.shift();
+      if (!item) return;
+      item.run();
+      // Two frames later the animation system must be playing it.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const ok = item.verify();
+        if (ok === true) {
+          this.runningAction = item.name;
+          this.avatarEvent(item.id, item.name, 'started', { clip: item.verify.clip ?? '' });
+          this.sendState();
+          setTimeout(() => {
+            if (this.runningAction === item.name) this.runningAction = null;
+            this.avatarEvent(item.id, item.name, 'finished');
+            this.sendState();
+            next();
+          }, Math.max(300, item.duration * 1000));
+        } else if (this.standingUp) {
+          // Sitting: the stand-up plays first; runBody reports the start when the action itself begins.
+          this.standingUp.onStart = (started) => {
+            this.avatarEvent(item.id, item.name, started ? 'started' : 'failed', started ? { clip: item.verify.clip ?? '' } : { detail: 'nespustila se' });
+            this.sendState();
+          };
+          setTimeout(next, item.duration * 1000);
+        } else {
+          this.avatarEvent(item.id, item.name, 'failed', { detail: ok });
+          next();
+        }
+      }));
     };
-    this.queuedAction = { fire, timer: setTimeout(fire, ACTION_FALLBACK_MS) };
+    next();
   }
 
   cancelQueuedAction() {
     if (this.queuedAction) clearTimeout(this.queuedAction.timer);
     this.queuedAction = null;
+    for (const item of this.actionQueue ?? []) this.avatarEvent(item.id, item.name, 'failed', { detail: 'zrušeno povelem Přestaň' });
+    this.actionQueue = [];
   }
 
   setPosture(posture) {
@@ -297,9 +352,13 @@ export class CoreLink {
       this.bodyUntil = performance.now() + ((entry.clip?.duration ?? 1.5) + (entry.fadeOut ?? 0.5)) * 1000;
       clearTimeout(this.bodyTimer);
       this.bodyTimer = setTimeout(() => this.afterBody(), this.bodyUntil - performance.now() + 20);
+      const waiting = this.standingUp;
+      this.standingUp = null;
+      waiting?.onStart?.(this.director.oneShot?.kind === entry.id);
     };
     if (this.director.state === 'sitting' || this.posture) {
       this.posture = null;
+      this.standingUp = {};
       this.director.setState('idle'); // sitting: plays the stand-up first
       const wait = () => (this.director.oneShot ? setTimeout(wait, 100) : start());
       wait();
@@ -324,9 +383,10 @@ export class CoreLink {
       this.bodyUntil = 0;
       this.director.setState(this.posture ?? 'idle');
       this.mark('avatar.stop');
+      this.runningAction = null;
+      this.sendState();
     }
   }
-
   onJson(m) {
     switch (m.type) {
       case 'hello': this.mark('hello'); break;
@@ -361,7 +421,7 @@ export class CoreLink {
   }
 
   onTurnState(m) {
-    this.mark('core.state', { state: m.state, stopped: m.stopped });
+    this.mark('core.state', { state: m.state, stopped: m.stopped, turnId: m.turnId });
     if (m.stopped) this.stopBody();
     if (m.state === 'idle' && m.stopped) this.setState('idle', 'stop command');
     if (m.state === 'thinking') {

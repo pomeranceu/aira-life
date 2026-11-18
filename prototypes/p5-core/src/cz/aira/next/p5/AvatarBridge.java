@@ -8,9 +8,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,34 +23,51 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import cz.aira.ai.api.AiTypes.ToolSpec;
 
 /**
- * AIRA's virtual body as seen by the model. The character window tells the core what the body can really do
- * ({@code avatar.capabilities}: longer actions, co-speech gestures, emotions); from that this class builds
+ * AIRA's body as the core knows it. The character window reports what the body can do
+ * ({@code avatar.capabilities}), what it is doing and in which position it is ({@code avatar.state}), and
+ * for every command whether the animation really started and finished ({@code avatar.event}).
  * <ul>
- *   <li>the {@code avatar_action} tool for longer actions (dance, sit down, stand up, stretch, …): the window
- *       executes it, synchronised with the next sentence that is heard, and answers {@code avatar.result}
- *       (started or why not, duration), which goes back to the model as the tool result;</li>
- *   <li>the whitelists of inline gestures/emotions ({@code [[action:x]]} inside a sentence) that the cue
- *       tracker accepts, so a gesture is played exactly with its sentence;</li>
- *   <li>the capability text in the system prompt.</li>
+ *   <li>{@code avatar_action} tool: a structured command ({@code avatar.command {id, action}}); the window checks
+ *       it can do it now and answers at once ({@code avatar.result}: will start with the next sentence, duration,
+ *       or why not), then reports {@code started} (the animation system is playing it) and {@code finished}.</li>
+ *   <li>The body state goes into every prompt ("you are sitting", "you are dancing").</li>
+ *   <li>A command that was accepted but never started within a few seconds is recorded and told to the model in
+ *       the next turn, so it cannot keep claiming it happened.</li>
  * </ul>
  */
 public final class AvatarBridge {
     public static final String TOOL = "avatar_action";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final long RESULT_TIMEOUT_MS = 2500;
+    private static final long START_TIMEOUT_MS = 6000;
 
     /** One longer action: id for the model, Czech description. */
     public record Action(String id, String description) { }
+
+    /** Something the body really did (or failed to do), for the log and the store. */
+    public interface Events { void event(Map<String, Object> event); }
 
     private volatile List<Action> actions = List.of();
     private volatile Set<String> gestures = Set.of();
     private volatile Set<String> emotions = Set.of("neutral", "happy", "sad", "confused", "surprised");
     private volatile boolean connected;
+    private volatile String posture = "standing"; // standing | sitting | relaxed
+    private volatile String running = "";        // action being played now
     private final Map<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
+    private final Map<Long, String> awaitingStart = new ConcurrentHashMap<>();
+    private final List<String> notes = new ArrayList<>();
     private final AtomicLong ids = new AtomicLong();
     private final Consumer<Map<String, Object>> send;
+    private volatile Events events = e -> { };
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "aira-avatar");
+        t.setDaemon(true);
+        return t;
+    });
 
     public AvatarBridge(Consumer<Map<String, Object>> send) { this.send = send; }
+
+    public void setEvents(Events events) { this.events = events; }
 
     /** {@code avatar.capabilities} from the window: {actions:[{id,description}], gestures:[..], emotions:[..]}. */
     public void capabilities(JsonNode m) {
@@ -73,10 +93,47 @@ public final class AvatarBridge {
 
     public Set<String> gestures() { return gestures; }
 
+    public Set<String> emotions() { return emotions; }
+
     /** A longer action the body has now (not a co-speech gesture). */
     public boolean hasAction(String id) { return connected && actions.stream().anyMatch(a -> a.id().equals(id)); }
 
-    public Set<String> emotions() { return emotions; }
+    public String posture() { return posture; }
+
+    /** {@code avatar.state} from the window: {posture, action}. */
+    public void state(JsonNode m) {
+        posture = m.path("posture").asText(posture);
+        running = m.path("action").asText("");
+    }
+
+    /** {@code avatar.event} from the window: {id, action, phase: started | finished | failed, detail}. */
+    public void event(JsonNode m) {
+        long id = m.path("id").asLong();
+        String phase = m.path("phase").asText();
+        if (!phase.equals("finished")) awaitingStart.remove(id);
+        if (phase.equals("failed")) {
+            synchronized (notes) {
+                notes.add("Akce „" + m.path("action").asText() + "“ se nakonec neprovedla (" + m.path("detail").asText("neznámý důvod")
+                        + "). Netvrď, že jsi ji udělala.");
+            }
+        }
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("kind", "avatar." + phase);
+        e.put("id", id);
+        e.put("action", m.path("action").asText());
+        e.put("clip", m.path("clip").asText(""));
+        e.put("detail", m.path("detail").asText(""));
+        events.event(e);
+    }
+
+    /** Notes for the next prompt (actions that did not happen); each is told once. */
+    public List<String> takeNotes() {
+        synchronized (notes) {
+            List<String> out = List.copyOf(notes);
+            notes.clear();
+            return out;
+        }
+    }
 
     /** The tool offered to the model (enum = what the body can really do now). */
     public ToolSpec toolSpec() {
@@ -86,42 +143,48 @@ public final class AvatarBridge {
         ObjectNode action = props.putObject("action");
         action.put("type", "string");
         ArrayNode values = action.putArray("enum");
-        StringBuilder desc = new StringBuilder("Akce těla: ");
+        StringBuilder desc = new StringBuilder("Pohyb: ");
         for (Action a : actions) {
             values.add(a.id());
             desc.append(a.id()).append(" = ").append(a.description()).append("; ");
         }
         action.put("description", desc.toString());
         schema.putArray("required").add("action");
-        return new ToolSpec(TOOL, "Spustí delší akci tvého virtuálního těla (postavy na obrazovce), například tanec, "
-                + "sednout si, vstát nebo protáhnout se. Akce začne s tvou příští větou. Vrátí, zda běží a jak dlouho trvá.", schema);
+        return new ToolSpec(TOOL, "Pohneš svým tělem: provedeš delší pohyb, například tanec, sednout si, vstát nebo se protáhnout. "
+                + "Pohyb začne s tvou příští větou. Vrátí, zda opravdu proběhne a jak dlouho trvá.", schema);
     }
 
-    /** Capability block for the system prompt. */
+    /** Body block for the system prompt: what it can do and what it is doing now. */
     public String promptText() {
         if (!connected) {
-            return "- Postava teď není připojená (okno postavy neběží), takže pohyby a gesta se právě neprovedou. Když o ně uživatel"
-                    + " požádá, řekni, že tvoje postava teď není na obrazovce.";
+            return "- Tvoje tělo teď není na obrazovce (okno je zavřené), takže se teď hýbat nemůžeš. Když tě o pohyb někdo požádá, "
+                    + "řekni to.";
         }
-        StringBuilder out = new StringBuilder("- Delší akce (nástroj avatar_action): ");
+        StringBuilder out = new StringBuilder("- Teď ").append(switch (posture) {
+            case "sitting" -> "sedíš";
+            case "relaxed" -> "stojíš uvolněně s rukou v bok";
+            default -> "stojíš";
+        }).append(running.isEmpty() ? "." : " a právě děláš: " + running + ".");
+        out.append("\n- Pohyby, které umíš (nástroj avatar_action): ");
         for (Action a : actions) out.append(a.id()).append(" (").append(a.description()).append("), ");
         out.setLength(out.length() - 2);
-        out.append(".\n- Gesta do věty: ");
+        out.append(".\n- Když sedíš a máš tančit, nejdřív se sama postavíš; nic dalšího k tomu nepotřebuješ.");
+        out.append("\n- Gesta do věty: ");
         for (String g : gestures) out.append("[[action:").append(g).append("]] ");
-        out.append("\n- Emoce: ");
+        out.append("\n- Výrazy: ");
         for (String e : emotions) out.append("[[emotion:").append(e).append("]] ");
         return out.toString().trim();
     }
 
     /**
-     * Runs a longer action in the window and waits for its answer (max 2.5 s). The window starts it with the
-     * next sentence that is heard (or at once when nothing follows). Returns the text for the model.
+     * Sends a structured command to the window and waits for its answer (max 2.5 s). The window starts it with
+     * the next sentence that is heard (or at once when nothing follows) and reports when it really started.
      */
     public Result execute(JsonNode arguments) {
         String action = arguments == null ? "" : arguments.path("action").asText("");
-        if (!connected) return new Result(false, action, "Postava teď není připojená, akce se neprovedla.", 0);
+        if (!connected) return new Result(false, action, "Tvoje tělo teď není na obrazovce, pohyb se neprovedl.", 0);
         if (actions.stream().noneMatch(a -> a.id().equals(action))) {
-            return new Result(false, action, "Akci „" + action + "“ tvoje tělo neumí. Umíš: "
+            return new Result(false, action, "Pohyb „" + action + "“ neumíš. Umíš: "
                     + String.join(", ", actions.stream().map(Action::id).toList()) + ".", 0);
         }
         long id = ids.incrementAndGet();
@@ -134,24 +197,98 @@ public final class AvatarBridge {
         send.accept(cmd);
         try {
             JsonNode r = answer.get(RESULT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            if (r == null) return new Result(false, action, "Postava se odpojila, akce se neprovedla.", 0);
+            if (r == null) return new Result(false, action, "Okno s tvým tělem se zavřelo, pohyb se neprovedl.", 0);
             boolean ok = r.path("ok").asBoolean(false);
             double seconds = r.path("durationS").asDouble(0);
-            String msg = ok ? "Akce „" + action + "“ běží" + (seconds > 0 ? String.format(" (asi %.0f s)", seconds) : "")
-                    + ". Krátce ji okomentuj, nepopisuj ji zdlouhavě."
-                    : "Akce „" + action + "“ se neprovedla: " + r.path("message").asText("neznámý důvod") + ".";
+            if (ok && seconds > 0) watchStart(id, action, seconds); // 0 s = nothing to do ("already sitting")
+            String msg = ok ? (r.path("message").asText("").isEmpty()
+                    ? "Pohyb „" + action + "“ začíná s tvou příští větou" + (seconds > 0 ? String.format(" a trvá asi %.0f s", seconds) : "")
+                            + ". Krátce a přirozeně ho okomentuj."
+                    : "Pohyb „" + action + "“: " + r.path("message").asText() + ".")
+                    : "Pohyb „" + action + "“ se neprovedl: " + r.path("message").asText("neznámý důvod") + ".";
             return new Result(ok, action, msg, seconds);
         } catch (Exception e) {
-            return new Result(false, action, "Postava neodpověděla včas, akce se možná neprovedla.", 0);
+            return new Result(false, action, "Tělo neodpovědělo včas, pohyb se neprovedl.", 0);
         } finally {
             pending.remove(id);
         }
     }
 
+    /**
+     * No "started" from the window within a few seconds = it did not happen; recorded and told next turn. A movement
+     * waits in the window's queue behind earlier ones (relax after a 10 s sit-down), so their time counts too.
+     */
+    private void watchStart(long id, String action, double seconds) {
+        long queuedMs = awaitingStart.size() > 0 ? Math.round(queuedSeconds * 1000) : 0;
+        queuedSeconds = (awaitingStart.isEmpty() ? 0 : queuedSeconds) + seconds;
+        awaitingStart.put(id, action);
+        timer.schedule(() -> {
+            if (awaitingStart.remove(id) == null) return;
+            synchronized (notes) { notes.add("Pohyb „" + action + "“ se nakonec nespustil. Netvrď, že jsi ho udělala."); }
+            Map<String, Object> e = new LinkedHashMap<>();
+            e.put("kind", "avatar.not_started");
+            e.put("id", id);
+            e.put("action", action);
+            events.event(e);
+        }, START_TIMEOUT_MS + queuedMs, TimeUnit.MILLISECONDS);
+    }
+
+    private volatile double queuedSeconds;
+
     /** {@code avatar.result} from the window. */
     public void result(JsonNode m) {
         CompletableFuture<JsonNode> f = pending.get(m.path("id").asLong());
         if (f != null) f.complete(m);
+    }
+
+    // ---- what the reply says she does --------------------------------------------------------------------
+
+    // First-person statements of doing a movement right now ("sednu si", "tak jsem si sedla", "zatančím"). The
+    // plain present ("sedím", "tančím") also describes what she can do in general ("…tančím, sedím si, bavím se
+    // s tebou" when asked what she is) and counts only when the user asked for that movement (presentAsked).
+    private static final Map<String, Pattern> CLAIMS = Map.of(
+            "sit_down", Pattern.compile("\\b(sednu si|sedám si|sedla jsem si|posadím se|posadila jsem se|jsem si sedla)\\b"),
+            "stand_up", Pattern.compile("\\b(vstanu|vstávám|vstala jsem|postavím se|stoupnu si)\\b"),
+            "dance", Pattern.compile("\\b(zatančím|zatancuju|zatančila jsem|tak tančím)\\b"),
+            "stretch", Pattern.compile("\\b(protáhnu se|protáhla jsem se)\\b"),
+            "bow", Pattern.compile("\\b(ukloním se|uklonila jsem se)\\b"),
+            "celebrate", Pattern.compile("\\b(zajásám|zajásala jsem)\\b"));
+    private static final Map<String, Pattern> PRESENT = Map.of(
+            "sit_down", Pattern.compile("\\b(sedím|už sedím)\\b"),
+            "stand_up", Pattern.compile("\\b(stojím|už stojím)\\b"),
+            "dance", Pattern.compile("\\b(tančím|tancuju|tancuji)\\b"),
+            "stretch", Pattern.compile("\\b(protahuju se|protahuji se)\\b"),
+            "bow", Pattern.compile("\\b(ukláním se)\\b"),
+            "celebrate", Pattern.compile("\\b(jásám)\\b"));
+
+    /** Like {@link #claimedAction(String)}, plus present-tense statements of a movement the user asked for. */
+    public static String claimedAction(String sentence, java.util.function.Predicate<String> userAskedFor) {
+        String claimed = claimedAction(sentence);
+        if (claimed != null) return claimed;
+        String s = sentence.toLowerCase(java.util.Locale.ROOT);
+        if (isOffer(s)) return null;
+        for (Map.Entry<String, Pattern> e : PRESENT.entrySet()) {
+            if (userAskedFor.test(e.getKey()) && e.getValue().matcher(s).find()) return e.getKey();
+        }
+        return null;
+    }
+    private static final Pattern NOT_A_CLAIM = Pattern.compile(
+            "\\?|\\b(můžu|mohu|můžeme|mohla bych|chceš|chtěl|chtěla|kdyby|kdybys|neumím|nebudu|nechci|nemůžu|nemohu|zkusím|klidně|jestli)\\b");
+
+    /**
+     * The movement a sentence says she is doing ("Tak jsem si sedla.", "Tančím!"), or null. Offers and
+     * questions ("Můžu si sednout?", "Klidně zatančím, chceš?") are not claims.
+     */
+    public static String claimedAction(String sentence) {
+        String s = sentence.toLowerCase(java.util.Locale.ROOT);
+        if (isOffer(s)) return null;
+        for (Map.Entry<String, Pattern> e : CLAIMS.entrySet()) if (e.getValue().matcher(s).find()) return e.getKey();
+        return null;
+    }
+
+    /** A question or an offer ("Můžu si sednout?", "klidně zatančím, chceš?"), not something she does. */
+    public static boolean isOffer(String sentence) {
+        return NOT_A_CLAIM.matcher(sentence.toLowerCase(java.util.Locale.ROOT)).find();
     }
 
     public record Result(boolean ok, String action, String message, double seconds) { }

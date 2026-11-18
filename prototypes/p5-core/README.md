@@ -7,11 +7,15 @@ přichází z okna. Jedno spojení WebSocket na 127.0.0.1 s tokenem. Výsledky: 
 | Soubor | Účel |
 |---|---|
 | `src/.../ConversationEngine.java` | řízení konverzace (místo `AiraOrchestrator`): povely k zastavení, přerušení se zachováním slyšeného textu, poznámky pro další tah, nástroje, tělo, prompt s verzí, spojování nedokončených hlasových promluv |
-| `src/.../AvatarBridge.java` | tělo pro model: schopnosti z okna, nástroj `avatar_action` s výsledkem, seznam gest a emocí |
+| `src/.../AvatarBridge.java` | tělo: schopnosti a stav z okna (pozice, co právě dělá), strukturované příkazy `avatar.command` s potvrzením `avatar.result` a skutečným začátkem/koncem `avatar.event`, rozpoznání oznámeného pohybu („sednu si“) |
 | `src/.../ConversationStore.java` | trvalý záznam rozhovorů (SQLite + fulltext, export TXT/MD/JSON, maskování hesel a klíčů) |
 | `src/.../WebTools.java` | `web_search` (DuckDuckGo / SearXNG / Brave) a `web_read` (jen veřejné adresy) |
-| `src/.../SpeechChunker.java` | dělení příliš dlouhých vět před TTS (≤ 140 znaků) |
-| `src/.../Utterances.java` | rozpoznání povelu k zastavení a nedokončené promluvy |
+| `src/.../SpeechChunker.java` | text pro hlas po jedné větě (Pocket po první větě končí), nejvýš 90 znaků, krátké věty připojené k sousední; nic se nezahodí |
+| `src/.../TtsText.java` | text pro český hlas: čísla slovy, zkratky, pomlčky a uvozovky (na nich Pocket končil); zobrazený text beze změny |
+| `src/.../SpeechTrace.java` | záznam všech fází řeči (`<home>/trace/speech-<datum>.jsonl`) a porovnání slov |
+| `tools/analyze_trace.py` | výpis záznamu po tazích: model → viditelný text → části → text pro hlas → zvuk → slyšeno, kontrola zvuku, verdikt |
+| `tools/probe_tools.ps1` | volá model přímo s promptem AIRY: volá nástroje? (`-Think`, `-Asks 'a|b'`) |
+| `src/.../Utterances.java` | rozpoznání povelu k zastavení, nedokončené promluvy, pokynu k pohybu („vstaň a protáhni se“) a žádosti o nástroj |
 | `src/.../EngineCheck.java` | samokontrola logiky konverzace bez služeb (`run.ps1 -Check`) |
 | `prompts/aira-system.cs.txt` | systémový prompt s verzí (první řádek), `{AVATAR_CAPABILITIES}` doplní jádro |
 | `src/.../CoreGateway.java` | zapojení jádra AIRY, WebSocket server (token, jen 127.0.0.1), události → protokol, povely z okna |
@@ -21,7 +25,7 @@ přichází z okna. Jedno spojení WebSocket na 127.0.0.1 s tokenem. Výsledky: 
 | `src/.../ScriptOrModelProvider.java` | testy: zpráva `SCRIPT:<text>` = přesně tato odpověď streamovaná tempem modelu; jinak Ollama |
 | `src/.../CueTrackerCheck.java` | samokontrola sledování značek se skutečným parserem a segmentérem AIRY |
 | `run.ps1` | překlad (`javac`, JDK 21, bez Mavenu) a spuštění; `-Check` = samokontrola |
-| `p5_test.ps1` | `-Kind conv` = sada 14 konverzačních případů s živým modelem; automatický test v okně Edge (odemčení zvuku, skript, Stop, nová otázka, ozvěna, barge-in, živá odpověď), `-Record` = video, `-NormalAutoplay` = běžný Edge bez výjimky pro autoplay (klik přes DevTools testovacího prohlížeče, `p1-vrm/tools/cdp_click.ps1`), `-Kind p5long -Extra minutes=15` = dlouhý běh |
+| `p5_test.ps1` | `-Kind voice` = souvislý hlasový rozhovor (testovací mikrofon); `-Kind conv` = sada 14 konverzačních případů s živým modelem; `-VerifySpeech` = jádro přepíše zvuk každé věty a porovná slova; automatický test v okně Edge (odemčení zvuku, skript, Stop, nová otázka, ozvěna, barge-in, živá odpověď), `-Record` = video, `-NormalAutoplay` = běžný Edge bez výjimky pro autoplay (klik přes DevTools testovacího prohlížeče, `p1-vrm/tools/cdp_click.ps1`), `-Kind p5long -Extra minutes=15` = dlouhý běh |
 | `p5_live.ps1` | ruční test se skutečným mikrofonem a reproduktory |
 | `../p1-vrm/src/corelink.js` | klient v okně postavy: přehrávání proudu, rty, gesta a stavy podle zvukových hodin, mikrofon 16 kHz |
 

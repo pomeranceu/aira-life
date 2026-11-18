@@ -1,6 +1,7 @@
 package cz.aira.next.p5;
 
 import java.text.Normalizer;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -51,10 +52,13 @@ public final class Utterances {
 
     // Word stems (no accents) of requests that need a tool or a body action.
     private static final java.util.regex.Pattern ACTION_REQUEST = java.util.regex.Pattern.compile(
-            "\\b(zatanc|tanc|tanec|sedn|posad|vstan|vstat|protahn|uklon|zajasej|oslav|udelej|ukaz|predved|hledej|najdi|vyhledej|"
+            // Body movements are not here: commanded ones are started by the core itself (commandedActions).
+            "\\b(udelej|ukaz|predved|hledej|najdi|vyhledej|"
             + "dohledej|zjisti|podivej se|aktualn|novink|zprav|pocasi|teplot|prs|snez|predpoved|kurz|cena|ceny|stoji|vysledk|"
             + "soubor|slozk|vytvor|"
-            + "zapis|uloz|precti|stranku|stranka|webu|internet|http|www)");
+            + "zapis|uloz|precti|stranku|stranka|webu|internet|http|www|"
+            // open requests where she should decide and act on her own (and not invent what she "found")
+            + "zajimav|rekni mi neco|neco mi rekni|povidej|co budeme|co navrhujes|co bys navrhla|vymysli|napad|nudim|bav me)");
 
     /**
      * True when a message probably asks for a tool or a body action. Such turns let the model think first:
@@ -63,6 +67,36 @@ public final class Utterances {
      */
     public static boolean needsTools(String text) {
         return ACTION_REQUEST.matcher(normalize(text)).find();
+    }
+
+    // Imperatives (no accents) that command a body movement: "zatanči", "sedni si", "vstaň", "protáhni se"…
+    private static final Map<String, java.util.regex.Pattern> COMMANDS = Map.of(
+            "dance", java.util.regex.Pattern.compile("\\b(zatanc\\w*|tancuj\\w*|zatancuj\\w*)\\b"),
+            "sit_down", java.util.regex.Pattern.compile("\\b(sedni|sednete|sednte|posad se|posadte se|sedej)\\b"),
+            "stand_up", java.util.regex.Pattern.compile("\\b(vstan|vstante|postav se|stoupni si|stan)\\b"),
+            "stretch", java.util.regex.Pattern.compile("\\b(protahni|protahnete)\\b"),
+            "bow", java.util.regex.Pattern.compile("\\b(uklon|poklon)( se)?\\b"),
+            "celebrate", java.util.regex.Pattern.compile("\\b(zajasej|oslavuj)\\b"));
+
+    // A clear request for a tool: search / current facts, a file, a web page (no accents).
+    private static final java.util.regex.Pattern TOOL_REQUEST = java.util.regex.Pattern.compile(
+            "\\b(najdi|vyhledej|hledej|dohledej|zjisti|aktualn\\w*|zprav[ay]|novink\\w*|pocasi|prset|predpoved\\w*|kurz|kolik\\w*( \\w+){0,3} stoj\\w*"
+            + "|cen[ay] |http|www|stranku|webu)|\\b(vytvor|zapis|uloz|precti|otevri|najdi)\\w*\\b.*\\b(soubor\\w*|slozk\\w*)");
+
+    /** True when the message plainly asks for a tool, so an answer without any tool call is not accepted at once. */
+    public static boolean asksForTool(String text) {
+        return TOOL_REQUEST.matcher(normalize(text)).find();
+    }
+
+    /** Body movements the message commands, in the order they appear ("Vstaň a protáhni se." -> stand_up, stretch). */
+    public static List<String> commandedActions(String text) {
+        String n = normalize(text);
+        java.util.TreeMap<Integer, String> found = new java.util.TreeMap<>();
+        for (Map.Entry<String, java.util.regex.Pattern> e : COMMANDS.entrySet()) {
+            java.util.regex.Matcher m = e.getValue().matcher(n);
+            if (m.find()) found.put(m.start(), e.getKey());
+        }
+        return List.copyOf(found.values());
     }
 
     // Body action id -> word stems (no accents) a request for it contains.

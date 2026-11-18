@@ -85,7 +85,13 @@ public final class ConversationEngine implements AutoCloseable {
         final Map<Long, String> announced = new LinkedHashMap<>();
         final Set<Long> heard = new LinkedHashSet<>();
         final List<Map<String, Object>> tools = new ArrayList<>();
-        final List<Map<String, Object>> avatarEvents = new ArrayList<>();
+        final List<Map<String, Object>> avatarEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<String> parts = new ArrayList<>();                      // pieces handed to speech, in order
+        final Map<Long, List<String>> audioMissing = new LinkedHashMap<>(); // audio check: words not in the audio
+        String droppedGreeting = "";
+        final List<String> bodyNotes = new ArrayList<>(); // what the body is doing because the user commanded it
+        int ownMoves;                                      // movements she started on her own in this reply
+        Map<String, Object> coverage;
         String engine;
         long firstTokenMs = -1;
         long totalMs;
@@ -94,7 +100,7 @@ public final class ConversationEngine implements AutoCloseable {
         boolean generationDone;
         boolean interrupted;
         boolean thinking;
-        boolean avatarToolUsed;
+        final Set<String> actionsDone = java.util.concurrent.ConcurrentHashMap.newKeySet(); // movements carried out this turn
         StringBuilder greetGuard; // non-null while an unwanted opening greeting may still be cut
         String status = "generating";
         String error;
@@ -112,6 +118,7 @@ public final class ConversationEngine implements AutoCloseable {
     private final AvatarBridge avatar;
     private final ConversationStore store; // null = not persisted
     private final Consumer<Map<String, Object>> ui;
+    private final SpeechTrace trace;
     private final String promptVersion;
     private final String promptTemplate;
     private volatile SpeechSink speech = SpeechSink.NONE;
@@ -129,12 +136,14 @@ public final class ConversationEngine implements AutoCloseable {
     private long conversationId = -1;
     private String pendingFragment;
     private ScheduledFuture<?> fragmentTimer;
+    private static final long OWN_MOVE_GAP_NANOS = 20_000_000_000L;
+    private volatile long lastOwnMoveNanos = System.nanoTime() - OWN_MOVE_GAP_NANOS;
     private boolean userSpeaking;
     private boolean transcribing;
 
     public ConversationEngine(AiraConfig config, AiraEventBus bus, StreamingChatProvider provider, ToolBroker broker,
-                              AvatarBridge avatar, ConversationStore store, Path promptFile, Consumer<Map<String, Object>> ui)
-            throws IOException {
+                              AvatarBridge avatar, ConversationStore store, Path promptFile, Consumer<Map<String, Object>> ui,
+                              SpeechTrace trace) throws IOException {
         this.config = config;
         this.bus = bus;
         this.provider = provider;
@@ -142,11 +151,18 @@ public final class ConversationEngine implements AutoCloseable {
         this.avatar = avatar;
         this.store = store;
         this.ui = ui;
+        this.trace = trace;
         List<String> lines = Files.readAllLines(promptFile, StandardCharsets.UTF_8);
         if (lines.isEmpty() || !lines.get(0).startsWith("verze:")) throw new IOException("Prompt nemá první řádek „verze: …“: " + promptFile);
         promptVersion = lines.get(0).substring(6).trim();
         promptTemplate = String.join("\n", lines.subList(1, lines.size())).strip();
         bus.subscribe(AiraEvent.SpeechFinished.class, e -> onSpeechFinished(e.turnId(), e.interrupted()));
+        avatar.setEvents(e -> {
+            Turn turn;
+            synchronized (lock) { turn = lastSpoken; }
+            trace.log("avatar", "turnId", turn == null ? "" : turn.id, "event", e);
+            if (turn != null) turn.avatarEvents.add(e);
+        });
     }
 
     private static Thread daemon(Runnable r, String name) {
@@ -291,7 +307,58 @@ public final class ConversationEngine implements AutoCloseable {
         synchronized (lock) { turn = recent.get(turnId); }
         if (turn == null) return;
         if (interrupted) markInterrupted(turn);
-        else persist(turn);
+        // The last sentence's audio check may still be running; wait briefly for it.
+        timer.schedule(() -> {
+            checkCoverage(turn);
+            persist(turn);
+        }, 1500, TimeUnit.MILLISECONDS);
+    }
+
+    /** Result of the audio check of sentence {@code seq} (test mode): words of its voice text not heard in its audio. */
+    public void onVerified(long seq, List<String> missingWords, String heard) {
+        synchronized (lock) {
+            for (Turn turn : recent.values()) {
+                if (turn.announced.containsKey(seq) && !missingWords.isEmpty()) turn.audioMissing.put(seq, missingWords);
+            }
+        }
+    }
+
+    /**
+     * Did every word the model wrote reach the speaker? Compares the stages: visible reply → pieces handed to
+     * speech → sentences synthesised → sentences heard (+ the audio check when on). A word may be missing only
+     * because of a stop/interruption or a greeting removed on purpose; everything else is logged as LOST.
+     */
+    private void checkCoverage(Turn turn) {
+        Map<String, Object> c = new LinkedHashMap<>();
+        synchronized (lock) {
+            String visible = turn.text.toString();
+            // As the speech queue cleans each piece (AIRA's SpeechText: links are said as "odkaz", emoji dropped).
+            String parts = cz.aira.voice.session.SpeechText.clean(String.join(" ", turn.parts));
+            String synthesized = String.join(" ", turn.announced.values());
+            String heard = heardText(turn);
+            List<String> notSent = SpeechTrace.missing(visible, String.join(" ", turn.parts));
+            List<String> notSynthesized = SpeechTrace.missing(parts, synthesized);
+            List<String> notHeard = SpeechTrace.missing(synthesized, heard);
+            boolean cut = turn.interrupted || "error".equals(turn.status);
+            c.put("words", SpeechTrace.words(visible).size());
+            c.put("notSentToSpeech", notSent);
+            c.put("notSynthesized", notSynthesized);
+            c.put("notHeard", notHeard);
+            c.put("audioMissing", new LinkedHashMap<>(turn.audioMissing));
+            c.put("droppedGreeting", turn.droppedGreeting);
+            c.put("interrupted", turn.interrupted);
+            // After a stop/interruption the rest is intentionally unspoken (recorded above, word by word).
+            boolean lost = !cut && (!notSent.isEmpty() || !notSynthesized.isEmpty() || !notHeard.isEmpty());
+            // A run of 3+ words missing from one sentence's audio is a real loss, not a Whisper spelling.
+            boolean audioLost = turn.audioMissing.values().stream().anyMatch(m -> m.size() >= 3);
+            c.put("verdict", lost ? "LOST" : audioLost ? "LOST-IN-VOICE" : cut ? "cut-by-user" : "complete");
+            // Separate: the audio check transcribes the voice with Whisper, so it also lists Whisper's own mistakes
+            // ("spreji" heard as "sprayi"); a difference there is for review, not proof of a lost word.
+            c.put("audioCheck", turn.audioMissing.isEmpty() ? "same" : "differences");
+            turn.coverage = c;
+        }
+        trace.log("turn.coverage", "turnId", turn.id, "coverage", c);
+        if (String.valueOf(c.get("verdict")).startsWith("LOST")) LOG.warning("turn=" + turn.id + " ztracený text: " + c);
     }
 
     private void markInterrupted(Turn turn) {
@@ -353,6 +420,7 @@ public final class ConversationEngine implements AutoCloseable {
         synchronized (lock) { lastSpoken = turn; }
         bus.publish(new AiraEvent.TurnStarted(turn.id, turn.source, turn.userText));
         LOG.info("turn=" + turn.id + " start source=" + turn.source + " chars=" + turn.userText.length());
+        trace.log("turn.start", "turnId", turn.id, "source", turn.source.name(), "userText", turn.userText);
         SpeechSink sink = speech;
         boolean speak = sink.isActive();
         try {
@@ -361,6 +429,7 @@ public final class ConversationEngine implements AutoCloseable {
                 store.insert(conv, turn.id, "user", turn.source.name().toLowerCase(Locale.ROOT), turn.userText, null, promptVersion);
                 turn.assistantRow = store.insert(conv, turn.id, "assistant", null, "", model(), promptVersion);
             }
+            runCommandedMovements(turn);
             List<ToolSpec> tools = new ArrayList<>(broker.specs());
             if (avatar.available()) tools.add(0, avatar.toolSpec());
             boolean toolsUsable = !tools.isEmpty() && provider.supportsTools(model());
@@ -387,29 +456,77 @@ public final class ConversationEngine implements AutoCloseable {
                 default -> config.getBoolean(Keys.OLLAMA_THINK) || Utterances.needsTools(turn.userText);
             };
             turn.thinking = thinkFirst;
+            int promiseRetries = 0;
+            boolean emptyThinkingRetried = false;
             for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
                 boolean lastRound = round == MAX_TOOL_ROUNDS;
                 ChatRequest request = new ChatRequest(model(), messages, lastRound ? List.of() : tools,
                         config.getDouble(Keys.AI_TEMPERATURE, 0, 2), config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000),
-                        round == 0 ? thinkFirst : config.getBoolean(Keys.OLLAMA_THINK));
+                        round == 0 || (promiseRetries > 0 && round == 1) ? thinkFirst : config.getBoolean(Keys.OLLAMA_THINK));
                 ReplyStreamParser parser = new ReplyStreamParser();
                 StringBuilder raw = new StringBuilder();
                 long roundStart = (System.nanoTime() - turn.started) / 1_000_000;
+                // A request for a tool: the first answer is held until it is clear whether the model called the tool,
+                // so a promise without the action ("tvořím ti seznam") is never spoken (see below).
+                StringBuilder held = round == 0 && thinkFirst && promiseRetries == 0 ? new StringBuilder() : null;
                 ChatResult result = provider.streamChat(request, delta -> {
                     if (delta.text().isEmpty() || turn.token.isCancelled()) return;
                     raw.append(delta.text());
-                    emit(turn, parser.feed(delta.text()), segmenter, sink, speak);
+                    String visible = parser.feed(delta.text());
+                    if (held != null) held.append(visible);
+                    else emit(turn, visible, segmenter, sink, speak);
                 }, turn.token);
-                if (!turn.token.isCancelled()) {
-                    emit(turn, parser.finish(), segmenter, sink, speak);
-                    if (turn.greetGuard != null && turn.greetGuard.length() > 0) emit(turn, releaseGuard(turn), segmenter, sink, speak);
-                }
+                String tail = turn.token.isCancelled() ? "" : parser.finish();
+                if (held != null) held.append(tail);
+                else emit(turn, tail, segmenter, sink, speak);
+                trace.log("model.raw", "turnId", turn.id, "round", round, "text", raw.toString(), "cancelled", result.cancelled(),
+                        "toolCalls", result.toolCalls().stream().map(ToolCallRequest::name).toList(), "thinking", round == 0 && thinkFirst);
                 recordDirectives(turn, raw);
                 if (turn.firstTokenMs < 0 && result.firstTokenMillis() >= 0) turn.firstTokenMs = roundStart + result.firstTokenMillis();
-                if (result.cancelled() || turn.token.isCancelled() || result.toolCalls().isEmpty()) break;
+                List<ToolCallRequest> calls = result.toolCalls();
+                if (calls.isEmpty() && !lastRound && !tools.isEmpty()) {
+                    calls = pseudoToolCalls(raw);
+                    if (!calls.isEmpty()) trace.log("pseudo.tool.call", "turnId", turn.id, "calls", calls.stream().map(c -> c.name() + " " + c.arguments()).toList());
+                }
+                if (calls.isEmpty() && round == 0 && thinkFirst && !emptyThinkingRetried && !turn.token.isCancelled()
+                        && (held == null ? turn.text.toString() : held.toString()).isBlank()) {
+                    // qwen3.5 sometimes ends a thinking round with thoughts only and no text (once after 63 s): ask again
+                    // without thinking instead of failing with "empty reply".
+                    emptyThinkingRetried = true;
+                    trace.log("empty.thinking", "turnId", turn.id);
+                    thinkFirst = false;
+                    round = -1;
+                    continue;
+                }
+                if (held != null && !turn.token.isCancelled()) {
+                    // No tool call although the user plainly asked for one, or a promise of an action that did not happen.
+                    if (calls.isEmpty() && !lastRound && (Utterances.asksForTool(turn.userText) || PROMISE.matcher(held).find())) {
+                        // "Dobrá, tvořím ti nákupní seznam!" and no tool call: not said; the model is asked to act.
+                        promiseRetries++;
+                        trace.log("promise.withheld", "turnId", turn.id, "text", held.toString());
+                        LOG.info("turn=" + turn.id + " slib bez nástroje zadržen: " + Redactor.preview(held.toString(), 80));
+                        messages.add(ChatMessage.assistant(held.toString()));
+                        messages.add(ChatMessage.user("(Pokyn aplikace, ne zpráva uživatele: nezavolala jsi žádný nástroj, takže se nic "
+                                + "nestalo a nic jsi nezjistila. Zavolej teď správný nástroj (web_search, web_read nebo nástroj pro soubory). "
+                                + "Pokud žádný nepasuje, řekni to pravdivě.)"));
+                        continue;
+                    }
+                    emit(turn, held.toString(), segmenter, sink, speak);
+                }
+                if (!turn.token.isCancelled() && turn.greetGuard != null && turn.greetGuard.length() > 0) {
+                    emit(turn, releaseGuard(turn), segmenter, sink, speak);
+                }
+                if (result.cancelled() || turn.token.isCancelled() || calls.isEmpty()) break;
 
-                messages.add(ChatMessage.assistantToolCalls(parser.visibleText(), result.toolCalls()));
-                for (ToolCallRequest call : result.toolCalls()) {
+                // The sentence before the tool call is complete: speak it now. Left in the segmenter it was glued to
+                // the next round's text without a space ("…z vesmíru.Hele, našla jsem…"), was not split, and the
+                // voice stopped at the dot (found by the audio check, 2026-11-18). AIRA's orchestrator does the same.
+                if (speak && !turn.token.isCancelled()) {
+                    String pending = segmenter.flush();
+                    if (!pending.isEmpty()) speakParts(turn, pending, sink);
+                }
+                messages.add(ChatMessage.assistantToolCalls(parser.visibleText(), calls));
+                for (ToolCallRequest call : calls) {
                     if (turn.token.isCancelled()) break;
                     messages.add(ChatMessage.toolResult(call.name(), runTool(turn, call)));
                 }
@@ -471,12 +588,50 @@ public final class ConversationEngine implements AutoCloseable {
         String text = turn.greetGuard.toString();
         turn.greetGuard = null;
         String cut = dropGreeting(text);
-        if (!cut.equals(text)) LOG.info("turn=" + turn.id + " opakovaný pozdrav vynechán: " + text.substring(0, text.length() - cut.length()).strip());
+        if (!cut.equals(text)) {
+            turn.droppedGreeting = text.substring(0, text.length() - cut.length()).strip();
+            LOG.info("turn=" + turn.id + " opakovaný pozdrav vynechán: " + turn.droppedGreeting);
+        }
         return cut;
     }
 
+    // A tool call the model wrote as text ("[[web_search query="…"]]", "[[avatar_action: dance]]") instead of calling it.
+    // "I am doing it" without a tool call: words that may not be said unless the tool really ran.
+    static final Pattern PROMISE = Pattern.compile("(?iu)\\b(tvořím|vytvořím|vytvářím|zapíšu|zapisuju|zapisuji|uložím|ukládám|hledám|"
+            + "vyhledám|vyhledávám|podívám se|dívám se na to|zjistím|zjišťuju|zjišťuji|najdu|přečtu|otevřu|načtu|připravím ti soubor)\\b");
+    static final Pattern PSEUDO_TOOL = Pattern.compile("\\[\\[\\s*(web_search|web_read|avatar_action)\\b[^\\]]*\\]\\]");
+    private static final Pattern PSEUDO_ARG = Pattern.compile("(query|url|action)\\s*[=:]\\s*\"?([^\"\\]]+)\"?");
+
+    /** Tool calls written as text in this round's raw reply, as real calls (empty when none). */
+    static List<ToolCallRequest> pseudoToolCalls(CharSequence raw) {
+        List<ToolCallRequest> out = new ArrayList<>();
+        Matcher m = PSEUDO_TOOL.matcher(raw);
+        while (m.find()) {
+            String name = m.group(1);
+            String body = m.group().substring(2, m.group().length() - 2);
+            Matcher a = PSEUDO_ARG.matcher(body);
+            String key = name.equals("web_search") ? "query" : name.equals("web_read") ? "url" : "action";
+            String value = a.find() ? a.group(2).trim() : body.replaceFirst("^\\s*" + name + "\\s*[:=]?", "").trim();
+            if (!value.isEmpty() && !name.equals("avatar_action")) out.add(new ToolCallRequest(name, JSON.createObjectNode().put(key, value)));
+        }
+        return out;
+    }
+
     private void speakParts(Turn turn, String sentence, SpeechSink sink) {
-        for (String part : SpeechChunker.split(sentence)) sink.speak(turn.id, part);
+        if (PSEUDO_TOOL.matcher(sentence).find()) {
+            // Not words for the listener: carried out as a real tool call after this round (or as a movement tag).
+            trace.log("pseudo.tool", "turnId", turn.id, "text", sentence);
+            sentence = PSEUDO_TOOL.matcher(sentence).replaceAll(" ").replaceAll("\\s{2,}", " ").strip();
+            if (sentence.isEmpty() || sentence.codePoints().noneMatch(Character::isLetterOrDigit)) return;
+        }
+        // "Tak jsem si sedla." said without a tool call: the body does it, so what she says is true.
+        String claimed = AvatarBridge.claimedAction(sentence, action -> Utterances.asksForAction(turn.userText, action));
+        if (claimed != null) enforceAction(turn, claimed, "claim", sentence);
+        for (String part : SpeechChunker.split(sentence)) {
+            turn.parts.add(part);
+            trace.log("tts.part", "turnId", turn.id, "text", part);
+            sink.speak(turn.id, part);
+        }
     }
 
     /**
@@ -493,18 +648,84 @@ public final class ConversationEngine implements AutoCloseable {
             e.put("value", value);
             e.put("inline", true);
             // Only what the user asked for: "I can stretch [[action:stretch]] or bow…" is an offer, not a request.
-            if (!turn.avatarToolUsed && !turn.token.isCancelled() && avatar.hasAction(value)
-                    && Utterances.asksForAction(turn.userText, value)) {
-                turn.avatarToolUsed = true;
-                e.put("executed", true);
-                Thread.ofVirtual().start(() -> {
-                    AvatarBridge.Result r = avatar.execute(JSON.createObjectNode().put("action", value));
-                    LOG.info("turn=" + turn.id + " akce ze značky " + value + " ok=" + r.ok());
-                    e.put("ok", r.ok());
-                });
+            // Requested by the user, or her own movement in a sentence that is not an offer or a question.
+            if (!turn.token.isCancelled() && avatar.hasAction(value)) {
+                boolean asked = Utterances.asksForAction(turn.userText, value);
+                String sentence = sentenceAround(raw, m.start(), m.end());
+                // Her own movements: at most one per reply and 20 s apart, so she has initiative but is not restless.
+                boolean ownAllowed = !AvatarBridge.isOffer(sentence) && turn.ownMoves == 0
+                        && System.nanoTime() - lastOwnMoveNanos > OWN_MOVE_GAP_NANOS;
+                if (asked || ownAllowed) {
+                    boolean sent = enforceAction(turn, value, asked ? "tag" : "own-tag", sentence);
+                    e.put("executed", sent);
+                    if (sent && !asked) {
+                        turn.ownMoves++;
+                        lastOwnMoveNanos = System.nanoTime();
+                    }
+                }
             }
             turn.avatarEvents.add(e);
         }
+    }
+
+    /** The sentence of the raw reply that contains [start, end) (a tag at a sentence start belongs to that sentence). */
+    static String sentenceAround(CharSequence raw, int start, int end) {
+        String s = raw.toString();
+        int from = start;
+        while (from > 0 && ".!?…\n".indexOf(s.charAt(from - 1)) < 0) from--;
+        int to = end;
+        while (to < s.length() && ".!?…\n".indexOf(s.charAt(to)) < 0) to++;
+        return DIRECTIVE.matcher(s.substring(from, Math.min(s.length(), to + 1))).replaceAll("").strip();
+    }
+
+    /**
+     * Movements the user commanded ("Zatanči mi.", "Vstaň a protáhni se.") are started as structured commands
+     * before the model answers; the model is told what is happening so its words match the body.
+     */
+    private void runCommandedMovements(Turn turn) {
+        for (String action : Utterances.commandedActions(turn.userText)) {
+            if (turn.token.isCancelled() || !avatar.hasAction(action) || !turn.actionsDone.add(action)) continue;
+            AvatarBridge.Result r = avatar.execute(JSON.createObjectNode().put("action", action));
+            Map<String, Object> e = new LinkedHashMap<>();
+            e.put("kind", "avatar.commanded");
+            e.put("value", action);
+            e.put("ok", r.ok());
+            e.put("result", r.message());
+            turn.avatarEvents.add(e);
+            trace.log("avatar", "turnId", turn.id, "event", e);
+            turn.bodyNotes.add(r.ok()
+                    ? "Na žádost uživatele právě děláš pohyb " + action + ": " + r.message().replace("Krátce a přirozeně ho okomentuj.", "")
+                            .strip() + " Nástroj kvůli tomu znovu nevolej; v odpovědi to krátce a přirozeně okomentuj."
+                    : "Pohyb " + action + ", o který uživatel žádal, teď nejde: " + r.message() + " Řekni to po svém.");
+        }
+    }
+
+    /**
+     * Carries out a movement the reply states or tags but the model did not call as a tool (once per movement
+     * and turn). A movement the body does not have is logged as an untrue statement. Returns whether it was sent.
+     */
+    private boolean enforceAction(Turn turn, String action, String why, String evidence) {
+        if (turn.token.isCancelled() || !turn.actionsDone.add(action)) return false;
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("kind", "avatar.enforced");
+        e.put("value", action);
+        e.put("why", why);
+        e.put("evidence", evidence);
+        if (!avatar.hasAction(action)) {
+            e.put("kind", "avatar.claim_impossible");
+            trace.log("avatar", "turnId", turn.id, "event", e);
+            turn.avatarEvents.add(e);
+            return false;
+        }
+        Thread.ofVirtual().start(() -> {
+            AvatarBridge.Result r = avatar.execute(JSON.createObjectNode().put("action", action));
+            e.put("ok", r.ok());
+            e.put("result", r.message());
+            trace.log("avatar", "turnId", turn.id, "event", e);
+            LOG.info("turn=" + turn.id + " pohyb " + action + " (" + why + ") ok=" + r.ok());
+        });
+        turn.avatarEvents.add(e);
+        return true;
     }
 
     private String runTool(Turn turn, ToolCallRequest call) {
@@ -513,8 +734,11 @@ public final class ConversationEngine implements AutoCloseable {
         long t0 = System.nanoTime();
         boolean ok;
         String content;
-        if (AvatarBridge.TOOL.equals(call.name())) {
-            turn.avatarToolUsed = true;
+        String requested = call.arguments() == null ? "" : call.arguments().path("action").asText("");
+        if (AvatarBridge.TOOL.equals(call.name()) && !turn.actionsDone.add(requested)) {
+            ok = true; // already started for this message (commanded by the user): no second copy
+            content = "Pohyb „" + requested + "“ už právě děláš.";
+        } else if (AvatarBridge.TOOL.equals(call.name())) {
             AvatarBridge.Result r = avatar.execute(call.arguments());
             ok = r.ok();
             content = r.message();
@@ -570,6 +794,10 @@ public final class ConversationEngine implements AutoCloseable {
         bus.publish(new AiraEvent.TurnMetrics(turn.id, turn.firstTokenMs, turn.totalMs, -1));
         if (cancelled && turn.announced.isEmpty()) ui.accept(Map.of("type", "turn.state", "state", "idle", "turnId", turn.id,
                 "interrupted", true));
+        trace.log("reply.visible", "turnId", turn.id, "text", reply, "status", turn.status, "parts", turn.parts.size(),
+                "droppedGreeting", turn.droppedGreeting);
+        // Nothing goes to speech: no SpeechFinished will come. (Pieces sent to speech are checked when it ends.)
+        if (turn.parts.isEmpty() || !speech.isActive()) checkCoverage(turn);
         LOG.info("turn=" + turn.id + " " + turn.status + " firstTokenMs=" + turn.firstTokenMs + " totalMs=" + turn.totalMs
                 + " chars=" + reply.length() + " tools=" + turn.tools.size());
         persist(turn);
@@ -585,7 +813,7 @@ public final class ConversationEngine implements AutoCloseable {
                 spoken = heardText(turn);
             }
             store.finishAssistant(turn.assistantRow, turn.text.toString().strip(), spoken, turn.firstTokenMs, turn.totalMs,
-                    turn.status, turn.error, turn.engine, parts, turn.tools, turn.avatarEvents);
+                    turn.status, turn.error, turn.engine, parts, turn.tools, turn.avatarEvents, turn.coverage);
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Odpověď se nepodařilo uložit do historie", e);
         }
@@ -613,6 +841,8 @@ public final class ConversationEngine implements AutoCloseable {
         if (!toolsUsable) out.append("\n- Nástroje teď nejsou k dispozici; když by byly potřeba, řekni to.");
         else if (broker.specs().isEmpty()) out.append("\n- Internet a soubory teď nejsou k dispozici (nástroje vypnuté).");
         for (String note : notes) out.append("\n- ").append(note);
+        for (String note : avatar.takeNotes()) out.append("\n- ").append(note);
+        for (String note : turn.bodyNotes) out.append("\n- ").append(note);
         return out.toString();
     }
 
