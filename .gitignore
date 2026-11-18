@@ -17,3 +17,5 @@ target/
 dist/
 __pycache__/
 *.pyc
+prototypes/*/lib/
+prototypes/*/out/

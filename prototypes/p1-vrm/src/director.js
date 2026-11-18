@@ -123,6 +123,7 @@ export class Director {
 
   /** Plays one catalog entry (gesture, additive or full-body one-shot). Returns its id. */
   run(e) {
+    this.log.push({ t: +(performance.now() / 1000).toFixed(3), run: e.id, layer: e.layer });
     if (e.layer === 'body') {
       this.gestures.stopAll();
       this.oneShot = { action: this.play(e.clip, { fade: e.fadeIn, once: true }), kind: e.id, fadeOut: e.fadeOut };

@@ -1,0 +1,33 @@
+# P5 – jádro AIRY bez okna + streamovaná řeč, gesta a přerušování (prototyp)
+
+Jádro AIRY 0.8.3 **beze změny** (přeložené třídy z `D:\AI\AIRA-Desktop-v0.8.3\target\classes`, jen čtení),
+vyměněné jsou jen dva konce podle architektury (kap. 5.2): zvukový výstup jde do okna postavy a mikrofon
+přichází z okna. Jedno spojení WebSocket na 127.0.0.1 s tokenem. Výsledky: `docs/P5_REPORT.md`.
+
+| Soubor | Účel |
+|---|---|
+| `src/.../CoreGateway.java` | zapojení jádra AIRY, WebSocket server (token, jen 127.0.0.1), události → protokol, povely z okna |
+| `src/.../UiPcmLine.java` | „zvukové zařízení“ = okno postavy (rozhraní `PcmLine` z `AudioOutputService`); řízení toku podle potvrzení přehraných bajtů |
+| `src/.../AnnouncingTts.java` | obal TTS: `speech.begin` (text, gesta věty, hlas) a `speech.end` (bajty) |
+| `src/.../CueTracker.java` | pozice značek `[[emotion:x]]`/`[[action:y]]` v proudu → gesta ke správné větě (obal poskytovatele a výstupu řeči, orchestrátor beze změny) |
+| `src/.../ScriptOrModelProvider.java` | testy: zpráva `SCRIPT:<text>` = přesně tato odpověď streamovaná tempem modelu; jinak Ollama |
+| `src/.../CueTrackerCheck.java` | samokontrola sledování značek se skutečným parserem a segmentérem AIRY |
+| `run.ps1` | překlad (`javac`, JDK 21, bez Mavenu) a spuštění; `-Check` = samokontrola |
+| `p5_test.ps1` | automatický test v okně Edge (skript, Stop, nová otázka, ozvěna, barge-in, živá odpověď), `-Record` = video |
+| `p5_live.ps1` | ruční test se skutečným mikrofonem a reproduktory |
+| `../p1-vrm/src/corelink.js` | klient v okně postavy: přehrávání proudu, rty, gesta a stavy podle zvukových hodin, mikrofon 16 kHz |
+
+Knihovny (`lib/`, mimo git, ověřené SHA-1 z Maven Central): Java-WebSocket 1.6.0 (MIT), slf4j-api 2.0.13 (MIT).
+Data: vlastní složka `D:\AI\AIRA-Next-data\p5-home` a databáze v paměti; `~/.aira` se neotevírá. Nástroje vypnuté.
+
+```bash
+powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\run.ps1 -Check
+```
+
+```bash
+powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\p5_test.ps1 -Record
+```
+
+```bash
+powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\p5_live.ps1
+```

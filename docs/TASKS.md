@@ -21,8 +21,10 @@ Platforma: výhradně Windows 10 x64 (rozhodnutí 2026-11-18, architektura kap. 
 - [x] P3 Lip-sync wLipSync s českým profilem z hlasu AIRY, kompenzace zpoždění, srovnání s RMS (`docs/P3_REPORT.md`)
 - [x] P3 schváleno uživatelem (2026-11-18)
 - [x] P4 Overlay okno (Electron 45): průhlednost, klikání skrz po pixelech, tažení, Ctrl+kolečko, 2 monitory, 201 MB VRAM, 60/30 fps (`docs/P4_REPORT.md`)
-- [?] P4 posouzení uživatelem; skutečné rozdílné škálování monitorů (vyžaduje nastavení Windows) neověřeno
-- [ ] P5 Jádro bez okna + protokol + mikrofon/AEC
+- [ ] P4 skutečné rozdílné škálování monitorů (vyžaduje nastavení Windows) neověřeno
+- [x] P4 schváleno uživatelem (2026-11-18)
+- [x] P5 Jádro bez okna (jádro AIRY beze změny) + WebSocket, streamovaná řeč, gesta/emoce podle slyšené věty, Stop, barge-in (`docs/P5_REPORT.md`)
+- [?] P5 posouzení uživatelem; živý test se skutečným mikrofonem a reproduktory (`prototypes/p5-core/p5_live.ps1`)
 
 ## Hlas (požadavek 2026-11-18)
 - [x] Architektura: modulární TTS, profil lip-sync na engine + jazyk (kap. 6.4a, 11.5)

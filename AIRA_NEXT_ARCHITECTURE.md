@@ -276,6 +276,20 @@ Jedno WebSocket spojení na okno, zprávy JSON `{v:1, type, id?, ...}` a binárn
 
 Smlouvu protokolu pokryjí testy na obou stranách (JSON schémata ve sdílené složce `protocol/`).
 
+Upřesnění z prototypu P5 (2026-11-18, `docs/P5_REPORT.md`):
+- **`speech.begin`** nese `seq`, `text`, `engine`, `lang`, `rate`, `channels` a **`cues`**. `cues` jsou značky
+  věty s polohou: `{kind: emotion|action, value, at 0..1}`.
+- **`speech.end`** nese `seq` a `bytes`.
+- **Binární rámce:** `[1][uint32 generace][PCM s16le]` = řeč v pořadí přehrávání, `[2][PCM 16 kHz, 20 ms]` =
+  mikrofon.
+- **Nová zpráva UI → jádro `speech.played {gen, bytes}`.** Okno potvrzuje přehrané bajty a jádro drží výstup
+  nejvýš 0,5 s napřed. Zvukové hodiny tak řídí okno a „AIRA mluví“ v jádře odpovídá slyšenému zvuku.
+- **`speech.flush`** nese novou generaci, takže okno zahodí rámce, které dorazí po přerušení.
+- **Výstup jádra je `PcmLine`** stávající `AudioOutputService` (okno místo zvukové karty). Pozice značek sleduje
+  obal poskytovatele a výstupu řeči. Orchestrátor zůstává beze změny.
+- **Práh VAD při řeči AIRY:** 1,5 místo 3, protože ozvěnu odstraní okno (`echoCancellation`). Ověřuje se živým
+  testem s reproduktory; záloha je WebRTC AEC3.
+
 ---
 
 ## 5. Plán migrace stávajících funkcí

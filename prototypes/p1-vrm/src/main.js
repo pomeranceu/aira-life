@@ -212,6 +212,27 @@ async function resolveCatalog(catalog, vrm) {
   }
 }
 
+/** P5: talk to AIRA's core (prototypes/p5-core) over its WebSocket; replies are spoken sentence by sentence. */
+async function connectCore(port, token) {
+  const { CoreLink } = await import('./corelink.js');
+  const core = new CoreLink({ url: `ws://127.0.0.1:${Number(port)}/?token=${encodeURIComponent(token)}`,
+    director: state.director, speech: state.speech, life: state.life });
+  state.core = core;
+  state.speech.onEnd = null; // the stream decides when speaking ends
+  await core.start();
+  $('core-panel').hidden = false;
+  const reply = $('core-reply');
+  setInterval(() => { reply.textContent = core.text; }, 200);
+  $('core-send').onclick = () => { core.say($('core-text').value); $('core-text').value = ''; };
+  $('core-stop').onclick = () => core.stop();
+  $('core-mic').onclick = (e) => {
+    const on = !e.target.classList.contains('active');
+    e.target.classList.toggle('active', on);
+    if (on) core.startMic(); else core.stopMic();
+  };
+  status('Připojeno k jádru AIRY (P5)');
+}
+
 async function load() {
   const t0 = performance.now();
   const loader = new GLTFLoader();
@@ -309,6 +330,14 @@ async function load() {
     const { startOverlay } = await import('./overlay.js');
     state.overlay = startOverlay({ renderer, controls, canvas });
   }
+  if (PARAMS.get('core')) {
+    try {
+      await connectCore(PARAMS.get('core'), PARAMS.get('token') ?? '');
+    } catch (err) {
+      console.warn('[p5] core not reachable', err);
+      status('Jádro AIRY (P5) není dostupné');
+    }
+  }
   state.ready = true;
   status(`Načteno za ${(state.loadMs / 1000).toFixed(1)} s · ${state.clips.length} klipů`);
 }
@@ -364,6 +393,7 @@ window.__p1 = {
   get speech() { return state.speech; },
   get life() { return state.life; },
   get overlay() { return state.overlay; },
+  get core() { return state.core; },
   stats: () => ({ fps: perf.fps, cpuMs: perf.cpuMs, calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures,
     geometries: renderer.info.memory.geometries, loadMs: state.loadMs,

@@ -1,5 +1,15 @@
 # AIRA Next – test report
 
+## 2026-11-18 – P5 jádro, streamovaná řeč, přerušování
+
+`prototypes/p5-core/p5_test.ps1` (Edge, Ollama qwen3.5:9b, Whisper, Pocket TTS naživo; mikrofon testovací), podrobně `docs/P5_REPORT.md`:
+- Gesto po začátku slyšené věty 0–3 ms (18/19), emoce 0–5 ms, ústa −10 až +20 ms (r 0,79–0,89).
+- Stop → ticho 5 ms; barge-in 250–306 ms; falešné přerušení zbytkovou ozvěnou 0; navazování vět bez výpadku.
+- `CueTrackerCheck` (skutečný parser a segmentér AIRY, rozsekání po 1–7 znacích) ok.
+- Regrese: `rapid`, `cues`, `voices`, `lipsync`, validátor katalogu, P4 34/35 (artefakt sondy `got=none`).
+
+Neověřeno: skutečný mikrofon + reproduktory + potlačení ozvěny (`p5_live.ps1`, uživatel).
+
 ## 2026-11-18 – P4 overlay okno
 
 `prototypes/p4-overlay/tools/p4_test.ps1`, skutečné vstupy myši, dva monitory (2560×1440, 1920×1080, 100 %).

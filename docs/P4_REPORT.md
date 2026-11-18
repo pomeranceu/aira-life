@@ -3,7 +3,7 @@
 Datum: 2026-11-18. Prototyp: `prototypes/p4-overlay` (Electron 45.3.4) + režim `?overlay=1` prohlížeče
 `prototypes/p1-vrm`. Animační systém P1–P3 se nekopíruje ani nemění: okno načte tutéž stránku.
 Kritérium (architektura, roadmapa): **funguje na obou monitorech; ≤ 0,4 GB VRAM; 30/60 snímků/s.**
-Čeká na posouzení.
+**Stav: P4 uzavřeno, schváleno uživatelem 2026-11-18; cílová platforma výhradně Windows 10 x64.**
 
 ## Ke kontrole
 

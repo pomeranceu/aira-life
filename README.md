@@ -11,6 +11,7 @@ Nová desktopová verze AI společnice AIRA. Soukromý repozitář, vlastní kó
 - Prototyp P1–P3 (VRM postava, vrstvy animace, lip-sync): [`prototypes/p1-vrm`](prototypes/p1-vrm),
   vyhodnocení [`P1`](docs/P1_REPORT.md), [`P2`](docs/P2_REPORT.md), [`P3`](docs/P3_REPORT.md)
 - Prototyp P4 (okno postavy na ploše): [`prototypes/p4-overlay`](prototypes/p4-overlay), [`docs/P4_REPORT.md`](docs/P4_REPORT.md)
+- Prototyp P5 (jádro bez okna, streamovaná řeč, přerušování): [`prototypes/p5-core`](prototypes/p5-core), [`docs/P5_REPORT.md`](docs/P5_REPORT.md)
 
 Původní projekt `D:\AI\AIRA-Desktop-v0.8.3` se jen čte. Modely, textury a animace jsou mimo git v
 `D:\AI\AIRA-Next-data`.

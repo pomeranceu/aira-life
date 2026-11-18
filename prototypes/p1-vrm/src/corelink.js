@@ -1,0 +1,359 @@
+// P5: the character window as a client of AIRA's core (prototypes/p5-core), ?core=<port>&token=<token>.
+//
+// The core streams each reply sentence by sentence: speech.begin (text, cues, voice) -> binary PCM in playback
+// order -> speech.end (bytes). This module plays the PCM on WebAudio's clock and drives the character FROM
+// THAT CLOCK: a sentence's gestures, emotion and sentence-type gesture are fired when that sentence is
+// actually heard, the mouth comes from wLipSync (P3) on the same audio, and the state follows what is
+// heard (speaking from the first audible sample, idle a moment after the last one). It acknowledges played
+// bytes, so the core's notion of "AIRA is speaking" (barge-in gate) follows the real sound. speech.flush
+// (Stop, barge-in, new question) silences everything at once.
+import { parseCues } from './cues.js';
+
+// AIRA's action whitelist (ReplyStreamParser.ACTIONS) -> catalog tags.
+const ACTION_TAG = { wave: 'action:wave', nod: 'action:nod', thanks: 'action:thanks', greeting: 'action:greet',
+  think: 'action:tilt', look: 'action:tilt', stretch: 'action:stretch' };
+const SCHEDULE_AHEAD = 0.08; // s of buffer before the first chunk of a burst plays (network jitter)
+const THINK_AFTER = 0.25; // s: the thinking pose only when the answer does not start sounding sooner
+const IDLE_AFTER = 0.7; // s after the last audible sample before the body leaves "speaking"
+const CHARS_PER_SECOND = 14; // duration estimate of a sentence whose length is not known yet
+
+export class CoreLink {
+  constructor({ url, director, speech, life }) {
+    this.director = director;
+    this.speech = speech;
+    this.life = life;
+    this.log = [];
+    this.text = '';
+    this.gen = 0;
+    this.sentences = []; // announced, not finished playing
+    this.sources = [];
+    this.timers = new Set();
+    this.timeline = []; // [graphTime, energy] of scheduled audio, for the RMS fallback and measurements
+    this.nextTime = 0;
+    this.scheduledBytes = 0;
+    this.byteMarks = []; // [heardEndTime, cumulativeBytes]
+    this.speakingSince = null;
+    this.ws = new WebSocket(url);
+    this.ws.binaryType = 'arraybuffer';
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.onopen = resolve;
+      this.ws.onerror = reject;
+    });
+    this.ws.onmessage = (e) => (typeof e.data === 'string' ? this.onJson(JSON.parse(e.data)) : this.onPcm(e.data));
+    this.ackTimer = setInterval(() => this.ack(), 40);
+  }
+
+  mark(ev, extra = {}) {
+    this.log.push({ t: +performance.now().toFixed(1), ev, ...extra });
+    if (this.log.length > 4000) this.log.splice(0, 1000);
+  }
+
+  send(message) { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(message)); }
+
+  say(text) { this.mark('send', { text }); this.send({ type: 'chat.send', text }); }
+
+  stop() { this.mark('stop.request'); this.send({ type: 'turn.stop' }); }
+
+  get ctx() { return this.speech.ctx; }
+
+  /** Graph time -> heard time offset: the output delay (lip lead) and the device latency. */
+  get heardOffset() { return this.speech.audioDelay + (this.ctx?.outputLatency || 0); }
+
+  /** Runs `fn` when graph time `when` is heard (setTimeout from the audio clock). */
+  atHeard(when, fn) {
+    const ms = Math.max(0, (when + this.heardOffset - this.ctx.currentTime) * 1000);
+    const id = setTimeout(() => { this.timers.delete(id); fn(); }, ms);
+    this.timers.add(id);
+  }
+
+  setState(state, why) {
+    if (this.director.state === state) return;
+    this.mark('state', { state, why });
+    this.director.setState(state);
+  }
+
+  onJson(m) {
+    switch (m.type) {
+      case 'hello': this.mark('hello'); break;
+      case 'turn.state': this.onTurnState(m); break;
+      case 'chat.delta': this.text += m.text; break;
+      case 'chat.done': this.mark('chat.done', { cancelled: m.cancelled }); this.text = ''; break;
+      case 'speech.begin': this.onBegin(m); break;
+      case 'speech.end': {
+        const s = this.sentences.find((x) => x.seq === m.seq);
+        if (s) s.bytes = m.bytes;
+        break;
+      }
+      case 'speech.flush': this.onFlush(m); break;
+      case 'barge': this.mark('barge', { stopMs: m.stopMs }); break;
+      case 'transcript': this.mark('transcript', { text: m.text, sttMs: m.sttMs }); break;
+      case 'metrics': this.mark('metrics', m); break;
+      case 'mic.state': this.mark('mic', { open: m.open }); break;
+      case 'error': this.mark('error', { message: m.message }); break;
+      default: break;
+    }
+  }
+
+  onTurnState(m) {
+    this.mark('core.state', { state: m.state });
+    if (m.state === 'thinking') {
+      this.turnSince = performance.now(); // a new turn is coming: a pending flush does not go idle
+      // Only when the answer is not already sounding and does not start within THINK_AFTER.
+      clearTimeout(this.thinkTimer);
+      // Not right after the user spoke either: a pause inside their sentence must not flash "thinking".
+      // Nor when the first sentence is already announced (its audio follows within ~0.2 s).
+      this.thinkTimer = setTimeout(() => {
+        const sinceUser = performance.now() - (this.userSpokeAt ?? -1e9);
+        if (!this.speakingSince && !this.sentences.length && sinceUser > 600) {
+          this.setState('thinking', 'core thinking');
+        }
+      }, THINK_AFTER * 1000);
+    } else if (m.state === 'user_speaking') {
+      this.userSpokeAt = performance.now();
+      clearTimeout(this.thinkTimer);
+      this.setState('listening', 'user speaks');
+    } else if (m.state === 'error') {
+      this.director.react('confused', 0.6);
+      setTimeout(() => this.director.react('neutral'), 2000);
+      this.setState('idle', 'error');
+    }
+    // 'speaking' / 'idle' from the core are not used for the body: the audio clock here decides.
+  }
+
+  onBegin(m) {
+    this.mark('speech.begin', { seq: m.seq, engine: m.engine, cues: m.cues.length, ttsFirstMs: m.ttsFirstMs });
+    // Registered at once: its PCM may follow immediately. Lip-sync node of this voice (engine + language,
+    // architecture 6.4a), prepared in start(); a voice met for the first time gets its node for the next
+    // sentence and uses the RMS fallback for this one.
+    const s = { ...m, lips: this.speech.lipsNodes.get(`${m.engine}-${m.lang}`) ?? null, bytes: null, received: 0,
+      startTime: null, started: false };
+    if (this.speech.mode === 'wlipsync' && !this.speech.lipsNodes.has(`${m.engine}-${m.lang}`)) this.speech.lipsFor(m.engine, m.lang);
+    this.sentences.push(s);
+  }
+
+  /** Audio context, the default voice's lip-sync node, and the connection. */
+  async start() {
+    this.speech.ctx ??= new AudioContext();
+    await this.speech.ctx.resume();
+    if (this.speech.mode === 'wlipsync') await this.speech.lipsFor('pocket', 'cs');
+    await this.ready;
+    this.mark('connected', { outputLatencyMs: Math.round((this.ctx.outputLatency || 0) * 1000),
+      audioDelayMs: Math.round(this.speech.audioDelay * 1000) });
+  }
+
+  /** Binary frame: [1][uint32 generation][s16le PCM]. */
+  onPcm(buffer) {
+    const view = new DataView(buffer);
+    if (view.getUint8(0) !== 1 || view.getUint32(1) !== this.gen) return; // from before a flush
+    const s = this.sentences.find((x) => x.bytes === null || x.received < x.bytes);
+    if (!s) return;
+    const pcm = new Int16Array(buffer.slice(5));
+    s.received += pcm.byteLength;
+    this.schedule(s, pcm);
+  }
+
+  schedule(s, pcm) {
+    const ctx = this.ctx;
+    const data = new Float32Array(pcm.length);
+    let sum = 0;
+    for (let i = 0; i < pcm.length; i += 1) { data[i] = pcm[i] / 32768; sum += data[i] * data[i]; }
+    const audio = ctx.createBuffer(1, data.length, s.rate);
+    audio.copyToChannel(data, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = audio;
+    this.speech.connect(src, s.lips);
+    const when = Math.max(this.nextTime, ctx.currentTime + SCHEDULE_AHEAD);
+    if (!s.started) {
+      // Diagnostics: how early the sentence's audio arrived relative to the end of what was queued.
+      this.mark('pcm.first', { seq: s.seq, aheadMs: Math.round((this.nextTime - ctx.currentTime) * 1000), chunkMs: Math.round(pcm.length / s.rate * 1000) });
+    }
+    if (when > this.nextTime + 0.01 && this.nextTime > 0 && s.started) this.mark('underrun', { gapMs: Math.round((when - this.nextTime) * 1000) });
+    src.start(when);
+    this.sources.push(src);
+    src.onended = () => { this.sources = this.sources.filter((x) => x !== src); };
+    this.nextTime = when + audio.duration;
+    this.scheduledBytes += pcm.byteLength;
+    this.byteMarks.push([this.nextTime + this.heardOffset, this.scheduledBytes]);
+    // Loudness timeline in 10 ms steps (graph time) for the RMS fallback and the lag measurement.
+    const step = Math.round(s.rate * 0.01);
+    for (let i = 0; i < data.length; i += step) {
+      let e = 0;
+      const n = Math.min(step, data.length - i);
+      for (let k = i; k < i + n; k += 1) e += data[k] * data[k];
+      this.timeline.push([when + i / s.rate, Math.min(1, Math.sqrt(e / n) / 0.12)]);
+    }
+    if (this.timeline.length > 6000) this.timeline.splice(0, 2000);
+    if (!s.started) {
+      s.started = true;
+      s.startTime = when;
+      this.atHeard(when, () => this.onSentenceHeard(s));
+    }
+    this.scheduleEnd();
+  }
+
+  /** The sentence starts sounding now: state, mouth source, emotion and gestures of THIS sentence. */
+  onSentenceHeard(s) {
+    const now = performance.now();
+    this.mark('sentence.heard', { seq: s.seq, text: s.text.slice(0, 40) });
+    clearTimeout(this.thinkTimer);
+    if (!this.speakingSince) this.speakingSince = now;
+    if (this.director.state !== 'sitting') this.setState('speaking', `sentence ${s.seq}`);
+    const method = this.speech.mode === 'wlipsync' && !s.lips ? 'rms' : this.speech.mode === 'text' ? 'rms' : this.speech.mode;
+    this.speech.current = { stream: true, start: 0, delay: this.speech.audioDelay, lips: s.lips, method, voice: `${s.engine}-${s.lang}`,
+      energyAt: (t) => this.energyAt(t) };
+    const duration = s.bytes ? s.bytes / 2 / s.rate : Math.max(1, s.text.length / CHARS_PER_SECOND);
+    // Explicit directives from the reply at their position in the sentence; emotions via react().
+    const cues = [];
+    for (const c of s.cues) {
+      if (c.kind === 'emotion') {
+        const id = setTimeout(() => { this.timers.delete(id); this.director.react(c.value, 0.8); this.mark('emotion', { value: c.value, seq: s.seq }); },
+          c.at * duration * 1000);
+        this.timers.add(id);
+      } else if (ACTION_TAG[c.value]) {
+        cues.push({ tag: ACTION_TAG[c.value], at: c.at, source: 'tag' });
+      }
+    }
+    // Without an explicit action the sentence type decides (question -> head tilt, list -> hands...), P2.
+    if (!cues.length) cues.push(...parseCues(s.text).cues.filter((c) => c.source === 'sentence').slice(0, 1));
+    this.director.speak(cues, duration);
+    this.mark('cues', { seq: s.seq, tags: cues.map((c) => `${c.tag}@${c.at.toFixed(2)}`), durationS: +duration.toFixed(2) });
+  }
+
+  energyAt(t) {
+    const tl = this.timeline;
+    let lo = 0;
+    let hi = tl.length - 1;
+    if (hi < 0 || t < tl[0][0]) return 0;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (tl[mid][0] <= t) lo = mid; else hi = mid - 1; }
+    return t - tl[lo][0] < 0.02 ? tl[lo][1] : 0;
+  }
+
+  /** After the last scheduled audio is heard (and nothing new arrives): back to idle. */
+  scheduleEnd() {
+    clearTimeout(this.endTimer);
+    const ms = Math.max(0, (this.nextTime + this.heardOffset - this.ctx.currentTime + IDLE_AFTER) * 1000);
+    this.endTimer = setTimeout(() => {
+      if (this.ctx.currentTime + 0.05 < this.nextTime) return this.scheduleEnd();
+      this.sentences = this.sentences.filter((x) => x.bytes === null || x.received < x.bytes);
+      if (this.sentences.length) return this.scheduleEnd();
+      this.mark('speech.ended');
+      this.speakingSince = null;
+      this.speech.current = null;
+      this.life.setMouth(null, 0);
+      if (this.director.state === 'speaking') this.setState('idle', 'speech ended');
+      // The reply's emotion fades out after a while of silence (a new reply sets its own).
+      const id = setTimeout(() => {
+        this.timers.delete(id);
+        if (!this.speakingSince && this.life.emotion !== 'neutral') { this.director.react('neutral'); this.mark('emotion', { value: 'neutral', why: 'quiet' }); }
+      }, 2500);
+      this.timers.add(id);
+      return undefined;
+    }, ms);
+  }
+
+  /** Stop / barge-in / new question: silence now, cancel everything that was going to happen. */
+  onFlush(m) {
+    const t0 = performance.now();
+    this.gen = m.gen;
+    for (const src of this.sources) { try { src.stop(); } catch { /* not started yet */ } }
+    this.sources = [];
+    this.speech.silenceNow(); // also the tail already inside the lip-lead delay line
+    for (const id of this.timers) clearTimeout(id);
+    this.timers.clear();
+    clearTimeout(this.endTimer);
+    clearTimeout(this.thinkTimer);
+    this.sentences = [];
+    this.nextTime = 0;
+    this.scheduledBytes = 0;
+    this.byteMarks = [];
+    this.timeline = [];
+    this.director.speak([], 0);
+    this.director.gestures.stopAll(); // gestures fade out from where they are (no jump)
+    this.speech.current = null;
+    this.life.setMouth(null, 0); // the mouth closes with its normal damping
+    const wasSpeaking = Boolean(this.speakingSince);
+    this.speakingSince = null;
+    // Idle only if nothing else follows at once (barge-in -> listening, new question -> thinking/speaking).
+    clearTimeout(this.flushIdle);
+    const flushedAt = performance.now();
+    this.flushIdle = setTimeout(() => {
+      const newTurn = (this.turnSince ?? 0) >= flushedAt - 5;
+      if (!newTurn && !this.speakingSince && (this.director.state === 'speaking' || this.director.state === 'thinking')) {
+        this.setState('idle', 'flush');
+      }
+    }, 150);
+    this.mark('flush', { gen: m.gen, wasSpeaking, ms: +(performance.now() - t0).toFixed(1) });
+  }
+
+  /** Tells the core how many bytes have been heard (its playback thread waits for this). */
+  ack() {
+    if (!this.ctx || this.ws.readyState !== 1) return;
+    const now = this.ctx.currentTime;
+    let bytes = 0;
+    while (this.byteMarks.length && this.byteMarks[0][0] <= now) bytes = this.byteMarks.shift()[1];
+    if (bytes > (this.ackedBytes ?? 0) || this.ackGen !== this.gen) {
+      this.ackedBytes = bytes;
+      this.ackGen = this.gen;
+      if (bytes) this.send({ type: 'speech.played', gen: this.gen, bytes });
+    }
+  }
+
+  // ---- microphone: 16 kHz s16le frames of 20 ms to the core (VAD, barge-in and STT stay in the core) ----
+
+  /**
+   * Opens the microphone with the browser's echo cancellation (AIRA's own voice from the speakers is
+   * removed before the core hears it). `source` (tests): an AudioNode to use instead of the microphone.
+   */
+  async startMic({ source = null, mode = 'hands_free' } = {}) {
+    const ctx = this.ctx;
+    if (!this.micNode) {
+      const code = `class Mic16k extends AudioWorkletProcessor {
+        constructor() { super(); this.step = sampleRate / 16000; this.acc = 0; this.n = 0; this.pos = 0; this.out = new Int16Array(320); this.i = 0; }
+        process(inputs) {
+          // No active input (muted source, nothing playing into it) = silence: frames keep coming every
+          // 20 ms, otherwise the core's utterance detector never sees the end of what was said.
+          const ch = inputs[0][0];
+          const len = ch ? ch.length : 128;
+          for (let k = 0; k < len; k++) {
+            this.acc += ch ? ch[k] : 0; this.n++; this.pos++;
+            if (this.pos >= this.step) {   // box filter + decimation (48 kHz -> 16 kHz: 3 samples)
+              this.pos -= this.step;
+              const v = Math.max(-1, Math.min(1, this.acc / this.n));
+              this.acc = 0; this.n = 0;
+              this.out[this.i++] = v * 32767;
+              if (this.i === 320) { this.port.postMessage(this.out.buffer.slice(0)); this.i = 0; }
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('mic-16k', Mic16k);`;
+      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      this.micNode = new AudioWorkletNode(ctx, 'mic-16k');
+      this.micNode.port.onmessage = (e) => {
+        if (this.ws.readyState !== 1) return;
+        const frame = new Uint8Array(641);
+        frame[0] = 2;
+        frame.set(new Uint8Array(e.data), 1);
+        this.ws.send(frame);
+      };
+    }
+    this.micSource?.disconnect();
+    if (source) {
+      this.micSource = source;
+    } else {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      this.micSource = ctx.createMediaStreamSource(stream);
+    }
+    this.micSource.connect(this.micNode);
+    this.send({ type: mode === 'ptt' ? 'ptt.down' : 'mic.start' });
+    this.mark('mic.start', { test: Boolean(source) });
+  }
+
+  stopMic() {
+    this.micSource?.disconnect();
+    this.micSource = null;
+    this.send({ type: 'mic.stop' });
+  }
+}

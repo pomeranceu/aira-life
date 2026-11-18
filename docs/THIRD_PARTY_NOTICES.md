@@ -12,6 +12,8 @@ zůstávají v platnosti. Modely, textury a animace nejsou v gitu; leží v `D:\
 | @pixiv/three-vrm | 3.5.5 | MIT | VRM 1.0: humanoid, výrazy, look-at, spring bones |
 | @pixiv/three-vrm-animation | 3.5.5 | MIT | VRMA soubory (P2: složka vlastních animací) |
 | Electron (OpenJS Foundation) | 45.3.4 | MIT (Chromium a další: `vendor/electron/LICENSES.chromium.html`) | P4: okno postavy; binárka z GitHub releases, SHA-256 ověřené |
+| Java-WebSocket (TooTallNate a přispěvatelé) | 1.6.0 | MIT | P5: WebSocket server jádra; JAR z Maven Central, SHA-1 ověřené |
+| SLF4J API | 2.0.13 | MIT | P5: závislost Java-WebSocket |
 | wlipsync (Noeri Huisman, port uLipSync od hecomi) | 1.3.1 | MIT | P3: synchronizace rtů ze zvuku (AudioWorklet + WASM); český profil je náš vlastní, spočítaný z hlasu AIRY |
 
 ## Převzaté algoritmy a postupy

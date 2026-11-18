@@ -137,16 +137,7 @@ export class SpeechPlayer {
     const lips = this.mode === 'wlipsync' ? await this.lipsFor(engine, lang) : null;
     const src = this.ctx.createBufferSource();
     src.buffer = item.buffer;
-    // The analysis sees the audio at once; what is heard (and recorded) is delayed by audioDelay.
-    if (lips) src.connect(lips);
-    const delay = this.ctx.createDelay(1);
-    delay.delayTime.value = this.audioDelay;
-    src.connect(delay);
-    // ?mute=1 (automated tests): same audio clock and timing, silent output.
-    const gain = this.ctx.createGain();
-    gain.gain.value = new URLSearchParams(location.search).get('mute') === '1' ? 0 : 1;
-    delay.connect(gain).connect(this.ctx.destination);
-    if (this.tap) delay.connect(this.tap); // recording: full volume even when the speakers are muted
+    this.connect(src, lips);
     src.onended = () => {
       // The delayed tail is still audible for audioDelay seconds.
       setTimeout(() => { if (this.current?.src === src) this.finish(); }, this.audioDelay * 1000 + 30);
@@ -156,6 +147,48 @@ export class SpeechPlayer {
     const method = this.mode === 'wlipsync' && !lips ? 'rms' : this.mode;
     this.current = { item, src, start: this.ctx.currentTime, delay: this.audioDelay, lips, method, voice: `${engine}-${lang}` };
     return item;
+  }
+
+  /**
+   * Routes one speech source: straight into the lip analysis, and through the shared output path
+   * (delay by audioDelay -> volume -> speakers, + the recording tap). Used for files and for the
+   * sentences streamed by the core (P5).
+   */
+  connect(src, lips) {
+    // The analysis sees the audio at once; what is heard (and recorded) is delayed by audioDelay.
+    if (lips) src.connect(lips);
+    src.connect(this.output().delay);
+  }
+
+  /**
+   * Stop / barge-in: the sources are stopped by the caller, but up to audioDelay of sound is still inside
+   * the delay line; ramp the output down at once (5 ms) and back up once that tail has passed.
+   */
+  silenceNow() {
+    if (!this.out) return;
+    const g = this.out.gain.gain;
+    const level = g.value || (new URLSearchParams(location.search).get('mute') === '1' ? 0 : 1);
+    const t = this.ctx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(0, t + 0.005);
+    g.setValueAtTime(0, t + this.audioDelay + 0.02);
+    g.linearRampToValueAtTime(level, t + this.audioDelay + 0.04);
+  }
+
+  /** The shared output path, created on first use. */
+  output() {
+    if (!this.out) {
+      const delay = this.ctx.createDelay(1);
+      delay.delayTime.value = this.audioDelay;
+      // ?mute=1 (automated tests): same audio clock and timing, silent output.
+      const gain = this.ctx.createGain();
+      gain.gain.value = new URLSearchParams(location.search).get('mute') === '1' ? 0 : 1;
+      delay.connect(gain).connect(this.ctx.destination);
+      if (this.tap) delay.connect(this.tap); // recording: full volume even when the speakers are muted
+      this.out = { delay, gain };
+    }
+    return this.out;
   }
 
   /** Audio stream of everything spoken from now on (for screen recordings). */
@@ -169,6 +202,7 @@ export class SpeechPlayer {
       silence.offset.value = 0;
       silence.connect(this.tap);
       silence.start();
+      this.out?.delay.connect(this.tap);
       this.ctx.resume();
     }
     return this.tap.stream;
@@ -207,8 +241,10 @@ export class SpeechPlayer {
     }
     // Position in the buffer that is audible right now (P1 methods).
     const t = this.ctx.currentTime - start - delay - (this.ctx.outputLatency || 0) + ENVELOPE_LOOKAHEAD;
-    const f = Math.max(0, Math.min(item.env.length - 1, Math.floor(t / FRAME)));
-    const energy = item.env[f];
+    // A streamed reply (P5) has no whole buffer: its loudness timeline comes with it (graph time).
+    const energy = this.current.energyAt
+      ? this.current.energyAt(t)
+      : item.env[Math.max(0, Math.min(item.env.length - 1, Math.floor(t / FRAME)))];
     const open = Math.min(1, Math.max(0, (energy - 0.06) / 0.7)) ** 0.8;
     if (method === 'rms') {
       this.life.setMouth({ aa: open }, energy);

@@ -663,6 +663,146 @@ async function run(p1) {
         dominantWhenLoud: dominant, expected: EXPECT[name] ?? null,
         correctShare: EXPECT[name] ? +((dominant[EXPECT[name]] ?? 0) / Math.max(1, loud.length)).toFixed(3) : null });
     }
+  } else if (kind === 'p5') {
+    // P5 with AIRA's core: streamed replies, gesture/emotion timing against the heard audio, mouth lag,
+    // Stop, a new question while speaking, barge-in by voice, AIRA's own echo (must not interrupt), and a
+    // live answer from the local model. Optional screen recording (&record=1) for the user.
+    const core = p1.core;
+    if (!core) throw new Error('no core connection (?core=<port>&token=...)');
+    p1.auto(true);
+    p1.look('camera');
+    p1.frame('bust');
+    const ctx = core.ctx;
+    let caption = '';
+    const rec = params.get('record') === '1' ? recorder(p1, (g, W, H) => {
+      const open = ['aa', 'ee', 'ih', 'oh', 'ou'].reduce((s, v) => s + p1.life.mouth.get(v), 0);
+      const gest = p1.gestures.active.filter((x) => !x.release).map((x) => x.entry.id).join(', ') || '-';
+      captionBar(g, W, H, caption, `stav: ${p1.director.state}  gesto: ${gest}  ústa: ${open.toFixed(2)}  ${core.text.slice(-70)}`);
+    }) : null;
+    rec?.start();
+    // Per frame: mouth openness vs. loudness of the audio being heard now (stream timeline).
+    const rows = [];
+    let sampling = true;
+    const sample = () => {
+      if (!sampling) return;
+      const heardGraph = ctx.currentTime - core.heardOffset;
+      rows.push({ t: performance.now(), e: core.energyAt(heardGraph),
+        open: ['aa', 'ee', 'ih', 'oh', 'ou'].reduce((s, v) => s + p1.life.mouth.get(v), 0), state: p1.director.state });
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    const waitFor = async (pred, ms) => { const end = performance.now() + ms; while (performance.now() < end) { if (pred()) return true; await sleep(50); } return false; };
+    const ended = () => core.log.some((x) => x.ev === 'speech.ended' && x.t > core.lastSend);
+    const say = (text) => { core.lastSend = performance.now(); core.say(text); };
+    const only = params.get('steps')?.split(',').map(Number); // e.g. &steps=1,2
+    let stepNo = 0;
+    const step = async (label, fn) => {
+      stepNo += 1;
+      if (only && !only.includes(stepNo)) return;
+      caption = label;
+      core.mark('step', { label });
+      probe.reset();
+      await fn();
+      results.items.push({ step: label, ...probe.summary() });
+    };
+
+    await step('Skript: pozdrav, gesto a emoce v proudu', async () => {
+      say('SCRIPT:[[action:wave]] Ahoj, jsem Aira a moc ráda tě vidím. [[emotion:happy]] Dnes ti můžu pomoct se třemi věcmi: s plánem, s nápady a s připomínkami. Co bys chtěl udělat jako první?');
+      await waitFor(ended, 30000);
+      await sleep(1200);
+    });
+    await step('Skript: výčet a zápor', async () => {
+      say('SCRIPT:Ne, tohle bych radši nedělala. [[action:nod]] Zkusme to jinak: nejdřív si sepíšeme cíle, potom vybereme jeden a nakonec ho rozdělíme na malé kroky. [[emotion:surprised]] To zní jako plán, že ano?');
+      await waitFor(ended, 30000);
+      await sleep(1200);
+    });
+    await step('Stop uprostřed řeči', async () => {
+      say('SCRIPT:Teď ti budu dlouho vyprávět o tom, jak funguje moje paměť, jak si pamatuji tvoje oblíbené věci a proč je pro mě důležité, aby všechno zůstalo jen u tebe v počítači. Je to docela dlouhé povídání, takže mě klidně přeruš.');
+      await waitFor(() => core.log.some((x) => x.ev === 'sentence.heard' && x.t > core.lastSend), 15000);
+      await sleep(2200);
+      core.mark('stop.at');
+      core.stop();
+      await sleep(2500);
+    });
+    await step('Nová otázka během řeči', async () => {
+      say('SCRIPT:Tohle je první odpověď, která bude docela dlouhá, protože chci ukázat, co se stane, když se mezitím zeptáš na něco jiného a já mám okamžitě přestat.');
+      await waitFor(() => core.log.some((x) => x.ev === 'sentence.heard' && x.t > core.lastSend), 15000);
+      await sleep(1800);
+      say('SCRIPT:[[action:nod]] Jasně, nová otázka má přednost. Odpovídám hned.');
+      await waitFor(ended, 30000);
+      await sleep(1000);
+    });
+    // Test microphone: a decoded speech file, optionally mixed with AIRA's own output (simulated echo).
+    const decode = async (name) => ctx.decodeAudioData(await (await fetch(`./speech/${name}.wav`)).arrayBuffer());
+    // The "user" interrupts with a continuous sentence (p2-list starts without a pause).
+    const userVoice = await decode(params.get('userVoice') ?? 'p2-list');
+    const micMix = ctx.createGain();
+    await core.startMic({ source: micMix });
+    // Echo: what is left of AIRA's own voice in the microphone. Default 0.06 (about -24 dB) = what the
+    // browser's echo cancellation typically leaves; &echo=0.25 = no echo cancellation at all.
+    await step(`Ozvěna vlastního hlasu ×${params.get('echo') ?? 0.06} (nesmí přerušit)`, async () => {
+      const echo = ctx.createGain();
+      echo.gain.value = Number(params.get('echo') ?? 0.06);
+      p1.speech.output().delay.connect(echo).connect(micMix); // what the speakers play, leaking into the mic
+      say('SCRIPT:Teď mluvím a můj hlas se trochu vrací do mikrofonu, jako když hraju z reproduktorů. To mě nesmí přerušit, protože to nejsi ty, ale já sama.');
+      await waitFor(ended, 30000);
+      echo.disconnect();
+      await sleep(1000);
+    });
+    await step('Barge-in hlasem během řeči', async () => {
+      say('SCRIPT:Povím ti teď něco delšího o počasí na příští týden, o tom, kdy bude pršet, kdy bude svítit slunce a kdy se vyplatí vzít si deštník, protože to bude docela proměnlivé.');
+      await waitFor(() => core.log.some((x) => x.ev === 'sentence.heard' && x.t > core.lastSend), 15000);
+      await sleep(1500);
+      core.mark('user.voice.start');
+      const src = ctx.createBufferSource();
+      src.buffer = userVoice;
+      src.connect(micMix);
+      src.start();
+      // The core transcribes it and the local model answers (live).
+      await waitFor(() => core.log.some((x) => x.ev === 'transcript' && x.t > core.lastSend), 20000);
+      core.lastSend = performance.now();
+      await waitFor(ended, 60000);
+      await sleep(1000);
+    });
+    core.stopMic();
+    await step('Živá odpověď modelu', async () => {
+      say(params.get('ask') ?? 'Ahoj Airo! Zamávej mi a ve dvou krátkých větách mi řekni, co dnes umíš. Na konci se mě na něco zeptej.');
+      await waitFor(ended, 90000);
+      await sleep(1500);
+    });
+    sampling = false;
+    if (rec) {
+      const blob = await rec.stop();
+      results.videoMB = +(blob.size / 1e6).toFixed(1);
+      await upload('p5-demo.webm', blob);
+    }
+    // Mouth lag against the streamed audio (Pearson, -150..+250 ms; positive = mouth late).
+    const lagOf = (from, to) => {
+      const part = rows.filter((r) => r.t >= from && r.t <= to);
+      const at = (t) => { // loudness of the frame closest to time t (binary search; rows are in time order)
+        let lo = 0;
+        let hi = part.length - 1;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (part[mid].t < t) lo = mid + 1; else hi = mid; }
+        return part[lo].e;
+      };
+      let best = { lag: 0, r: -2 };
+      for (let lag = -150; lag <= 250; lag += 10) {
+        const xs = part.map((r) => r.open);
+        const ys = part.map((r) => at(r.t - lag));
+        const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+        const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+        let sxy = 0; let sxx = 0; let syy = 0;
+        for (let i = 0; i < xs.length; i += 1) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
+        const r = sxy / Math.sqrt(sxx * syy || 1);
+        if (r > best.r) best = { lag, r: +r.toFixed(3) };
+      }
+      return best;
+    };
+    const steps = core.log.filter((x) => x.ev === 'step');
+    results.mouth = steps.map((s, i) => ({ step: s.label, ...lagOf(s.t, steps[i + 1]?.t ?? performance.now()) }));
+    results.coreLog = core.log;
+    results.directorLog = p1.director.log.filter((x) => x.run || x.clip);
+    results.states = rows.reduce((acc, r) => { if (!acc.length || acc.at(-1).state !== r.state) acc.push({ t: +r.t.toFixed(0), state: r.state }); return acc; }, []);
   } else if (kind === 'interrupt') {
     // Gestures interrupting each other, body one-shots and state changes in the middle of gestures.
     p1.auto(false);
