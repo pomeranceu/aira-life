@@ -160,12 +160,9 @@ public final class AvatarBridge {
             return "- Tvoje tělo teď není na obrazovce (okno je zavřené), takže se teď hýbat nemůžeš. Když tě o pohyb někdo požádá, "
                     + "řekni to.";
         }
-        StringBuilder out = new StringBuilder("- Teď ").append(switch (posture) {
-            case "sitting" -> "sedíš";
-            case "relaxed" -> "stojíš uvolněně s rukou v bok";
-            default -> "stojíš";
-        }).append(running.isEmpty() ? "." : " a právě děláš: " + running + ".");
-        out.append("\n- Pohyby, které umíš (nástroj avatar_action): ");
+        // Only what does not change from turn to turn: the model server keeps the processed prompt prefix, so a
+        // changing line here (the posture) made it reprocess everything after it. The state is in stateText().
+        StringBuilder out = new StringBuilder("- Pohyby, které umíš (nástroj avatar_action): ");
         for (Action a : actions) out.append(a.id()).append(" (").append(a.description()).append("), ");
         out.setLength(out.length() - 2);
         out.append(".\n- Když sedíš a máš tančit, nejdřív se sama postavíš; nic dalšího k tomu nepotřebuješ.");
@@ -174,6 +171,17 @@ public final class AvatarBridge {
         out.append("\n- Výrazy: ");
         for (String e : emotions) out.append("[[emotion:").append(e).append("]] ");
         return out.toString().trim();
+    }
+
+    /** Where the body is and what it does now, for the end of the prompt ("" when the window is closed). */
+    public String stateText() {
+        if (!connected) return "";
+        String where = switch (posture) {
+            case "sitting" -> "sedíš";
+            case "relaxed" -> "stojíš uvolněně s rukou v bok";
+            default -> "stojíš";
+        };
+        return "Teď " + where + (running.isEmpty() ? "." : " a právě děláš: " + running + ".");
     }
 
     /**

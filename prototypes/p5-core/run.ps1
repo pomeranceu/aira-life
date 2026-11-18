@@ -2,8 +2,9 @@
 # starts it. Needs JDK 21; no Maven. The token must be given (the character window gets the same one).
 #   powershell -ExecutionPolicy Bypass -File run.ps1 -Token <16+ chars> [-Port 5280] [-BuildOnly]
 #   powershell -ExecutionPolicy Bypass -File run.ps1 -Check     (self-check of the cue tracking, no services)
+#   powershell -ExecutionPolicy Bypass -File run.ps1 -Persona   (10-turn personality/Czech/speed check, live model)
 #   -SpeakingGate 3   (VAD threshold factor while AIRA speaks; 1.5 default with the window's echo cancellation)
-param([string]$Token = $env:AIRA_CORE_TOKEN, [int]$Port = 5280, [switch]$BuildOnly, [switch]$Check, [double]$SpeakingGate = 1.5)
+param([string]$Token = $env:AIRA_CORE_TOKEN, [int]$Port = 5280, [switch]$BuildOnly, [switch]$Check, [switch]$Persona, [double]$SpeakingGate = 1.5)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $aira = 'D:\AI\AIRA-Desktop-v0.8.3\target\classes'
@@ -22,6 +23,14 @@ $src = Get-ChildItem (Join-Path $here 'src') -Recurse -Filter *.java | ForEach-O
 & javac --release 21 -encoding UTF-8 -d $out -cp $cp @src
 if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
 if ($BuildOnly) { return }
+# Extra core options for tests, e.g. $env:AIRA_P5_JAVA_OPTS = '-Daira.p5.verifySpeech=true'
+$extra = @(if ($env:AIRA_P5_JAVA_OPTS) { $env:AIRA_P5_JAVA_OPTS -split '\s+' })
+if ($Persona) {
+    # Personality / Czech / speed check with the live model and web tools (no browser, no voice).
+    Push-Location $here
+    try { & java '-Dfile.encoding=UTF-8' "-Daira.p5.prompt=$here\prompts\aira-system.cs.txt" @extra -cp "$out;$cp" cz.aira.next.p5.PersonaCheck } finally { Pop-Location }
+    return
+}
 if ($Check) {
     & java -ea '-Dfile.encoding=UTF-8' -cp "$out;$cp" cz.aira.next.p5.CueTrackerCheck
     if ($LASTEXITCODE -ne 0) { throw 'CueTrackerCheck failed' }
@@ -32,6 +41,4 @@ if ($Check) {
 }
 if (-not $Token -or $Token.Length -lt 16) { throw 'Token (min. 16 znaků) chybí: -Token nebo AIRA_CORE_TOKEN' }
 $env:AIRA_CORE_TOKEN = $Token
-# Extra core options for tests, e.g. $env:AIRA_P5_JAVA_OPTS = '-Daira.p5.verifySpeech=true'
-$extra = @(if ($env:AIRA_P5_JAVA_OPTS) { $env:AIRA_P5_JAVA_OPTS -split '\s+' })
 & java '-Dfile.encoding=UTF-8' "-Daira.p5.speakingGate=$SpeakingGate" "-Daira.p5.prompt=$here\prompts\aira-system.cs.txt" @extra -cp "$out;$cp" cz.aira.next.p5.CoreGateway "--port=$Port"

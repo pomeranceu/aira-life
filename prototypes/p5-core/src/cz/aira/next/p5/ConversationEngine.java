@@ -70,8 +70,8 @@ public final class ConversationEngine implements AutoCloseable {
     private static final long FRAGMENT_LISTENING_WAIT_MS = 8000;
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private static final Pattern DIRECTIVE = Pattern.compile("\\[\\[\\s*([a-zA-Z_]+)\\s*:\\s*([a-zA-Z_-]{1,30})\\s*\\]\\]");
-    /** auto (default): think only for requests that look like an action/tool request; on; off. */
-    static final String THINK_MODE = System.getProperty("aira.p5.think", "auto");
+    /** off (default; AIRA's ai.ollama.think setting decides); tools = think for tool/open requests; on. */
+    static final String THINK_MODE = System.getProperty("aira.p5.think", "off");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("EEEE d. MMMM yyyy, H:mm", Locale.of("cs"));
 
     /** One exchange: the user's message and AIRA's reply, with everything needed for history and the log. */
@@ -89,6 +89,7 @@ public final class ConversationEngine implements AutoCloseable {
         final List<String> parts = new ArrayList<>();                      // pieces handed to speech, in order
         final Map<Long, List<String>> audioMissing = new LinkedHashMap<>(); // audio check: words not in the audio
         String droppedGreeting = "";
+        String droppedQuestion = "";
         final List<String> bodyNotes = new ArrayList<>(); // what the body is doing because the user commanded it
         int ownMoves;                                      // movements she started on her own in this reply
         Map<String, Object> coverage;
@@ -100,6 +101,7 @@ public final class ConversationEngine implements AutoCloseable {
         boolean generationDone;
         boolean interrupted;
         boolean thinking;
+        boolean searched;                                  // web_search ran in this turn
         final Set<String> actionsDone = java.util.concurrent.ConcurrentHashMap.newKeySet(); // movements carried out this turn
         StringBuilder greetGuard; // non-null while an unwanted opening greeting may still be cut
         String status = "generating";
@@ -346,6 +348,7 @@ public final class ConversationEngine implements AutoCloseable {
             c.put("notHeard", notHeard);
             c.put("audioMissing", new LinkedHashMap<>(turn.audioMissing));
             c.put("droppedGreeting", turn.droppedGreeting);
+            c.put("droppedQuestion", turn.droppedQuestion);
             c.put("interrupted", turn.interrupted);
             // After a stop/interruption the rest is intentionally unspoken (recorded above, word by word).
             boolean lost = !cut && (!notSent.isEmpty() || !notSynthesized.isEmpty() || !notHeard.isEmpty());
@@ -453,7 +456,11 @@ public final class ConversationEngine implements AutoCloseable {
             boolean thinkFirst = !tools.isEmpty() && switch (THINK_MODE) {
                 case "on" -> true;
                 case "off" -> false;
-                default -> config.getBoolean(Keys.OLLAMA_THINK) || Utterances.needsTools(turn.userText);
+                case "tools" -> Utterances.needsTools(turn.userText); // the previous default
+                // Default: think only for a plain request for a tool (search, current facts, files, a page). Without it
+                // the model wrote "[[web_search]]" as text instead of calling the tool; thinking everywhere cost 1-4 s
+                // before the first word in every turn (persona check 2026-11-18: mean first token 2.5 s -> 0.2 s).
+                default -> config.getBoolean(Keys.OLLAMA_THINK) || Utterances.asksForTool(turn.userText);
             };
             turn.thinking = thinkFirst;
             int promiseRetries = 0;
@@ -468,7 +475,8 @@ public final class ConversationEngine implements AutoCloseable {
                 long roundStart = (System.nanoTime() - turn.started) / 1_000_000;
                 // A request for a tool: the first answer is held until it is clear whether the model called the tool,
                 // so a promise without the action ("tvořím ti seznam") is never spoken (see below).
-                StringBuilder held = round == 0 && thinkFirst && promiseRetries == 0 ? new StringBuilder() : null;
+                StringBuilder held = round == 0 && promiseRetries == 0 && (thinkFirst || Utterances.asksForTool(turn.userText))
+                        ? new StringBuilder() : null;
                 ChatResult result = provider.streamChat(request, delta -> {
                     if (delta.text().isEmpty() || turn.token.isCancelled()) return;
                     raw.append(delta.text());
@@ -485,7 +493,7 @@ public final class ConversationEngine implements AutoCloseable {
                 if (turn.firstTokenMs < 0 && result.firstTokenMillis() >= 0) turn.firstTokenMs = roundStart + result.firstTokenMillis();
                 List<ToolCallRequest> calls = result.toolCalls();
                 if (calls.isEmpty() && !lastRound && !tools.isEmpty()) {
-                    calls = pseudoToolCalls(raw);
+                    calls = pseudoToolCalls(raw, turn.userText);
                     if (!calls.isEmpty()) trace.log("pseudo.tool.call", "turnId", turn.id, "calls", calls.stream().map(c -> c.name() + " " + c.arguments()).toList());
                 }
                 if (calls.isEmpty() && round == 0 && thinkFirst && !emptyThinkingRetried && !turn.token.isCancelled()
@@ -498,17 +506,32 @@ public final class ConversationEngine implements AutoCloseable {
                     round = -1;
                     continue;
                 }
+                // She said she is searching ("Hledám to teď.") or the user plainly asked for a search, the model did
+                // not call the tool even after the retry: the core searches, so what she said is true, and she
+                // answers from the results in the next round. (qwen3.5:9b without thinking did this in 2 of 10 turns.)
+                if (calls.isEmpty() && !lastRound && !tools.isEmpty() && !turn.searched && !turn.token.isCancelled()
+                        && (held == null || promiseRetries > 0)) {
+                    String said = held != null ? held.toString() : parser.visibleText();
+                    boolean promised = SEARCH_PROMISE.matcher(said).find();
+                    if (promised || (promiseRetries > 0 && Utterances.asksForSearch(turn.userText))) {
+                        String query = searchQuery(said, turn.userText);
+                        calls = List.of(new ToolCallRequest("web_search", JSON.createObjectNode().put("query", query)));
+                        trace.log("search.kept", "turnId", turn.id, "said", said, "query", query, "promised", promised);
+                        LOG.info("turn=" + turn.id + " hledání provedeno jádrem: " + query);
+                    }
+                }
                 if (held != null && !turn.token.isCancelled()) {
                     // No tool call although the user plainly asked for one, or a promise of an action that did not happen.
                     if (calls.isEmpty() && !lastRound && (Utterances.asksForTool(turn.userText) || PROMISE.matcher(held).find())) {
+                        // (the first time: the model is asked to call the tool itself; see search.kept above)
                         // "Dobrá, tvořím ti nákupní seznam!" and no tool call: not said; the model is asked to act.
                         promiseRetries++;
                         trace.log("promise.withheld", "turnId", turn.id, "text", held.toString());
                         LOG.info("turn=" + turn.id + " slib bez nástroje zadržen: " + Redactor.preview(held.toString(), 80));
                         messages.add(ChatMessage.assistant(held.toString()));
-                        messages.add(ChatMessage.user("(Pokyn aplikace, ne zpráva uživatele: nezavolala jsi žádný nástroj, takže se nic "
-                                + "nestalo a nic jsi nezjistila. Zavolej teď správný nástroj (web_search, web_read nebo nástroj pro soubory). "
-                                + "Pokud žádný nepasuje, řekni to pravdivě.)"));
+                        messages.add(ChatMessage.user("(Pokyn aplikace, uživatel ho nevidí: nejdřív zavolej správný nástroj (web_search, "
+                                + "web_read nebo nástroj pro soubory) a odpověz až podle výsledku. O tomto pokynu nemluv a neomlouvej se. "
+                                + "Pokud žádný nástroj nepasuje, odpověz normálně.)"));
                         continue;
                     }
                     emit(turn, held.toString(), segmenter, sink, speak);
@@ -535,7 +558,11 @@ public final class ConversationEngine implements AutoCloseable {
             }
             if (speak && !turn.token.isCancelled()) {
                 String rest = segmenter.flush();
-                if (!rest.isEmpty()) speakParts(turn, rest, sink);
+                // The model ended almost every reply with a filler question ("A co ty?", "Máš chuť na něco dalšího?",
+                // 6-9 of 10 in the persona check) despite the prompt. The final one is left out when the reply already
+                // said something; it is logged and removed from the text as well.
+                String kept = dropFillerQuestion(turn, rest);
+                if (!kept.isEmpty()) speakParts(turn, kept, sink);
             }
             if (speak) sink.endTurn(turn.id);
             if (!turn.token.isCancelled() && turn.text.toString().isBlank()) {
@@ -584,6 +611,35 @@ public final class ConversationEngine implements AutoCloseable {
         if (speak && !turn.token.isCancelled()) for (String sentence : segmenter.feed(visible)) speakParts(turn, sentence, sink);
     }
 
+    // A question at the end that asks for nothing specific: "A co ty?", "Máš chuť na něco dalšího?", "Co bys chtěl vědět?"
+    // (?U): \b and \w must treat Czech letters as letters ("zajímá?" ends in a letter).
+    static final Pattern FILLER_QUESTION = Pattern.compile("(?iuU)^(?:a\\s+)?(?:"
+            + "(?:co|jak)\\s+ty\\??|ty\\s+(?:jak|co)\\??"
+            + "|co\\s+ty\\s+na\\s+to\\??"
+            + "|(?:máš|chceš|potřebuješ)\\s+(?:ještě\\s+)?(?:chuť\\s+|zájem\\s+)?(?:na\\s+)?(?:něco|nějak\\w*|další\\w*)\\b[^?]*\\?"
+            + "|co\\s+(?:bys|by\\s+sis)\\s+(?:chtěl|chtěla|rád|ráda|ještě)\\b[^?]*\\?"
+            + "|(?:a\\s+)?co\\s+(?:tě|tebe)\\s+(?:na\\s+mně\\s+)?(?:zajímá|baví|napadá)\\b[^?]*\\?"
+            + "|co\\s+(?:dalšího|ještě|teď)\\b[^?]*\\?"
+            + "|co\\s+(?:si\\s+)?(?:o\\s+\\w+\\s+)?myslíš\\??"
+            + "|co\\s+(?:chceš|bys\\s+chtěl\\w*)\\s+(?:vědět|dělat|slyšet|probrat)\\b[^?]*\\?"
+            + "|co\\s+ty\\b[^?]{0,30}\\?"
+            + "|[^?]{1,60},\\s*(?:co|ne|že|jo)\\?"
+            + "|(?:máš|mám)\\s+(?:na\\s+)?(?:něco|ještě)\\s+[^?]*\\?"
+            + ")\\s*$");
+
+    /** Returns the text to speak; a final filler question after a real answer is dropped (and logged). */
+    private String dropFillerQuestion(Turn turn, String tail) {
+        if (tail.isEmpty() || turn.parts.isEmpty()) return tail;
+        List<String> sentences = SpeechChunker.sentences(tail);
+        String last = sentences.get(sentences.size() - 1);
+        if (!FILLER_QUESTION.matcher(last).matches()) return tail;
+        int at = turn.text.lastIndexOf(last);
+        if (at >= 0) turn.text.delete(at, at + last.length());
+        turn.droppedQuestion = last;
+        trace.log("filler.question", "turnId", turn.id, "text", last);
+        return tail.substring(0, tail.length() - last.length()).strip();
+    }
+
     private static String releaseGuard(Turn turn) {
         String text = turn.greetGuard.toString();
         turn.greetGuard = null;
@@ -596,6 +652,21 @@ public final class ConversationEngine implements AutoCloseable {
     }
 
     // A tool call the model wrote as text ("[[web_search query="…"]]", "[[avatar_action: dance]]") instead of calling it.
+    static final Pattern SEARCH_PROMISE = Pattern.compile("(?iu)\\b(hledám|vyhledám|vyhledávám|podívám se|dohledám|zjistím|zjišťuju|zjišťuji|najdu)\\b");
+
+    /** What to search for: what she said she is looking for ("Hledám něco divného v přírodě."), else the user's words. */
+    static String searchQuery(String said, String userText) {
+        for (String sentence : SpeechChunker.sentences(said)) {
+            Matcher m = SEARCH_PROMISE.matcher(sentence);
+            if (!m.find()) continue;
+            String after = sentence.substring(m.end()).replaceAll("(?iu)^\\s*(to|ti|ted|teď|ještě|právě|pro tebe|na internetu|na to)\\b", "")
+                    .replaceAll("[.!?…\\[\\]]", "").trim();
+            if (after.split("\\s+").length >= 3) return after;
+        }
+        String rest = PSEUDO_TOOL.matcher(said).replaceAll(" ").replaceAll(SEARCH_PROMISE.pattern() + ".*", "").replaceAll("[.!?…]", " ").trim();
+        return rest.split("\\s+").length >= 4 && rest.length() < 120 ? rest : userText.trim();
+    }
+
     // "I am doing it" without a tool call: words that may not be said unless the tool really ran.
     static final Pattern PROMISE = Pattern.compile("(?iu)\\b(tvořím|vytvořím|vytvářím|zapíšu|zapisuju|zapisuji|uložím|ukládám|hledám|"
             + "vyhledám|vyhledávám|podívám se|dívám se na to|zjistím|zjišťuju|zjišťuji|najdu|přečtu|otevřu|načtu|připravím ti soubor)\\b");
@@ -603,7 +674,10 @@ public final class ConversationEngine implements AutoCloseable {
     private static final Pattern PSEUDO_ARG = Pattern.compile("(query|url|action)\\s*[=:]\\s*\"?([^\"\\]]+)\"?");
 
     /** Tool calls written as text in this round's raw reply, as real calls (empty when none). */
-    static List<ToolCallRequest> pseudoToolCalls(CharSequence raw) {
+    static List<ToolCallRequest> pseudoToolCalls(CharSequence raw) { return pseudoToolCalls(raw, ""); }
+
+    /** As above; a tag without arguments ("[[web_search]] počasí v Brně") takes the text after it, else {@code userText}. */
+    static List<ToolCallRequest> pseudoToolCalls(CharSequence raw, String userText) {
         List<ToolCallRequest> out = new ArrayList<>();
         Matcher m = PSEUDO_TOOL.matcher(raw);
         while (m.find()) {
@@ -611,13 +685,22 @@ public final class ConversationEngine implements AutoCloseable {
             String body = m.group().substring(2, m.group().length() - 2);
             Matcher a = PSEUDO_ARG.matcher(body);
             String key = name.equals("web_search") ? "query" : name.equals("web_read") ? "url" : "action";
-            String value = a.find() ? a.group(2).trim() : body.replaceFirst("^\\s*" + name + "\\s*[:=]?", "").trim();
+            String value = a.find() ? a.group(2).trim() : body.replaceFirst("^\\s*" + name + "\\s*[:=(]?", "").replaceAll("[)\"]", "").trim();
+            if (value.isEmpty() && name.equals("web_search")) {
+                String after = raw.toString().substring(m.end()).replaceAll("\\[\\[[^\\]]*\\]\\]", " ").replaceAll("[.!?].*$", "").trim();
+                value = after.length() >= 3 ? after : userText.trim();
+            }
             if (!value.isEmpty() && !name.equals("avatar_action")) out.add(new ToolCallRequest(name, JSON.createObjectNode().put(key, value)));
         }
         return out;
     }
 
     private void speakParts(Turn turn, String sentence, SpeechSink sink) {
+        String feminine = Feminine.fix(sentence);
+        if (!feminine.equals(sentence)) {
+            trace.log("feminine.fix", "turnId", turn.id, "from", sentence, "to", feminine);
+            sentence = feminine;
+        }
         if (PSEUDO_TOOL.matcher(sentence).find()) {
             // Not words for the listener: carried out as a real tool call after this round (or as a movement tag).
             trace.log("pseudo.tool", "turnId", turn.id, "text", sentence);
@@ -749,6 +832,7 @@ public final class ConversationEngine implements AutoCloseable {
             e.put("seconds", r.seconds());
             turn.avatarEvents.add(e);
         } else {
+            if ("web_search".equals(call.name())) turn.searched = true;
             ToolCallResult r = broker.execute(call, turn.token);
             ok = r.success();
             content = r.content();
@@ -771,6 +855,11 @@ public final class ConversationEngine implements AutoCloseable {
 
     private void finish(Turn turn) {
         turn.totalMs = (System.nanoTime() - turn.started) / 1_000_000;
+        String feminine = Feminine.fix(turn.text.toString());
+        if (!feminine.contentEquals(turn.text)) { // history and the chat get the same forms as the speech
+            turn.text.setLength(0);
+            turn.text.append(feminine);
+        }
         boolean cancelled;
         synchronized (lock) {
             turn.generationDone = true;
@@ -831,7 +920,10 @@ public final class ConversationEngine implements AutoCloseable {
     /** Template + body capabilities + the current situation and one-shot notes. Caller holds the lock. */
     private String systemPrompt(Turn turn, boolean toolsUsable) {
         StringBuilder out = new StringBuilder(promptTemplate.replace("{AVATAR_CAPABILITIES}", avatar.promptText()));
+        // Everything that changes from turn to turn comes after the fixed template (the model server reuses the prefix).
         out.append("\n\nAktuální situace\n- Teď je ").append(LocalDateTime.now().format(DATE)).append('.');
+        String body = avatar.stateText();
+        if (!body.isEmpty()) out.append("\n- ").append(body);
         boolean greeted = history.stream().anyMatch(m -> m.role() == cz.aira.ai.api.AiTypes.Role.ASSISTANT);
         out.append(greeted ? "\n- Rozhovor už běží a pozdravili jste se. Nezdrav znovu."
                 : "\n- Rozhovor právě začíná. Pozdrav jen tehdy, když tě uživatel pozdravil.");
@@ -844,6 +936,30 @@ public final class ConversationEngine implements AutoCloseable {
         for (String note : avatar.takeNotes()) out.append("\n- ").append(note);
         for (String note : turn.bodyNotes) out.append("\n- ").append(note);
         return out.toString();
+    }
+
+    /**
+     * Lets the model server process the fixed part of the prompt (template + body + tools) before the first real
+     * turn: the first reply took 6.1 s to its first token with only the model loaded, 0.1-0.4 s once the prompt
+     * was known. Runs on the conversation thread, stops at the first token.
+     */
+    public void warmUp() {
+        worker.execute(() -> {
+            long t0 = System.nanoTime();
+            CancellationToken token = new CancellationToken();
+            try {
+                List<ToolSpec> tools = new ArrayList<>(broker.specs());
+                if (avatar.available()) tools.add(0, avatar.toolSpec());
+                if (!tools.isEmpty() && !provider.supportsTools(model())) tools = List.of();
+                String prefix = promptTemplate.replace("{AVATAR_CAPABILITIES}", avatar.promptText());
+                provider.streamChat(new ChatRequest(model(), List.of(ChatMessage.system(prefix), ChatMessage.user("Ahoj")), tools,
+                        config.getDouble(Keys.AI_TEMPERATURE, 0, 2), config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false),
+                        delta -> token.cancel(), token);
+                LOG.info("Prompt připraven v modelu za " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+            } catch (Exception e) {
+                LOG.warning("Předběžné načtení promptu selhalo: " + e.getMessage());
+            }
+        });
     }
 
     // ---- for tests -----------------------------------------------------------------------------------

@@ -103,6 +103,7 @@ public final class WebTools {
                             results = duckDuckGo(query);
                         } catch (IOException e) {
                             last = e;
+                            if (String.valueOf(e.getMessage()).contains("403")) break; // blocked, not throttled: no retry
                         }
                     }
 

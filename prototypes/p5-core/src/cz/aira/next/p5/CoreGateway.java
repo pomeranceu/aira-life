@@ -102,6 +102,9 @@ public final class CoreGateway extends WebSocketServer {
         config.set(Keys.VAD_SILENCE_MS, System.getProperty("aira.p5.vadSilenceMs", "1100"));
         // Qwen voice is English (P3 decision); "auto" let the server guess the language per sentence.
         if ("auto".equals(config.get(Keys.TTS_LANGUAGE))) config.set(Keys.TTS_LANGUAGE, "english");
+        // 0.5 instead of AIRA's 0.7: fewer slips (7 x 8 = 64 twice in three runs at 0.7) and fewer filler questions
+        // (persona check 2026-11-18: ending with a question 1/10 at 0.5, 4-9/10 at 0.7). -Daira.p5.temperature overrides.
+        config.set(Keys.AI_TEMPERATURE, System.getProperty("aira.p5.temperature", "0.5"));
 
         MemoryService memory = new MemoryService(Database.openInMemory(), config, bus);
         ApprovalService approvalService = new ApprovalService();
@@ -158,7 +161,7 @@ public final class CoreGateway extends WebSocketServer {
         }, speakingGate(new EnergyVad(() -> config.getDouble(Keys.VAD_SENSITIVITY, 0, 1))), stt, speech,
                 engine::onTranscript, engine::interrupt);
         forwardEvents();
-        warmUp(ollama);
+        engine.warmUp();
     }
 
     private final java.util.concurrent.ExecutorService verifyWorker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -193,22 +196,6 @@ public final class CoreGateway extends WebSocketServer {
                 engine.onVerified(seq, missing, heard);
             } catch (Exception e) {
                 trace.log("tts.verify", "seq", seq, "error", e.toString());
-            }
-        });
-    }
-
-    /** Loads the chat model into memory now: the first reply took 9 s with a cold model (live test). */
-    private void warmUp(OllamaProvider ollama) {
-        Thread.ofVirtual().name("aira-warmup").start(() -> {
-            long t0 = System.nanoTime();
-            cz.aira.core.cancellation.CancellationToken token = new cz.aira.core.cancellation.CancellationToken();
-            try {
-                ollama.streamChat(new cz.aira.ai.api.AiTypes.ChatRequest(config.get(Keys.OLLAMA_MODEL),
-                        java.util.List.of(cz.aira.ai.api.AiTypes.ChatMessage.user("Ahoj")), java.util.List.of(), 0, 0, false),
-                        delta -> token.cancel(), token);
-                LOG.info("Model připraven za " + (System.nanoTime() - t0) / 1_000_000 + " ms");
-            } catch (Exception e) {
-                LOG.warning("Model se nepodařilo předem načíst: " + e.getMessage());
             }
         });
     }
@@ -337,6 +324,7 @@ public final class CoreGateway extends WebSocketServer {
                 }
                 case "avatar.capabilities" -> {
                     avatar.capabilities(m);
+                    engine.warmUp(); // the body is part of the fixed prompt: let the model process it now
                     LOG.info("Tělo: " + avatar.promptText().replace('\n', ' '));
                 }
                 case "avatar.result" -> avatar.result(m);

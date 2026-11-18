@@ -83,6 +83,12 @@ public final class Utterances {
             "\\b(najdi|vyhledej|hledej|dohledej|zjisti|aktualn\\w*|zprav[ay]|novink\\w*|pocasi|prset|predpoved\\w*|kurz|kolik\\w*( \\w+){0,3} stoj\\w*"
             + "|cen[ay] |http|www|stranku|webu)|\\b(vytvor|zapis|uloz|precti|otevri|najdi)\\w*\\b.*\\b(soubor\\w*|slozk\\w*)");
 
+    /** A plain request to search (not a file operation): "najdi mi…", "jaké bude počasí", "kolik to stojí". */
+    public static boolean asksForSearch(String text) {
+        String n = normalize(text);
+        return TOOL_REQUEST.matcher(n).find() && !n.matches(".*\\b(soubor|slozk)\\w*.*") && !n.matches(".*\\b(http|www)\\b.*");
+    }
+
     /** True when the message plainly asks for a tool, so an answer without any tool call is not accepted at once. */
     public static boolean asksForTool(String text) {
         return TOOL_REQUEST.matcher(normalize(text)).find();

@@ -94,6 +94,18 @@ public final class EngineCheck {
         check(ConversationEngine.pseudoToolCalls("Jasně, podívám se! [[web_search query=\"zajímavé fakta o vesmíru\"]]").toString()
                 .contains("zajímavé fakta o vesmíru"), "nástroj napsaný jako text se provede: "
                 + ConversationEngine.pseudoToolCalls("Jasně! [[web_search query=\"zajímavé fakta o vesmíru\"]]"));
+        check(ConversationEngine.pseudoToolCalls("Pojďme to najít. [[web_search]] počasí v Brně zítra.", "Jaké bude počasí?").toString().contains("počasí v Brně zítra")
+                && ConversationEngine.pseudoToolCalls("Hledám. [[web_search]]", "Jaké bude zítra počasí v Brně?").toString().contains("zítra počasí v Brně"),
+                "zápis nástroje bez dotazu: " + ConversationEngine.pseudoToolCalls("Hledám. [[web_search]]", "Jaké bude zítra počasí v Brně?"));
+        check(ConversationEngine.searchQuery("Jojo, to je nápad. Hledám něco divného v přírodě nebo vesmíru.", "Najdi mi něco zajímavého.")
+                .equals("něco divného v přírodě nebo vesmíru") && ConversationEngine.searchQuery("Hledám to teď.", "Jaké bude počasí v Brně?")
+                .equals("Jaké bude počasí v Brně?"), "dotaz pro hledání, které slíbila: "
+                + ConversationEngine.searchQuery("Jojo, to je nápad. Hledám něco divného v přírodě nebo vesmíru.", "x"));
+        check(java.util.stream.Stream.of("A co ty?", "Ty jak?", "Máš chuť na něco dalšího?", "Co bys rád/a věděl/a?", "A co tě na mně zajímá?",
+                "Co dalšího?", "Máš na něco dalšího chuť?", "Co si o tom myslíš?", "Co ty, co jsi dělal?", "Co chceš vědět?",
+                "Takové jednoduché počty, co?").allMatch(q -> ConversationEngine.FILLER_QUESTION.matcher(q).matches())
+                && java.util.stream.Stream.of("Mám ti to najít?", "Jak se jmenuje tvůj pes?", "Chceš, abych zatančila rumbu, nebo uprock?",
+                "Myslíš to vážně?").noneMatch(q -> ConversationEngine.FILLER_QUESTION.matcher(q).matches()), "vatová otázka na konci se pozná");
         check(SpeechTrace.words("Jasně! [[web_search query=\"vesmír\"]]").equals(List.of("jasně")), "zápis nástroje se nepočítá do slov");
         check(ConversationEngine.dropGreeting("Ahoj! Historie Prahy je dlouhá.").equals("Historie Prahy je dlouhá.")
                 && ConversationEngine.dropGreeting("Ahoj znovu, tak co dál?").equals("Tak co dál?")
@@ -136,6 +148,11 @@ public final class EngineCheck {
                 && Utterances.asksForTool("Jaké jsou dnes hlavní zprávy v Česku?") && !Utterances.asksForTool("Řekni mi něco zajímavého.")
                 && !Utterances.asksForTool("Zatanči mi."), "jasná žádost o nástroj");
         check(TtsText.forCzechVoice("Hahahaha, to je dobré.").equals("haha, to je dobré."), "dlouhý smích zkrácen: " + TtsText.forCzechVoice("Hahahaha, to je dobré."));
+        check(Feminine.fix("Řekl jsem to.").equals("Řekla jsem to.") && Feminine.fix("Mluvil jsem s ním. Našel jsem to. Rád bych šel ven, byl bych sám. Jsem to udělal včera.")
+                .equals("Mluvila jsem s ním. Našla jsem to. Ráda bych šla ven, byla bych sama. Jsem to udělala včera."),
+                "ženský rod: " + Feminine.fix("Mluvil jsem s ním. Našel jsem to. Rád bych šel ven, byl bych sám. Jsem to udělal včera."));
+        check(Feminine.fix("Co bys rád věděl? Byl jsi tam? Petr je rád. Můj cíl jsem splnila. Udělala jsem to.")
+                .equals("Co bys rád věděl? Byl jsi tam? Petr je rád. Můj cíl jsem splnila. Udělala jsem to."), "druhá a třetí osoba beze změny");
         check(TtsText.words(1_000_001).equals("jeden milion jedna") && TtsText.words(2_000).equals("dva tisíce") && TtsText.words(21).equals("dvacet jedna"),
                 "číslovky");
         check(SpeechTrace.missing("Stojí to 250 korun.", "Stojí to dvě stě padesát korun.").isEmpty()
