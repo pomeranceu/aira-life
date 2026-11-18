@@ -153,6 +153,42 @@ public final class EngineCheck {
                 "ženský rod: " + Feminine.fix("Mluvil jsem s ním. Našel jsem to. Rád bych šel ven, byl bych sám. Jsem to udělal včera."));
         check(Feminine.fix("Co bys rád věděl? Byl jsi tam? Petr je rád. Můj cíl jsem splnila. Udělala jsem to.")
                 .equals("Co bys rád věděl? Byl jsi tam? Petr je rád. Můj cíl jsem splnila. Udělala jsem to."), "druhá a třetí osoba beze změny");
+        check(java.util.stream.Stream.of("Zatanči.", "Začni tančit.", "Pojď si zatancovat.", "Zatancuj mi.", "Rozjeď nějaký tanec.",
+                "Ahoj, a můžeš mi zatancovat?", "Abych tam zkusil toho haďáka.", "Rozjet nějaký tanec.").allMatch(t -> Utterances.commandedActions(t).contains("dance"))
+                && Utterances.commandedActions("Neumíš tančit, že?").isEmpty() && Utterances.danceVariant("zkus toho haďáka").equals("dance_snake")
+                && Utterances.danceVariant("Zatanči.").equals("dance"), "přirozené pokyny k tanci a výběr tance");
+        check("dance".equals(AvatarBridge.claimedAction("Takže teď už tančím!")) && "dance".equals(AvatarBridge.claimedAction("Teď ti ukážu ten hadí tanec!"))
+                && "dance".equals(AvatarBridge.claimedAction("Tak, teď začnu tančit."))
+                && AvatarBridge.claimedAction("Ráda se s tebou bavím a občas si zatančím, když mám náladu.") == null, "oznámení tance; zvyk není oznámení");
+        {
+            // Pocket unreachable: the router must not end up in the Windows voice, and the error is Pocket's.
+            boolean[] sapiUsed = {false};
+            cz.aira.voice.tts.TtsProvider deadPocket = new cz.aira.voice.tts.TtsProvider() {
+                @Override public String id() { return "pocket"; }
+                @Override public TtsHealth health() { return new TtsHealth(false, "nedostupné", 0); }
+                @Override public java.util.List<String> listVoices() { return java.util.List.of(); }
+                @Override public boolean streamsAudio() { return true; }
+                @Override public TtsResult synthesize(String t, PcmSink s, CancellationToken k) throws TtsException {
+                    throw new TtsException("Pocket TTS neodpovídá (Connection refused)", true, null);
+                }
+            };
+            cz.aira.voice.tts.TtsProvider sapi = new cz.aira.voice.tts.TtsProvider() {
+                @Override public String id() { return "sapi"; }
+                @Override public TtsHealth health() { return new TtsHealth(true, "", 0); }
+                @Override public java.util.List<String> listVoices() { return java.util.List.of(); }
+                @Override public boolean streamsAudio() { return false; }
+                @Override public TtsResult synthesize(String t, PcmSink s, CancellationToken k) { sapiUsed[0] = true; return null; }
+            };
+            var router = new cz.aira.voice.tts.RoutingTtsProvider(() -> new cz.aira.voice.tts.RoutingTtsProvider.Settings(
+                    cz.aira.voice.tts.RoutingTtsProvider.Mode.AUTO, "cs"), deadPocket, sapi, CoreGateway.noWindowsVoice(sapi));
+            String error = "";
+            try {
+                router.synthesize("Ahoj.", null, new CancellationToken());
+            } catch (cz.aira.voice.tts.TtsProvider.TtsException e) {
+                error = e.getMessage();
+            }
+            check(!sapiUsed[0] && error.contains("Pocket"), "výpadek Pocketu: žádný hlas Windows, chyba Pocketu (" + error + ")");
+        }
         check(TtsText.words(1_000_001).equals("jeden milion jedna") && TtsText.words(2_000).equals("dva tisíce") && TtsText.words(21).equals("dvacet jedna"),
                 "číslovky");
         check(SpeechTrace.missing("Stojí to 250 korun.", "Stojí to dvě stě padesát korun.").isEmpty()
@@ -171,7 +207,10 @@ public final class EngineCheck {
             sent.add(msg);
             if ("avatar.command".equals(msg.get("type"))) {
                 // The window answers at once: the action is scheduled with the next heard sentence.
-                new Thread(() -> bridge[0].result(new ObjectMapper().valueToTree(Map.of("id", msg.get("id"), "ok", true, "durationS", 8.5)))).start();
+                new Thread(() -> {
+                    bridge[0].result(new ObjectMapper().valueToTree(Map.of("id", msg.get("id"), "ok", true, "durationS", 8.5)));
+                    bridge[0].event(new ObjectMapper().valueToTree(Map.of("id", msg.get("id"), "action", msg.get("action"), "phase", "started")));
+                }).start();
             }
         });
         bridge[0].capabilities(new ObjectMapper().readTree("""

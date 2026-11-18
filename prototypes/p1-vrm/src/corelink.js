@@ -265,7 +265,11 @@ export class CoreLink {
       verify.clip = entry.id;
     }
     this.queueAction({ id: m.id, name: m.action, run, verify, duration });
-    return answer(true, duration);
+    answer(true, duration);
+    // A movement the user commanded starts now (the core waits for "started" before AIRA speaks about it);
+    // otherwise it starts with her next sentence.
+    if (m.now) this.fireActions();
+    return undefined;
   }
 
   /** Tells the core where the body is and what it is doing (goes into AIRA's prompt). */
@@ -415,7 +419,7 @@ export class CoreLink {
       case 'transcript': this.mark('transcript', { text: m.text, sttMs: m.sttMs }); break;
       case 'metrics': this.mark('metrics', m); break;
       case 'mic.state': this.mark('mic', { open: m.open }); break;
-      case 'error': this.mark('error', { message: m.message }); break;
+      case 'error': this.mark('error', { message: m.message }); this.status(m.message, 'error'); break;
       default: break;
     }
   }

@@ -40,6 +40,8 @@ public final class AnnouncingTts implements TtsProvider {
         };
     }
 
+    private static final java.util.logging.Logger LOG = java.util.logging.Logger.getLogger("aira.next.tts");
+    private static volatile String lastEngine = "";
     private static final ThreadLocal<String> CURRENT_ENGINE = ThreadLocal.withInitial(() -> "unknown");
 
     /** Sends {@code message} only while {@code stillValid} holds, atomically with other sends. */
@@ -95,6 +97,10 @@ public final class AnnouncingTts implements TtsProvider {
                 @Override public void begin(PcmFormat format) {
                     String engine = CURRENT_ENGINE.get();
                     engineUsed[0] = engine;
+                    if (!engine.equals(lastEngine)) { // the engine that really speaks, not the one that was requested
+                        lastEngine = engine;
+                        LOG.info("Mluví hlas: " + engine);
+                    }
                     rate[0] = format.sampleRate();
                     announced[0] = ui.sendIf(() -> !token.isCancelled(), Map.of("type", "speech.begin", "seq", id, "text", text,
                             "engine", engine, "lang", languageOf.apply(engine), "rate", format.sampleRate(),
@@ -110,6 +116,8 @@ public final class AnnouncingTts implements TtsProvider {
             }, token);
         } catch (TtsException | RuntimeException e) {
             error = e.getMessage();
+            if (!token.isCancelled()) LOG.severe("Hlas selhal (" + CURRENT_ENGINE.get() + "): " + e.getMessage()
+                    + ". Český hlas je Pocket TTS na http://127.0.0.1:8766 – běží? (services\\Start-AIRA-Next-Backends.ps1)");
             throw e;
         } finally {
             if (announced[0]) {

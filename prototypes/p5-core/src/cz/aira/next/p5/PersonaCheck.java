@@ -64,7 +64,10 @@ public final class PersonaCheck {
         AvatarBridge[] bridge = new AvatarBridge[1];
         bridge[0] = new AvatarBridge(msg -> {
             if ("avatar.command".equals(msg.get("type"))) {
-                new Thread(() -> bridge[0].result(new ObjectMapper().valueToTree(Map.of("id", msg.get("id"), "ok", true, "durationS", 5.0)))).start();
+                new Thread(() -> {
+                    bridge[0].result(new ObjectMapper().valueToTree(Map.of("id", msg.get("id"), "ok", true, "durationS", 5.0)));
+                    bridge[0].event(new ObjectMapper().valueToTree(Map.of("id", msg.get("id"), "action", msg.get("action"), "phase", "started")));
+                }).start();
             }
         });
         bridge[0].capabilities(new ObjectMapper().readTree("""

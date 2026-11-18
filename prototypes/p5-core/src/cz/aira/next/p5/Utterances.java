@@ -71,7 +71,11 @@ public final class Utterances {
 
     // Imperatives (no accents) that command a body movement: "zatanči", "sedni si", "vstaň", "protáhni se"…
     private static final Map<String, java.util.regex.Pattern> COMMANDS = Map.of(
-            "dance", java.util.regex.Pattern.compile("\\b(zatanc\\w*|tancuj\\w*|zatancuj\\w*)\\b"),
+            // "Zatanči.", "Začni tančit.", "Pojď si zatancovat.", "Zatancuj mi.", "Rozjeď nějaký tanec.", "Můžeš mi zatancovat?",
+            // "Zkus toho haďáka." (live 2026-11-19: three of these were not recognised and nothing danced)
+            "dance", java.util.regex.Pattern.compile("\\b(zatanc\\w*|tancuj\\w*|zacni (s )?tan\\w*|pojd(me)? si (za)?tanc\\w*|rozje[dt]\\w* (\\w+ )?tan\\w*"
+                    + "|predved\\w* (\\w+ )?tan\\w*|(muzes|mohla bys|zkus|chci videt|ukaz)( mi| si| se| nejak\\w*| ten| toho| ty)* (za)?tan\\w*"
+                    + "|(zkus|udelej|predved|ukaz|dej|zahraj)\\w*( mi| si| ten| toho| ty| nejak\\w*)* (hadi\\w*|hadak\\w*|rumb\\w*|uprock\\w*|breakdanc\\w*))\\b"),
             "sit_down", java.util.regex.Pattern.compile("\\b(sedni|sednete|sednte|posad se|posadte se|sedej)\\b"),
             "stand_up", java.util.regex.Pattern.compile("\\b(vstan|vstante|postav se|stoupni si|stan)\\b"),
             "stretch", java.util.regex.Pattern.compile("\\b(protahni|protahnete)\\b"),
@@ -92,6 +96,15 @@ public final class Utterances {
     /** True when the message plainly asks for a tool, so an answer without any tool call is not accepted at once. */
     public static boolean asksForTool(String text) {
         return TOOL_REQUEST.matcher(normalize(text)).find();
+    }
+
+    /** Which dance the words ask for: dance_snake / dance_rumba / dance_uprock, else dance (her choice). */
+    public static String danceVariant(String text) {
+        String n = normalize(text);
+        if (n.matches(".*\\b(hadi|hadak|had|snake)\\w*.*")) return "dance_snake";
+        if (n.matches(".*\\brumb\\w*.*")) return "dance_rumba";
+        if (n.matches(".*\\b(uprock|breakdanc|hip ?hop)\\w*.*")) return "dance_uprock";
+        return "dance";
     }
 
     /** Body movements the message commands, in the order they appear ("Vstaň a protáhni se." -> stand_up, stretch). */

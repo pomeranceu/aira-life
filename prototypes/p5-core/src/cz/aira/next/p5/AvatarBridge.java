@@ -55,6 +55,8 @@ public final class AvatarBridge {
     private volatile String running = "";        // action being played now
     private final Map<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
     private final Map<Long, String> awaitingStart = new ConcurrentHashMap<>();
+    private final Map<Long, CompletableFuture<JsonNode>> startedFutures = new ConcurrentHashMap<>();
+    private static final long START_WAIT_MS = 6000;
     private final List<String> notes = new ArrayList<>();
     private final AtomicLong ids = new AtomicLong();
     private final Consumer<Map<String, Object>> send;
@@ -111,6 +113,8 @@ public final class AvatarBridge {
         long id = m.path("id").asLong();
         String phase = m.path("phase").asText();
         if (!phase.equals("finished")) awaitingStart.remove(id);
+        CompletableFuture<JsonNode> waiting = startedFutures.get(id);
+        if (waiting != null && !phase.equals("finished")) waiting.complete(m);
         if (phase.equals("failed")) {
             synchronized (notes) {
                 notes.add("Akce „" + m.path("action").asText() + "“ se nakonec neprovedla (" + m.path("detail").asText("neznámý důvod")
@@ -188,7 +192,14 @@ public final class AvatarBridge {
      * Sends a structured command to the window and waits for its answer (max 2.5 s). The window starts it with
      * the next sentence that is heard (or at once when nothing follows) and reports when it really started.
      */
-    public Result execute(JsonNode arguments) {
+    public Result execute(JsonNode arguments) { return execute(arguments, false); }
+
+    /**
+     * {@code now}: the window starts the movement at once (standing up first when she sits) and this waits until
+     * the animation system confirms it is playing; only then is the model told she is doing it. Used for a
+     * movement the user commanded, before the model answers. Otherwise it starts with her next sentence.
+     */
+    public Result execute(JsonNode arguments, boolean now) {
         String action = arguments == null ? "" : arguments.path("action").asText("");
         if (!connected) return new Result(false, action, "Tvoje tělo teď není na obrazovce, pohyb se neprovedl.", 0);
         if (actions.stream().noneMatch(a -> a.id().equals(action))) {
@@ -202,12 +213,25 @@ public final class AvatarBridge {
         cmd.put("type", "avatar.command");
         cmd.put("id", id);
         cmd.put("action", action);
+        cmd.put("now", now);
+        CompletableFuture<JsonNode> started = new CompletableFuture<>();
+        if (now) startedFutures.put(id, started);
         send.accept(cmd);
         try {
             JsonNode r = answer.get(RESULT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             if (r == null) return new Result(false, action, "Okno s tvým tělem se zavřelo, pohyb se neprovedl.", 0);
             boolean ok = r.path("ok").asBoolean(false);
             double seconds = r.path("durationS").asDouble(0);
+            if (ok && seconds > 0 && now) {
+                // Standing up first can take ~3 s; the dance itself starts two frames after it is asked to.
+                JsonNode s = started.completeOnTimeout(null, START_WAIT_MS, TimeUnit.MILLISECONDS).get();
+                if (s == null || !"started".equals(s.path("phase").asText())) {
+                    String why = s == null ? "tělo nepotvrdilo začátek do " + START_WAIT_MS / 1000 + " s" : s.path("detail").asText("nespustil se");
+                    return new Result(false, action, "Pohyb „" + action + "“ se nespustil (" + why + ").", 0);
+                }
+                return new Result(true, action, "Pohyb „" + action + "“ právě běží, tělo potvrdilo začátek (asi "
+                        + Math.round(seconds) + " s).", seconds);
+            }
             if (ok && seconds > 0) watchStart(id, action, seconds); // 0 s = nothing to do ("already sitting")
             String msg = ok ? (r.path("message").asText("").isEmpty()
                     ? "Pohyb „" + action + "“ začíná s tvou příští větou" + (seconds > 0 ? String.format(" a trvá asi %.0f s", seconds) : "")
@@ -219,6 +243,7 @@ public final class AvatarBridge {
             return new Result(false, action, "Tělo neodpovědělo včas, pohyb se neprovedl.", 0);
         } finally {
             pending.remove(id);
+            startedFutures.remove(id);
         }
     }
 
@@ -257,7 +282,8 @@ public final class AvatarBridge {
     private static final Map<String, Pattern> CLAIMS = Map.of(
             "sit_down", Pattern.compile("\\b(sednu si|sedám si|sedla jsem si|posadím se|posadila jsem se|jsem si sedla)\\b"),
             "stand_up", Pattern.compile("\\b(vstanu|vstávám|vstala jsem|postavím se|stoupnu si)\\b"),
-            "dance", Pattern.compile("\\b(zatančím|zatancuju|zatančila jsem|tak tančím)\\b"),
+            "dance", Pattern.compile("\\b(zatančím|zatancuju|zatančila jsem|tak tančím|začnu tančit|začínám tančit|už tančím|teď tančím"
+                    + "|teď už tančím|pustím se do tance|ukážu(?: ti)?(?: [\\p{L}]+){0,2} tan|předvedu(?: ti)?(?: [\\p{L}]+){0,2} tan)"),
             "stretch", Pattern.compile("\\b(protáhnu se|protáhla jsem se)\\b"),
             "bow", Pattern.compile("\\b(ukloním se|uklonila jsem se)\\b"),
             "celebrate", Pattern.compile("\\b(zajásám|zajásala jsem)\\b"));
@@ -281,7 +307,8 @@ public final class AvatarBridge {
         return null;
     }
     private static final Pattern NOT_A_CLAIM = Pattern.compile(
-            "\\?|\\b(můžu|mohu|můžeme|mohla bych|chceš|chtěl|chtěla|kdyby|kdybys|neumím|nebudu|nechci|nemůžu|nemohu|zkusím|klidně|jestli)\\b");
+            "\\?|\\b(můžu|mohu|můžeme|mohla bych|chceš|chtěl|chtěla|kdyby|kdybys|neumím|nebudu|nechci|nemůžu|nemohu|zkusím|klidně|jestli"
+                    + "|občas|někdy|umím|dokážu|ráda si|rád si)\\b");
 
     /**
      * The movement a sentence says she is doing ("Tak jsem si sedla.", "Tančím!"), or null. Offers and

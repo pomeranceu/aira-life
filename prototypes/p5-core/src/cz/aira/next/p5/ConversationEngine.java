@@ -102,6 +102,7 @@ public final class ConversationEngine implements AutoCloseable {
         boolean interrupted;
         boolean thinking;
         boolean searched;                                  // web_search ran in this turn
+        boolean commanded;                                 // the user commanded a movement in this message
         final Set<String> actionsDone = java.util.concurrent.ConcurrentHashMap.newKeySet(); // movements carried out this turn
         StringBuilder greetGuard; // non-null while an unwanted opening greeting may still be cut
         String status = "generating";
@@ -709,7 +710,7 @@ public final class ConversationEngine implements AutoCloseable {
         }
         // "Tak jsem si sedla." said without a tool call: the body does it, so what she says is true.
         String claimed = AvatarBridge.claimedAction(sentence, action -> Utterances.asksForAction(turn.userText, action));
-        if (claimed != null) enforceAction(turn, claimed, "claim", sentence);
+        if (claimed != null) enforceAction(turn, danceIfAny(claimed, sentence + " " + turn.userText), "claim", sentence);
         for (String part : SpeechChunker.split(sentence)) {
             turn.parts.add(part);
             trace.log("tts.part", "turnId", turn.id, "text", part);
@@ -722,7 +723,17 @@ public final class ConversationEngine implements AutoCloseable {
      * is still carried out through the body when the user asked for exactly that action (once per turn, only
      * when no avatar_action ran): the model then says "watch this" and the body really does it.
      */
+    private static final Pattern PSEUDO_AVATAR = Pattern.compile("\\[\\[\\s*avatar_action\\s*[(:=\\s]\\s*(?:action\\s*=\\s*)?\"?([a-z_]+)\"?\\s*\\)?\\s*\\]\\]");
+
     private void recordDirectives(Turn turn, CharSequence raw) {
+        // "[[avatar_action(dance)]]" written as text: the same as the tag [[action:dance]].
+        Matcher p = PSEUDO_AVATAR.matcher(raw);
+        while (p.find()) {
+            String value = p.group(1);
+            if (!turn.token.isCancelled() && avatar.hasAction(value) && !AvatarBridge.isOffer(sentenceAround(raw, p.start(), p.end()))) {
+                enforceAction(turn, danceIfAny(value, turn.userText), "pseudo-tool", p.group());
+            }
+        }
         Matcher m = DIRECTIVE.matcher(raw);
         while (m.find()) {
             String value = m.group(2).toLowerCase(Locale.ROOT);
@@ -736,8 +747,10 @@ public final class ConversationEngine implements AutoCloseable {
                 boolean asked = Utterances.asksForAction(turn.userText, value);
                 String sentence = sentenceAround(raw, m.start(), m.end());
                 // Her own movements: at most one per reply and 20 s apart, so she has initiative but is not restless.
-                boolean ownAllowed = !AvatarBridge.isOffer(sentence) && turn.ownMoves == 0
-                        && System.nanoTime() - lastOwnMoveNanos > OWN_MOVE_GAP_NANOS;
+                // A dance tag is not a fidget: "[[action:dance_snake]] Takže teď už tančím!" was blocked by the 20 s
+                // limit in live use and she claimed to dance while standing still (2026-11-19).
+                boolean ownAllowed = !AvatarBridge.isOffer(sentence) && (value.startsWith("dance")
+                        || (turn.ownMoves == 0 && System.nanoTime() - lastOwnMoveNanos > OWN_MOVE_GAP_NANOS));
                 if (asked || ownAllowed) {
                     boolean sent = enforceAction(turn, value, asked ? "tag" : "own-tag", sentence);
                     e.put("executed", sent);
@@ -761,14 +774,25 @@ public final class ConversationEngine implements AutoCloseable {
         return DIRECTIVE.matcher(s.substring(from, Math.min(s.length(), to + 1))).replaceAll("").strip();
     }
 
+    /** "dance" → the dance the words name ("hadí" → dance_snake…), when the body has it. */
+    private String danceIfAny(String action, String words) {
+        if (!action.equals("dance")) return action;
+        String variant = Utterances.danceVariant(words);
+        return avatar.hasAction(variant) ? variant : action;
+    }
+
     /**
      * Movements the user commanded ("Zatanči mi.", "Vstaň a protáhni se.") are started as structured commands
      * before the model answers; the model is told what is happening so its words match the body.
      */
     private void runCommandedMovements(Turn turn) {
-        for (String action : Utterances.commandedActions(turn.userText)) {
+        for (String commanded : Utterances.commandedActions(turn.userText)) {
+            String action = danceIfAny(commanded, turn.userText);
             if (turn.token.isCancelled() || !avatar.hasAction(action) || !turn.actionsDone.add(action)) continue;
-            AvatarBridge.Result r = avatar.execute(JSON.createObjectNode().put("action", action));
+            if (!action.equals(commanded)) turn.actionsDone.add(commanded); // "dance" itself is then done too
+            // Started now and confirmed by the animation system before the model says anything about it.
+            turn.commanded = true;
+            AvatarBridge.Result r = avatar.execute(JSON.createObjectNode().put("action", action), true);
             Map<String, Object> e = new LinkedHashMap<>();
             e.put("kind", "avatar.commanded");
             e.put("value", action);
@@ -788,6 +812,15 @@ public final class ConversationEngine implements AutoCloseable {
      * and turn). A movement the body does not have is logged as an untrue statement. Returns whether it was sent.
      */
     private boolean enforceAction(Turn turn, String action, String why, String evidence) {
+        // One dance per reply, whichever variant was named first.
+        if (action.startsWith("dance") && turn.actionsDone.stream().anyMatch(a -> a.startsWith("dance"))) return false;
+        // The user commanded a movement in this message: the model's own tags must not undo it (live test 2026-11-19:
+        // "Sedni si." -> she sat down, then the reply's "[[action:stand_up]]" stood her up again).
+        if (turn.commanded && !Utterances.asksForAction(turn.userText, action)) {
+            trace.log("avatar", "turnId", turn.id, "event", Map.of("kind", "avatar.ignored", "value", action, "why", why,
+                    "reason", "user commanded another movement"));
+            return false;
+        }
         if (turn.token.isCancelled() || !turn.actionsDone.add(action)) return false;
         Map<String, Object> e = new LinkedHashMap<>();
         e.put("kind", "avatar.enforced");

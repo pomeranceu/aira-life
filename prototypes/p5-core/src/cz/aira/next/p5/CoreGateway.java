@@ -134,8 +134,12 @@ public final class CoreGateway extends WebSocketServer {
                 config.get(Keys.TTS_NEURAL_VOICE), config.get(Keys.PERSONA_LANGUAGE), ttsTimeout, Optional.empty())), neuralEngine);
         var qwen = AnnouncingTts.tagged(new QwenTtsProvider(() -> new QwenTtsProvider.Settings(config.get(Keys.TTS_BASE_URL),
                 config.get(Keys.TTS_VOICE), config.get(Keys.TTS_LANGUAGE), ttsTimeout, Optional.empty())), "qwen");
-        var windows = AnnouncingTts.tagged(new WindowsSapiTtsProvider(() -> new WindowsSapiTtsProvider.Settings(
-                config.get(Keys.TTS_WINDOWS_VOICE), config.get(Keys.PERSONA_LANGUAGE), config.getInt(Keys.TTS_WINDOWS_RATE, -10, 10))), "sapi");
+        // AIRA's router falls back to the Windows voice (Czech: "Jakub") when the neural voice is unreachable; in
+        // live use Pocket TTS had stopped and AIRA silently spoke as Jakub. AIRA Next: no automatic Windows voice;
+        // the failure is reported (window + log). -Daira.p5.windowsVoice=true restores the fallback.
+        var sapi = new WindowsSapiTtsProvider(() -> new WindowsSapiTtsProvider.Settings(
+                config.get(Keys.TTS_WINDOWS_VOICE), config.get(Keys.PERSONA_LANGUAGE), config.getInt(Keys.TTS_WINDOWS_RATE, -10, 10)));
+        var windows = AnnouncingTts.tagged(Boolean.getBoolean("aira.p5.windowsVoice") ? sapi : noWindowsVoice(sapi), "sapi");
         var router = new RoutingTtsProvider(() -> new RoutingTtsProvider.Settings(
                 RoutingTtsProvider.parseMode(config.get(Keys.TTS_PROVIDER)), config.get(Keys.PERSONA_LANGUAGE),
                 RoutingTtsProvider.neuralLanguages(neuralEngine)), neural, qwen, windows);
@@ -151,6 +155,10 @@ public final class CoreGateway extends WebSocketServer {
         }));
         speech = new SpeechOutputController(tts, output, bus, () -> true);
         engine.setSpeechSink(cues.sink(speech));
+        var neuralHealth = neural.health(); // which voice will Czech replies use?
+        if (neuralHealth.available()) LOG.info("Český hlas: " + neuralEngine + " (" + neuralHealth.message() + ")");
+        else LOG.severe("Český hlas " + neuralEngine + " není dostupný: " + neuralHealth.message()
+                + ". AIRA bude bez hlasu, dokud neběží (services\\Start-AIRA-Next-Backends.ps1).");
 
         var stt = new LocalWhisperSttProvider(() -> new LocalWhisperSttProvider.Settings(config.get(Keys.STT_BASE_URL),
                 Duration.ofSeconds(config.getInt(Keys.STT_TIMEOUT_S, 5, 600))));
@@ -198,6 +206,20 @@ public final class CoreGateway extends WebSocketServer {
                 trace.log("tts.verify", "seq", seq, "error", e.toString());
             }
         });
+    }
+
+    /** Stands in for the Windows voice: never speaks, so the neural voice's own error is what gets reported. */
+    static cz.aira.voice.tts.TtsProvider noWindowsVoice(cz.aira.voice.tts.TtsProvider sapi) {
+        return new cz.aira.voice.tts.TtsProvider() {
+            @Override public String id() { return "windows-off"; }
+            @Override public TtsHealth health() { return new TtsHealth(false, "hlas Windows je v AIRA Next vypnutý", 0); }
+            @Override public java.util.List<String> listVoices() { return java.util.List.of(); }
+            @Override public boolean streamsAudio() { return false; }
+            @Override public TtsResult synthesize(String text, PcmSink sink, cz.aira.core.cancellation.CancellationToken token)
+                    throws TtsException {
+                throw new TtsException("hlas Windows je vypnutý", false, null);
+            }
+        };
     }
 
     /**

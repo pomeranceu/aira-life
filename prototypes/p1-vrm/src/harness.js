@@ -1044,6 +1044,23 @@ async function run(p1) {
       record(n, name, t0, extra);
     };
     const t00 = performance.now();
+    if (params.get('script') === 'moves') {
+      // Dance commands said naturally, from standing and from sitting, and sitting itself (2026-11-19 fix).
+      const moves = [['Zatanči (stojí)', 'm1-dance', 9000], ['Sedni si', 'm2-sit', 3000], ['Pojď si zatancovat (sedí)', 'm3-dance-sit', 12000],
+        ['Rozjeď nějaký tanec', 'm4-rozjed', 9000], ['Zatancuj mi', 'm5-zatancuj', 9000], ['Začni tančit', 'm6-zacni', 9000]];
+      for (const [i, [name, clip, after]] of moves.entries()) {
+        const postureBefore = core.posture ?? (p1.director.state === 'sitting' ? 'sitting' : 'standing');
+        await turn(i + 1, name, clip);
+        results.items.at(-1).postureBefore = postureBefore;
+        results.items.at(-1).dancePlayed = p1.director.log.filter((x) => x.run && String(x.run).startsWith('dance')
+          && x.t * 1000 > (core.log.filter((y) => y.ev === 'case' && y.n === i + 1).at(-1)?.t ?? 0)).map((x) => x.run);
+        await sleep(after);
+      }
+      results.minutes = +((performance.now() - t00) / 60000).toFixed(1);
+      core.stopMic();
+      results.coreLog = core.log;
+      results.directorLog = p1.director.log.filter((x) => x.run || x.clip);
+    } else {
     await turn(1, 'Pozdrav', 'v01-hello');
     await turn(2, 'Doporučení', 'v02-evening');
     await bargeTurn(3, 'Dlouhá odpověď přerušená hlasem', 'v03-rainbow', 4000, 'v04-barge');
@@ -1061,6 +1078,7 @@ async function run(p1) {
     core.stopMic();
     results.coreLog = core.log;
     results.directorLog = p1.director.log.filter((x) => x.run || x.clip);
+    }
   } else if (kind === 'p5long') {
     // Long run with the core: every ~40 s a streamed reply (some stopped, some interrupted by a new
     // question), idle in between. Per minute: memory, frame rate, snaps, audio gaps, connection.
