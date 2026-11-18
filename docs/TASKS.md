@@ -24,6 +24,7 @@ Platforma: výhradně Windows 10 x64 (rozhodnutí 2026-11-18, architektura kap. 
 - [ ] P4 skutečné rozdílné škálování monitorů (vyžaduje nastavení Windows) neověřeno
 - [x] P4 schváleno uživatelem (2026-11-18)
 - [x] P5 Jádro bez okna (jádro AIRY beze změny) + WebSocket, streamovaná řeč, gesta/emoce podle slyšené věty, Stop, barge-in (`docs/P5_REPORT.md`)
+- [x] P5 oprava po živém testu: postava a jádro nezávislé na odemčení zvuku, fronta PCM, stav spojení, průběh a limity načítání (2026-11-18)
 - [?] P5 posouzení uživatelem; živý test se skutečným mikrofonem a reproduktory (`prototypes/p5-core/p5_live.ps1`)
 
 ## Hlas (požadavek 2026-11-18)

@@ -5,6 +5,11 @@ param(
     [Parameter(Mandatory = $true)][string]$Query,
     [int]$TimeoutSec = 600,
     [string]$Page = '',
+    # Like the user's normal Edge: no autoplay exception (audio only after a user gesture).
+    [switch]$NormalAutoplay,
+    # DevTools port of the test browser (127.0.0.1 only, temporary profile) so a test can send a real user
+    # gesture into ITS page (cdp_click.ps1) without moving the user's mouse. 0 = off.
+    [int]$DebugPort = 0,
     [string]$Data = 'D:\AI\AIRA-Next-data'
 )
 $ErrorActionPreference = 'Stop'
@@ -17,14 +22,16 @@ $runs = Join-Path $Data 'test-runs'
 New-Item -ItemType Directory -Force $runs | Out-Null
 $before = @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | ForEach-Object Name)
 $url = "http://127.0.0.1:5173/$($Page)?" + ($Query -replace ' ', '%20')
-$proc = Start-Process $edge -PassThru -ArgumentList @(
+$edgeArgs = @(
     "--user-data-dir=$profile", '--no-first-run', '--no-default-browser-check', '--new-window',
     '--hide-crash-restore-bubble', '--disable-session-crashed-bubble', '--restore-last-session=false',
     # Keep rendering at full rate when other windows cover this one (otherwise rAF stops and the run hangs).
     '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows',
-    '--autoplay-policy=no-user-gesture-required',
     '--window-size=1280,900', '--window-position=40,40', '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding', $url)
+if (-not $NormalAutoplay) { $edgeArgs = @('--autoplay-policy=no-user-gesture-required') + $edgeArgs }
+if ($DebugPort) { $edgeArgs = @("--remote-debugging-port=$DebugPort", '--remote-debugging-address=127.0.0.1') + $edgeArgs }
+$proc = Start-Process $edge -PassThru -ArgumentList $edgeArgs
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 $result = $null
 while ((Get-Date) -lt $deadline) {

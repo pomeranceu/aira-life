@@ -129,4 +129,59 @@ skutečně dosáhne, ukáže až živý test (`p5_live.ps1`). Kdyby nestačilo, 
 - **Prototyp používá přeložené třídy AIRY 0.8.3** a nemá vlastní build (Maven). Přenesení jádra do repozitáře řeší E2.
 - **Data P5 jsou jen v paměti** (`p5-home`), nástroje jsou vypnuté a paměť AIRY se nepoužívá.
 
+## Oprava po živém testu uživatele (2026-11-18)
+
+**Problém:** v běžném Edge se postava nehýbala a stav zůstal na „Převádím 20 animací Mixamo…“.
+
+**Příčina:**
+- Načítání čekalo na připojení k jádru a připojení čekalo na `AudioContext.resume()`.
+- Prohlížeč pustí zvuk až po kliknutí nebo klávese, takže `resume()` nikdy neskončilo a stránka se nepřepnula do
+  připraveného stavu. Bez toho se animace neposouvá.
+- Animace se přitom načetly celé (28 klipů za ~4 s). Text jen zůstal na poslední zprávě před zaseknutím.
+- Automatické testy to nezachytily, protože Edge pouštěly s přepínačem, který ochranu autoplay vypíná.
+
+**Oprava** (mění se jen napojení na jádro z P5, části z P1–P4 zůstávají):
+1. **Postava běží hned po načtení** modelu a animací. Jádro se připojuje až potom a na zvuk nikdy nečeká.
+2. **Zvuk podle pravidel prohlížeče.** Panel vyzve „klikni do stránky nebo stiskni klávesu“. První kliknutí nebo
+   klávesa kdekoli na stránce zvuk zapne.
+3. **Fronta během zamčeného zvuku.** `speech.begin`, PCM a `speech.end` čekají ve frontě ve správném pořadí a nic se
+   nezahodí. Po odemčení se fronta přehraje. Stop nebo barge-in frontu záměrně vyprázdní.
+4. **Spojení s jádrem:**
+   - limit 5 s na odpověď;
+   - stav v panelu (připojuji / připojeno / jádro neodpovídá / spojení se přerušilo / odmítlo token);
+   - automatický nový pokus po 3 s;
+   - bez jádra běží postava samostatně.
+5. **Načítání animací:**
+   - skutečný průběh „Převádím animace Mixamo n/20“;
+   - limit 20 s na soubor;
+   - souhrn souborů, které selhaly, s důvodem;
+   - chybný soubor nezablokuje zbytek.
+6. **Testy v běžném Edge, bez výjimky pro autoplay.** Kliknutí do testovací stránky posílá test přes protokol
+   DevTools testovacího prohlížeče. Prohlížeč ho bere jako skutečnou akci uživatele, ale kurzor se nehne a do tvých
+   oken se nic nedostane.
+   - Původní pokus s kliknutím přes Windows (`SendInput`) byl nespolehlivý a jednou dopadl do okna Chrome
+     uživatele; tato cesta se už nepoužívá.
+   - Skript před startem ukončí zbytky přerušených testů (jen testovací profil Edge a jádra P5).
+
+**Výsledky po opravě (běžný Edge, bez přepínače autoplay):**
+
+| test | výsledek |
+|---|---|
+| samostatná postava (bez jádra) | připravená za 2,7 s, hýbe se, 240 fps |
+| jádro neběží | postava běží, panel: „Jádro AIRY (port 5280) neodpovídá – další pokus za 3 s. Postava běží samostatně.“ |
+| jádro spuštěné až po stránce | připojí se samo do 3 s |
+| odemčení zvuku prvním kliknutím | 31 zpráv a bloků PCM ve frontě; po kliknutí přehráno 100 % bajtů každé věty (3 běhy) |
+| streamovaný hlas | gesta 0–4 ms po začátku věty (17/19), emoce 0 ms, ústa −10 až +10 ms, 0 výpadků |
+| Stop / barge-in | Stop 10 ms; barge-in 254 ms; 0 falešných přerušení ozvěnou |
+| regrese P1–P4 | `rapid`, `cues`, kontaktní listy gest (běžný Edge), `voices`, `lipsync`, validátor, `CueTrackerCheck`, P4 34/35 (známý artefakt sondy) |
+| dlouhodobý běh 15 min | 22 odpovědí (40 vět, část ukončená Stop nebo novou otázkou); 0 výpadků zvuku, 0 odpojení, 0 chyb |
+
+**Dlouhodobý běh** (`p5_test.ps1 -Kind p5long -Extra minutes=15`, běžný Edge, zvuk odemčený prvním kliknutím):
+- **Paměť:** halda JS kolísá 46–70 MB bez trendu (pila sběrače paměti). Textury (14) a geometrie (11) jsou
+  konstantní.
+- **Úklid:** po každé minutě nezůstaly žádné zdroje zvuku, fronta ani časovače (0 / 0 / 0).
+- **Plynulost:** 238,5–240 fps, kravata 0 mm.
+- **Rychlé pohyby:** jednotlivé snímky dosáhly až 1775 °/s, tj. ≤ 7,4° za snímek při 240 fps. Patří k rychlým gestům
+  (mávnutí) a jejich přerušení, stejně jako v P2.
+
 **Do další etapy se nepokračuje bez schválení.**

@@ -285,7 +285,25 @@ function captionBar(g, W, H, title, detail) {
   g.fillText(detail, 18, H - 14);
 }
 
+/** ?test=boot: what loading does second by second, also when it never finishes (diagnostics). */
+async function boot(p1) {
+  const t0 = performance.now();
+  const snaps = [];
+  for (let i = 0; i < 20; i += 1) {
+    await sleep(1000);
+    snaps.push({ s: Math.round((performance.now() - t0) / 1000), ready: p1.ready, status: document.getElementById('status').textContent,
+      clips: p1.clipNames?.().length, chips: document.querySelectorAll('#gestures button').length, core: Boolean(p1.core),
+      ws: p1.core?.ws?.readyState, ctx: p1.speech?.ctx?.state, activated: navigator.userActivation?.hasBeenActive,
+      director: p1.director?.state, frames: p1.stats().fps, coreStatus: document.getElementById('core-status')?.textContent,
+      // The character really moves: the head bone's rotation changes between snapshots.
+      head: p1.vrm ? +p1.vrm.humanoid.getNormalizedBoneNode('head').quaternion.y.toFixed(4) : null,
+      armZ: p1.vrm ? +p1.vrm.humanoid.getNormalizedBoneNode('leftUpperArm').quaternion.z.toFixed(3) : null });
+  }
+  await upload('results.json', JSON.stringify({ run: RUN, kind: 'boot', autoplay: params.get('note') ?? '', snaps }, null, 1));
+}
+
 async function run(p1) {
+  if (params.get('test') === 'boot') return boot(p1);
   while (!p1.ready) await sleep(100);
   await sleep(1500);
   const probe = new Probe(p1.vrm);
@@ -667,8 +685,11 @@ async function run(p1) {
     // P5 with AIRA's core: streamed replies, gesture/emotion timing against the heard audio, mouth lag,
     // Stop, a new question while speaking, barge-in by voice, AIRA's own echo (must not interrupt), and a
     // live answer from the local model. Optional screen recording (&record=1) for the user.
+    for (let i = 0; i < 100 && !p1.core?.connected; i += 1) await sleep(100);
     const core = p1.core;
-    if (!core) throw new Error('no core connection (?core=<port>&token=...)');
+    // The test driver reads the window title to know whether its click unlocked the audio.
+    setInterval(() => { document.title = `AIRA Next · zvuk ${core?.ctx?.state}`; }, 300);
+    if (!core?.connected) throw new Error('no core connection (?core=<port>&token=...)');
     p1.auto(true);
     p1.look('camera');
     p1.frame('bust');
@@ -706,6 +727,21 @@ async function run(p1) {
       results.items.push({ step: label, ...probe.summary() });
     };
 
+    // Audio locked by the browser (normal Edge, no autoplay switch): the reply is streamed while the page
+    // waits for a gesture; the test driver clicks once. Everything queued must then play, nothing dropped.
+    await step('Odemčení zvuku prvním kliknutím (fronta)', async () => {
+      results.audioAtStart = ctx.state;
+      say('SCRIPT:[[action:wave]] Ahoj, tohle jsem řekla ještě předtím, než jsi klikl. Teď to slyšíš celé, nic se neztratilo.');
+      await waitFor(() => core.log.some((x) => x.ev === 'speech.end' && x.t > core.lastSend), 15000);
+      results.queuedBeforeClick = core.pending.length;
+      await waitFor(() => core.audioOn, 60000); // the driver's click
+      results.unlockedAfterMs = Math.round(performance.now() - core.lastSend);
+      await waitFor(ended, 30000);
+      const ends = core.log.filter((x) => x.ev === 'speech.end' && x.t > core.lastSend);
+      results.unlockCheck = ends.map((e) => ({ seq: e.seq, bytes: e.bytes, played: core.receivedBySeq?.get(e.seq) ?? 0,
+        heard: core.log.some((x) => x.ev === 'sentence.heard' && x.seq === e.seq) }));
+      await sleep(800);
+    });
     await step('Skript: pozdrav, gesto a emoce v proudu', async () => {
       say('SCRIPT:[[action:wave]] Ahoj, jsem Aira a moc ráda tě vidím. [[emotion:happy]] Dnes ti můžu pomoct se třemi věcmi: s plánem, s nápady a s připomínkami. Co bys chtěl udělat jako první?');
       await waitFor(ended, 30000);
@@ -803,6 +839,48 @@ async function run(p1) {
     results.coreLog = core.log;
     results.directorLog = p1.director.log.filter((x) => x.run || x.clip);
     results.states = rows.reduce((acc, r) => { if (!acc.length || acc.at(-1).state !== r.state) acc.push({ t: +r.t.toFixed(0), state: r.state }); return acc; }, []);
+  } else if (kind === 'p5long') {
+    // Long run with the core: every ~40 s a streamed reply (some stopped, some interrupted by a new
+    // question), idle in between. Per minute: memory, frame rate, snaps, audio gaps, connection.
+    for (let i = 0; i < 100 && !p1.core?.connected; i += 1) await sleep(100);
+    const core = p1.core;
+    if (!core?.connected) throw new Error('no core connection');
+    setInterval(() => { document.title = `AIRA Next · zvuk ${core.ctx.state}`; }, 300);
+    for (let i = 0; i < 600 && !core.audioOn; i += 1) await sleep(100); // the driver's click
+    p1.auto(true);
+    p1.frame('bust');
+    const minutes = Number(params.get('minutes') ?? 15);
+    const replies = [
+      'SCRIPT:[[action:wave]] Ahoj, jsem tu pořád. [[emotion:happy]] Jak se ti daří? Máš na dnešek nějaký plán?',
+      'SCRIPT:Nejdřív si dáme kafe, potom projdeme poštu a nakonec si naplánujeme odpoledne. To zní dobře, ne?',
+      'SCRIPT:Ne, tohle bych nedělala. [[action:nod]] Zkusme to radši jinak a pořádně si to rozmysleme.',
+      'SCRIPT:Tohle je delší povídání o tom, jak dlouhý běh ověřuje, že paměť neroste a že spojení vydrží celé hodiny bez výpadku.',
+    ];
+    const t0 = performance.now();
+    let n = 0;
+    let lastLog = 0;
+    probe.reset();
+    while (performance.now() - t0 < minutes * 60000) {
+      core.say(replies[n % replies.length]);
+      const variant = n % 5;
+      if (variant === 3) { await sleep(2500); core.stop(); }
+      if (variant === 4) { await sleep(2500); core.say('SCRIPT:[[action:nod]] Jasně, nová otázka má přednost.'); }
+      n += 1;
+      await sleep(40000);
+      const min = Math.floor((performance.now() - t0) / 60000);
+      if (min > lastLog) {
+        lastLog = min;
+        const s = p1.stats();
+        const L = core.log;
+        results.items.push({ minute: min, replies: n, heapMB: s.heapMB && +s.heapMB.toFixed(1), textures: s.textures,
+          geometries: s.geometries, underruns: L.filter((x) => x.ev === 'underrun').length,
+          disconnects: L.filter((x) => x.ev === 'disconnected').length, errors: L.filter((x) => x.ev === 'error').length,
+          sentencesHeard: L.filter((x) => x.ev === 'sentence.heard').length, audio: core.ctx.state, ws: core.ws?.readyState,
+          sources: core.sources.length, pending: core.pending.length, timers: core.timers.size, ...probe.summary() });
+        probe.reset();
+        await capture(`long-${String(min).padStart(3, '0')}`);
+      }
+    }
   } else if (kind === 'interrupt') {
     // Gestures interrupting each other, body one-shots and state changes in the middle of gestures.
     p1.auto(false);

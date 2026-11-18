@@ -63,6 +63,10 @@ button.active { background: var(--chip-active); color: #111; }
 pre { margin: 0; font: 12px/1.5 Consolas, monospace; color: var(--muted); white-space: pre-wrap; }
 
 #core-text { width: 100%; background: #262a3d; color: var(--text); border: 1px solid #3a3f58; border-radius: 6px; padding: 6px; font: inherit; margin-bottom: 6px; }
+#core-status { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+#core-status[data-kind=ok] { color: #8fe0a4; }
+#core-status[data-kind=warn] { color: #f0c674; }
+#core-status[data-kind=error] { color: #ff8f8f; }
 #core-reply { color: var(--muted); min-height: 1.4em; margin: 6px 0 0; }
 
 /* P4 overlay window (?overlay=1): only the character on a fully transparent page. */

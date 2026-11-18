@@ -212,25 +212,37 @@ async function resolveCatalog(catalog, vrm) {
   }
 }
 
-/** P5: talk to AIRA's core (prototypes/p5-core) over its WebSocket; replies are spoken sentence by sentence. */
+/**
+ * P5: talk to AIRA's core (prototypes/p5-core) over its WebSocket; replies are spoken sentence by sentence.
+ * Runs after the character is ready and never blocks it: connecting (5 s limit, retries), the audio unlock
+ * (first click/key) and the core's state are shown in the panel; without the core the avatar works alone.
+ */
 async function connectCore(port, token) {
-  const { CoreLink } = await import('./corelink.js');
-  const core = new CoreLink({ url: `ws://127.0.0.1:${Number(port)}/?token=${encodeURIComponent(token)}`,
-    director: state.director, speech: state.speech, life: state.life });
-  state.core = core;
-  state.speech.onEnd = null; // the stream decides when speaking ends
-  await core.start();
   $('core-panel').hidden = false;
-  const reply = $('core-reply');
-  setInterval(() => { reply.textContent = core.text; }, 200);
-  $('core-send').onclick = () => { core.say($('core-text').value); $('core-text').value = ''; };
-  $('core-stop').onclick = () => core.stop();
-  $('core-mic').onclick = (e) => {
-    const on = !e.target.classList.contains('active');
-    e.target.classList.toggle('active', on);
-    if (on) core.startMic(); else core.stopMic();
-  };
-  status('Připojeno k jádru AIRY (P5)');
+  const line = $('core-status');
+  try {
+    const { CoreLink } = await import('./corelink.js');
+    const core = new CoreLink({ url: `ws://127.0.0.1:${Number(port)}/?token=${encodeURIComponent(token)}`,
+      director: state.director, speech: state.speech, life: state.life,
+      onStatus: (text, kind) => { line.textContent = text; line.dataset.kind = kind; } });
+    state.core = core;
+    state.speech.onEnd = null; // the stream decides when speaking ends
+    const reply = $('core-reply');
+    setInterval(() => { reply.textContent = core.text; }, 200);
+    $('core-send').onclick = () => { core.say($('core-text').value); $('core-text').value = ''; };
+    $('core-stop').onclick = () => core.stop();
+    $('core-mic').onclick = (e) => {
+      const on = !e.target.classList.contains('active');
+      e.target.classList.toggle('active', on);
+      if (on) core.startMic().catch((err) => { line.textContent = `Mikrofon: ${err.message}`; line.dataset.kind = 'error'; });
+      else core.stopMic();
+    };
+    core.start();
+  } catch (err) {
+    console.warn('[p5] core link failed', err);
+    line.textContent = `Spojení s jádrem nelze vytvořit: ${err.message}`;
+    line.dataset.kind = 'error';
+  }
 }
 
 async function load() {
@@ -248,18 +260,30 @@ async function load() {
   state.springs = vrm.springBoneManager;
   state.clips = buildClips(vrm, gltf.animations);
   state.relaxed = relaxedClip(vrm);
+  // Mixamo clips: real progress, a time limit per file, and a failed file never blocks the rest.
+  state.loadFailures = [];
   try {
     const list = await (await fetch('./animations/mixamo/index.json')).json();
-    status(`Převádím ${list.length} animací Mixamo…`);
-    const loaded = await Promise.allSettled(list.map((file) =>
-      loadMixamoClip(`./animations/mixamo/${encodeURIComponent(file)}`, vrm, `Mixamo: ${file.replace(/\.fbx$/i, '')}`)));
-    for (const r of loaded) {
+    let done = 0;
+    status(`Převádím animace Mixamo 0/${list.length}`);
+    const loaded = await Promise.allSettled(list.map((file) => withTimeout(
+      loadMixamoClip(`./animations/mixamo/${encodeURIComponent(file)}`, vrm, `Mixamo: ${file.replace(/\.fbx$/i, '')}`),
+      CLIP_TIMEOUT_MS, `${file}: nenačteno do ${CLIP_TIMEOUT_MS / 1000} s`).finally(() => {
+      done += 1;
+      status(`Převádím animace Mixamo ${done}/${list.length}`);
+    })));
+    loaded.forEach((r, i) => {
       if (r.status === 'fulfilled') state.clips.push(r.value);
-      else console.warn('[p1] Mixamo clip failed', r.reason);
-    }
+      else {
+        state.loadFailures.push(`${list[i]} (${r.reason?.message ?? r.reason})`);
+        console.warn('[p1] Mixamo clip failed', list[i], r.reason);
+      }
+    });
   } catch (err) {
+    state.loadFailures.push(`seznam animací Mixamo (${err.message})`);
     console.warn('[p1] no Mixamo animations', err);
   }
+  status('Připravuji katalog a postavu…');
   for (const clip of state.clips) completeClip(clip, state.relaxed, vrm);
   state.catalog = await Catalog.load();
   await resolveCatalog(state.catalog, vrm);
@@ -330,16 +354,19 @@ async function load() {
     const { startOverlay } = await import('./overlay.js');
     state.overlay = startOverlay({ renderer, controls, canvas });
   }
-  if (PARAMS.get('core')) {
-    try {
-      await connectCore(PARAMS.get('core'), PARAMS.get('token') ?? '');
-    } catch (err) {
-      console.warn('[p5] core not reachable', err);
-      status('Jádro AIRY (P5) není dostupné');
-    }
-  }
+  // The character runs from here on, whatever happens with the core or the audio (P5 fix: the load used to
+  // wait for the core connection, which waited for an AudioContext the browser keeps suspended until a click).
   state.ready = true;
-  status(`Načteno za ${(state.loadMs / 1000).toFixed(1)} s · ${state.clips.length} klipů`);
+  const failed = state.loadFailures.length ? ` · nenačteno ${state.loadFailures.length}: ${state.loadFailures.join(', ')}` : '';
+  status(`Načteno za ${(state.loadMs / 1000).toFixed(1)} s · ${state.clips.length} klipů${failed}`);
+  if (PARAMS.get('core')) connectCore(PARAMS.get('core'), PARAMS.get('token') ?? '');
+}
+
+const CLIP_TIMEOUT_MS = 20000;
+function withTimeout(promise, ms, message) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })])
+    .finally(() => clearTimeout(timer));
 }
 
 // Render loop with stats.

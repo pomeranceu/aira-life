@@ -13,7 +13,7 @@ přichází z okna. Jedno spojení WebSocket na 127.0.0.1 s tokenem. Výsledky: 
 | `src/.../ScriptOrModelProvider.java` | testy: zpráva `SCRIPT:<text>` = přesně tato odpověď streamovaná tempem modelu; jinak Ollama |
 | `src/.../CueTrackerCheck.java` | samokontrola sledování značek se skutečným parserem a segmentérem AIRY |
 | `run.ps1` | překlad (`javac`, JDK 21, bez Mavenu) a spuštění; `-Check` = samokontrola |
-| `p5_test.ps1` | automatický test v okně Edge (skript, Stop, nová otázka, ozvěna, barge-in, živá odpověď), `-Record` = video |
+| `p5_test.ps1` | automatický test v okně Edge (odemčení zvuku, skript, Stop, nová otázka, ozvěna, barge-in, živá odpověď), `-Record` = video, `-NormalAutoplay` = běžný Edge bez výjimky pro autoplay (klik přes DevTools testovacího prohlížeče, `p1-vrm/tools/cdp_click.ps1`), `-Kind p5long -Extra minutes=15` = dlouhý běh |
 | `p5_live.ps1` | ruční test se skutečným mikrofonem a reproduktory |
 | `../p1-vrm/src/corelink.js` | klient v okně postavy: přehrávání proudu, rty, gesta a stavy podle zvukových hodin, mikrofon 16 kHz |
 
@@ -25,8 +25,11 @@ powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\run.
 ```
 
 ```bash
-powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\p5_test.ps1 -Record
+powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\p5_test.ps1 -NormalAutoplay -Record -ClickAfter 16
 ```
+
+Okno postavy funguje i bez jádra (samostatný avatar); stav spojení a výzva k zapnutí zvuku jsou v panelu
+„Rozhovor s jádrem“. Zvuk se zapne prvním kliknutím nebo klávesou do stránky (pravidlo prohlížeče).
 
 ```bash
 powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\p5_live.ps1

@@ -1,5 +1,14 @@
 # AIRA Next – test report
 
+## 2026-11-18 – P5 oprava po živém testu (běžný Edge, bez výjimky pro autoplay)
+
+- Samostatná postava bez jádra: připravená 2,7 s, hýbe se. Jádro neběží: postava běží, stav v panelu, nový pokus po 3 s;
+  jádro spuštěné později se připojí samo.
+- Odemčení zvuku prvním kliknutím (přes DevTools testovacího prohlížeče): 31 položek ve frontě, 100 % bajtů přehráno (3 běhy).
+- Streamovaný hlas: gesta 0–4 ms, emoce 0 ms, ústa −10 až +10 ms; Stop 10 ms; barge-in 254 ms; 0 falešných přerušení.
+- Regrese: `rapid`, `cues`, kontaktní listy gest (běžný Edge), `voices`, `lipsync`, validátor, `CueTrackerCheck`, P4 34/35.
+- Dlouhý běh 15 min: halda 46–70 MB bez trendu, 0 výpadků, 0 odpojení, 0 chyb, 238,5–240 fps.
+
 ## 2026-11-18 – P5 jádro, streamovaná řeč, přerušování
 
 `prototypes/p5-core/p5_test.ps1` (Edge, Ollama qwen3.5:9b, Whisper, Pocket TTS naživo; mikrofon testovací), podrobně `docs/P5_REPORT.md`:

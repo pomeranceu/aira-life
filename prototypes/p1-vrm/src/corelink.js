@@ -17,15 +17,21 @@ const THINK_AFTER = 0.25; // s: the thinking pose only when the answer does not 
 const IDLE_AFTER = 0.7; // s after the last audible sample before the body leaves "speaking"
 const CHARS_PER_SECOND = 14; // duration estimate of a sentence whose length is not known yet
 
+const CONNECT_TIMEOUT_MS = 5000; // the core must answer the WebSocket within this
+const RETRY_MS = 3000; // next attempt after a failed or lost connection
+
 export class CoreLink {
-  constructor({ url, director, speech, life }) {
+  constructor({ url, director, speech, life, onStatus = () => {} }) {
+    this.url = url;
     this.director = director;
     this.speech = speech;
     this.life = life;
+    this.onStatus = onStatus;
     this.log = [];
     this.text = '';
-    this.gen = 0;
+    this.gen = null; // generation of the core's audio stream; taken from the first frame after (re)connecting
     this.sentences = []; // announced, not finished playing
+    this.pending = []; // speech messages and PCM received while the browser keeps audio locked (in order)
     this.sources = [];
     this.timers = new Set();
     this.timeline = []; // [graphTime, energy] of scheduled audio, for the RMS fallback and measurements
@@ -33,14 +39,107 @@ export class CoreLink {
     this.scheduledBytes = 0;
     this.byteMarks = []; // [heardEndTime, cumulativeBytes]
     this.speakingSince = null;
-    this.ws = new WebSocket(url);
-    this.ws.binaryType = 'arraybuffer';
-    this.ready = new Promise((resolve, reject) => {
-      this.ws.onopen = resolve;
-      this.ws.onerror = reject;
-    });
-    this.ws.onmessage = (e) => (typeof e.data === 'string' ? this.onJson(JSON.parse(e.data)) : this.onPcm(e.data));
+    this.ws = null;
+    this.connected = false;
     this.ackTimer = setInterval(() => this.ack(), 40);
+  }
+
+  /** Never blocks and never waits for audio: connection and audio unlock run on their own. */
+  start() {
+    this.speech.ctx ??= new AudioContext();
+    this.watchAudio();
+    if (this.speech.mode === 'wlipsync') {
+      this.speech.lipsFor('pocket', 'cs').catch((err) => this.mark('error', { message: `lip-sync: ${err.message}` }));
+    }
+    this.connect();
+  }
+
+  status(text, kind) {
+    this.statusText = text;
+    this.mark('status', { text, kind });
+    this.onStatus(text, kind);
+  }
+
+  /** Shows the overall state: connection first, then whether the voice is waiting for a click. */
+  showState() {
+    if (!this.connected) return;
+    if (this.audioOn) this.status('Připojeno k jádru AIRY', 'ok');
+    else this.status('Připojeno · klikni do stránky nebo stiskni klávesu – zapne se hlas AIRY', 'warn');
+  }
+
+  connect() {
+    clearTimeout(this.retryTimer);
+    this.status('Připojuji k jádru AIRY…', 'info');
+    const ws = new WebSocket(this.url);
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    const timeout = setTimeout(() => { if (ws.readyState !== 1) ws.close(); }, CONNECT_TIMEOUT_MS);
+    ws.onopen = () => {
+      clearTimeout(timeout);
+      this.connected = true;
+      this.gen = null;
+      this.mark('connected', { outputLatencyMs: Math.round((this.ctx.outputLatency || 0) * 1000),
+        audioDelayMs: Math.round(this.speech.audioDelay * 1000) });
+      this.showState();
+    };
+    ws.onmessage = (e) => (typeof e.data === 'string' ? this.onJson(JSON.parse(e.data)) : this.onBinary(e.data));
+    ws.onclose = (e) => {
+      clearTimeout(timeout);
+      if (this.ws !== ws) return;
+      const wasConnected = this.connected;
+      this.connected = false;
+      if (wasConnected) this.onFlush({ gen: null, reason: 'disconnected' }); // the core stopped the turn too
+      const port = new URL(this.url).port;
+      const why = e.code === 4401 ? 'odmítlo token' : wasConnected ? 'spojení se přerušilo' : 'neodpovídá';
+      this.mark('disconnected', { code: e.code, wasConnected });
+      this.status(`Jádro AIRY (port ${port}) ${why} – další pokus za ${RETRY_MS / 1000} s. Postava běží samostatně.`, 'error');
+      if (e.code !== 4401) this.retryTimer = setTimeout(() => this.connect(), RETRY_MS);
+    };
+  }
+
+  get audioOn() { return this.ctx?.state === 'running'; }
+
+  /**
+   * Browsers start audio only after a user gesture. Until then nothing is played and nothing is lost:
+   * speech messages and PCM wait in `pending` in their order; the first click or key starts the audio and
+   * plays the queue. Listeners are capture-phase on the window, so any click on the page counts.
+   */
+  watchAudio() {
+    const unlock = (e) => {
+      this.mark('gesture', { type: e?.type, audio: this.ctx.state });
+      if (this.audioOn) return;
+      this.ctx.resume().then(() => {
+        if (!this.audioOn) return;
+        window.removeEventListener('pointerdown', unlock, true);
+        window.removeEventListener('keydown', unlock, true);
+        this.mark('audio.unlocked', { queued: this.pending.length });
+        this.drainPending();
+        this.showState();
+      }).catch((err) => this.mark('error', { message: `audio: ${err.message}` }));
+    };
+    this.ctx.onstatechange = () => {
+      this.mark('audio.state', { state: this.ctx.state });
+      if (this.audioOn) this.drainPending();
+      this.showState();
+    };
+    if (this.audioOn) return;
+    window.addEventListener('pointerdown', unlock, true);
+    window.addEventListener('keydown', unlock, true);
+    this.ctx.resume().catch(() => {}); // allowed without a gesture in some setups (Electron, autoplay policy)
+  }
+
+  drainPending() {
+    const queue = this.pending;
+    this.pending = [];
+    for (const item of queue) {
+      if (item.json) this.onSpeechJson(item.json);
+      else this.onPcm(item.pcm);
+    }
+  }
+
+  onBinary(buffer) {
+    if (!this.audioOn || this.pending.length) this.pending.push({ pcm: buffer });
+    else this.onPcm(buffer);
   }
 
   mark(ev, extra = {}) {
@@ -48,9 +147,18 @@ export class CoreLink {
     if (this.log.length > 4000) this.log.splice(0, 1000);
   }
 
-  send(message) { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(message)); }
+  send(message) {
+    if (this.ws?.readyState === 1) {
+      this.ws.send(JSON.stringify(message));
+      return true;
+    }
+    return false;
+  }
 
-  say(text) { this.mark('send', { text }); this.send({ type: 'chat.send', text }); }
+  say(text) {
+    this.mark('send', { text });
+    if (!this.send({ type: 'chat.send', text })) this.status('Zprávu nelze odeslat: jádro AIRY není připojené.', 'error');
+  }
 
   stop() { this.mark('stop.request'); this.send({ type: 'turn.stop' }); }
 
@@ -78,13 +186,16 @@ export class CoreLink {
       case 'turn.state': this.onTurnState(m); break;
       case 'chat.delta': this.text += m.text; break;
       case 'chat.done': this.mark('chat.done', { cancelled: m.cancelled }); this.text = ''; break;
-      case 'speech.begin': this.onBegin(m); break;
-      case 'speech.end': {
-        const s = this.sentences.find((x) => x.seq === m.seq);
-        if (s) s.bytes = m.bytes;
+      case 'speech.begin':
+      case 'speech.end':
+        // Speech waits with its PCM while audio is locked, so begin / PCM / end stay in order.
+        if (!this.audioOn || this.pending.length) this.pending.push({ json: m });
+        else this.onSpeechJson(m);
         break;
-      }
-      case 'speech.flush': this.onFlush(m); break;
+      case 'speech.flush':
+        this.pending = []; // cancelled by Stop / barge-in / new question: nothing of it may play later
+        this.onFlush(m);
+        break;
       case 'barge': this.mark('barge', { stopMs: m.stopMs }); break;
       case 'transcript': this.mark('transcript', { text: m.text, sttMs: m.sttMs }); break;
       case 'metrics': this.mark('metrics', m); break;
@@ -120,6 +231,15 @@ export class CoreLink {
     // 'speaking' / 'idle' from the core are not used for the body: the audio clock here decides.
   }
 
+  onSpeechJson(m) {
+    if (m.type === 'speech.begin') this.onBegin(m);
+    else {
+      const s = this.sentences.find((x) => x.seq === m.seq);
+      if (s) s.bytes = m.bytes;
+      this.mark('speech.end', { seq: m.seq, bytes: m.bytes, cancelled: m.cancelled });
+    }
+  }
+
   onBegin(m) {
     this.mark('speech.begin', { seq: m.seq, engine: m.engine, cues: m.cues.length, ttsFirstMs: m.ttsFirstMs });
     // Registered at once: its PCM may follow immediately. Lip-sync node of this voice (engine + language,
@@ -131,24 +251,19 @@ export class CoreLink {
     this.sentences.push(s);
   }
 
-  /** Audio context, the default voice's lip-sync node, and the connection. */
-  async start() {
-    this.speech.ctx ??= new AudioContext();
-    await this.speech.ctx.resume();
-    if (this.speech.mode === 'wlipsync') await this.speech.lipsFor('pocket', 'cs');
-    await this.ready;
-    this.mark('connected', { outputLatencyMs: Math.round((this.ctx.outputLatency || 0) * 1000),
-      audioDelayMs: Math.round(this.speech.audioDelay * 1000) });
-  }
-
   /** Binary frame: [1][uint32 generation][s16le PCM]. */
   onPcm(buffer) {
     const view = new DataView(buffer);
-    if (view.getUint8(0) !== 1 || view.getUint32(1) !== this.gen) return; // from before a flush
+    if (view.getUint8(0) !== 1) return;
+    const gen = view.getUint32(1);
+    if (this.gen === null) this.gen = gen; // first audio after (re)connecting
+    if (gen !== this.gen) return; // from before a flush
     const s = this.sentences.find((x) => x.bytes === null || x.received < x.bytes);
     if (!s) return;
     const pcm = new Int16Array(buffer.slice(5));
     s.received += pcm.byteLength;
+    this.receivedBySeq ??= new Map();
+    this.receivedBySeq.set(s.seq, s.received); // test evidence: bytes played per sentence
     this.schedule(s, pcm);
   }
 
@@ -287,7 +402,7 @@ export class CoreLink {
 
   /** Tells the core how many bytes have been heard (its playback thread waits for this). */
   ack() {
-    if (!this.ctx || this.ws.readyState !== 1) return;
+    if (!this.ctx || this.ws?.readyState !== 1 || this.gen === null) return;
     const now = this.ctx.currentTime;
     let bytes = 0;
     while (this.byteMarks.length && this.byteMarks[0][0] <= now) bytes = this.byteMarks.shift()[1];
@@ -331,7 +446,7 @@ export class CoreLink {
       await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
       this.micNode = new AudioWorkletNode(ctx, 'mic-16k');
       this.micNode.port.onmessage = (e) => {
-        if (this.ws.readyState !== 1) return;
+        if (this.ws?.readyState !== 1) return;
         const frame = new Uint8Array(641);
         frame[0] = 2;
         frame.set(new Uint8Array(e.data), 1);
