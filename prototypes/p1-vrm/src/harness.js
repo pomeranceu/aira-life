@@ -1044,7 +1044,27 @@ async function run(p1) {
       record(n, name, t0, extra);
     };
     const t00 = performance.now();
-    if (params.get('script') === 'moves') {
+    if (params.get('script') === 'agent') {
+      // Agent tasks typed in the window (2026-11-27 rework): music really playing, surprise, search, page reading,
+      // a failing tool. Music is confirmed only by the audio element's "playing" event in this page.
+      const tasks = ['Najdi mi nějakou hudbu.', 'Vypni hudbu.', 'Pusť mi něco na pozadí.', 'Vypni to.', 'Překvap mě.',
+        'Najdi mi něco zajímavého.', 'Otevři stránku https://cs.wikipedia.org/wiki/Olomouc a řekni mi, kolik má Olomouc obyvatel.',
+        'Přečti mi stránku http://192.168.1.1/.'];
+      for (const [i, text] of tasks.entries()) {
+        const t0 = performance.now();
+        core.mark('case', { n: i + 1, name: text });
+        core.say(text);
+        await quiet(t0);
+        record(i + 1, text, t0, {
+          music: core.log.filter((x) => x.t > t0 && x.ev.startsWith('music.')).map((x) => `${x.ev}:${x.name ?? x.error ?? ''}`),
+          musicPlayingNow: Boolean(core.music && !core.music.audio.paused), musicName: core.music?.name ?? null,
+          dancePlayed: p1.director.log.filter((x) => x.run && String(x.run).startsWith('dance') && x.t * 1000 > t0).map((x) => x.run) });
+        await sleep(i === 0 || i === 2 ? 6000 : 2000); // let the music play a while
+      }
+      results.minutes = +((performance.now() - t00) / 60000).toFixed(1);
+      core.stopMic();
+      results.coreLog = core.log;
+    } else if (params.get('script') === 'moves') {
       // Dance commands said naturally, from standing and from sitting, and sitting itself (2026-11-19 fix).
       const moves = [['Zatanči (stojí)', 'm1-dance', 9000], ['Sedni si', 'm2-sit', 3000], ['Pojď si zatancovat (sedí)', 'm3-dance-sit', 12000],
         ['Rozjeď nějaký tanec', 'm4-rozjed', 9000], ['Zatancuj mi', 'm5-zatancuj', 9000], ['Začni tančit', 'm6-zacni', 9000]];

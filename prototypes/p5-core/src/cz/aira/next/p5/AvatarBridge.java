@@ -283,7 +283,7 @@ public final class AvatarBridge {
             "sit_down", Pattern.compile("\\b(sednu si|sedám si|sedla jsem si|posadím se|posadila jsem se|jsem si sedla)\\b"),
             "stand_up", Pattern.compile("\\b(vstanu|vstávám|vstala jsem|postavím se|stoupnu si)\\b"),
             "dance", Pattern.compile("\\b(zatančím|zatancuju|zatančila jsem|tak tančím|začnu tančit|začínám tančit|už tančím|teď tančím"
-                    + "|teď už tančím|pustím se do tance|ukážu(?: ti)?(?: [\\p{L}]+){0,2} tan|předvedu(?: ti)?(?: [\\p{L}]+){0,2} tan)"),
+                    + "|teď už tančím|pustím se do tance|(?:tančím|tancuju|tancuji) (?:ti|pro tebe)|ukážu(?: ti)?(?: [\\p{L}]+){0,2} tan|předvedu(?: ti)?(?: [\\p{L}]+){0,2} tan)"),
             "stretch", Pattern.compile("\\b(protáhnu se|protáhla jsem se)\\b"),
             "bow", Pattern.compile("\\b(ukloním se|uklonila jsem se)\\b"),
             "celebrate", Pattern.compile("\\b(zajásám|zajásala jsem)\\b"));
@@ -307,7 +307,7 @@ public final class AvatarBridge {
         return null;
     }
     private static final Pattern NOT_A_CLAIM = Pattern.compile(
-            "\\?|\\b(můžu|mohu|můžeme|mohla bych|chceš|chtěl|chtěla|kdyby|kdybys|neumím|nebudu|nechci|nemůžu|nemohu|zkusím|klidně|jestli"
+            "(?U)\\?|\\b(můžu|mohu|můžeme|mohla bych|chceš|chtěl|chtěla|kdyby|kdybys|neumím|nebudu|nechci|nemůžu|nemohu|zkusím|klidně|jestli"
                     + "|občas|někdy|umím|dokážu|ráda si|rád si)\\b");
 
     /**
@@ -315,9 +315,12 @@ public final class AvatarBridge {
      * questions ("Můžu si sednout?", "Klidně zatančím, chceš?") are not claims.
      */
     public static String claimedAction(String sentence) {
-        String s = sentence.toLowerCase(java.util.Locale.ROOT);
-        if (isOffer(s)) return null;
-        for (Map.Entry<String, Pattern> e : CLAIMS.entrySet()) if (e.getValue().matcher(s).find()) return e.getKey();
+        // Judged per clause: "Zatančila jsem si hadí tanec – líbilo se ti to?" is a claim followed by a question
+        // (live test 2026-11-27: the trailing "?" hid the claim and she did not dance).
+        for (String clause : sentence.toLowerCase(java.util.Locale.ROOT).split("\\s[–—-]\\s|[,;:]")) {
+            if (isOffer(clause)) continue;
+            for (Map.Entry<String, Pattern> e : CLAIMS.entrySet()) if (e.getValue().matcher(clause).find()) return e.getKey();
+        }
         return null;
     }
 

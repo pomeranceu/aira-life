@@ -18,7 +18,7 @@ public final class Feminine {
     private static final Pattern BEFORE = Pattern.compile("(?iuU)\\b(\\p{L}{2,}?)(l)(\\s+(?:jsem|bych))\\b");
     // "jsem to udělal", "bych to udělal", "jsem byl"
     private static final Pattern AFTER = Pattern.compile("(?iuU)\\b((?:jsem|bych)\\s+" + PRONOUNS + ")(\\p{L}{2,}?)(l)\\b");
-    private static final Pattern GLAD = Pattern.compile("(?iuU)\\b(jsem|bych|budu)(\\s+)rád\\b|\\b(rád)(\\s+(?:bych|jsem|budu))\\b");
+    private static final Pattern GLAD = Pattern.compile("(?iuU)\\b(jsem|bych|budu|mám)(\\s+)rád\\b|\\b(rád)(\\s+(?:bych|jsem|budu))\\b");
     private static final Pattern ALONE = Pattern.compile("(?iuU)\\b(jsem|bych)(\\s+)sám\\b|\\b(sám)(\\s+(?:jsem|bych))\\b");
     // Words ending in -l that are not past participles (after "jsem": "jsem tvůj cíl").
     private static final Set<String> NOT_VERBS = Set.of("cíl", "styl", "model", "hotel", "anděl", "kostel", "úhel", "sval", "kanál",

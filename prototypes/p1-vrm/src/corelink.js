@@ -272,6 +272,55 @@ export class CoreLink {
     return undefined;
   }
 
+  // ---- music (core: MusicTools): an internet radio stream played by an audio element of this page ----------
+
+  musicVolume() { return this.speakingSince ? 0.12 : 0.35; } // quieter while AIRA speaks
+
+  /**
+   * Tries the stations in order until one really plays (the element's "playing" event, at most 6 s each) and only
+   * then answers the core; otherwise it reports that none could be started.
+   */
+  async playMusic(m) {
+    this.stopMusic(null);
+    let lastError = '';
+    for (const st of m.stations ?? []) {
+      const audio = new Audio();
+      audio.preload = 'none';
+      audio.volume = this.musicVolume();
+      audio.src = st.url;
+      const ok = await new Promise((resolve) => {
+        const done = (v, why) => { clearTimeout(timer); lastError = why ?? lastError; resolve(v); };
+        const timer = setTimeout(() => done(false, 'stanice neodpověděla do 6 s'), 6000);
+        audio.addEventListener('playing', () => done(true), { once: true });
+        audio.addEventListener('error', () => done(false, `chyba přehrávače ${audio.error?.code ?? ''}`), { once: true });
+        audio.play().catch((err) => done(false, err.message));
+      });
+      if (ok) {
+        this.music = { audio, name: st.name };
+        this.mark('music.playing', { name: st.name });
+        this.send({ type: 'music.state', id: m.id, playing: true, name: st.name });
+        return;
+      }
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    this.mark('music.failed', { error: lastError });
+    this.send({ type: 'music.state', id: m.id, playing: false, error: lastError || 'žádná stanice' });
+  }
+
+  stopMusic(m) {
+    const wasPlaying = Boolean(this.music);
+    if (this.music) {
+      this.music.audio.pause();
+      this.music.audio.removeAttribute('src');
+      this.music.audio.load();
+      this.mark('music.stopped', { name: this.music.name });
+      this.music = null;
+    }
+    if (m) this.send({ type: 'music.state', id: m.id, wasPlaying });
+  }
+
   /** Tells the core where the body is and what it is doing (goes into AIRA's prompt). */
   sendState() {
     const posture = this.posture ?? (this.director.state === 'sitting' ? 'sitting' : 'standing');
@@ -408,6 +457,8 @@ export class CoreLink {
         this.onFlush(m);
         break;
       case 'avatar.command': this.onAvatarCommand(m); break;
+      case 'music.play': this.playMusic(m); break;
+      case 'music.stop': this.stopMusic(m); break;
       case 'approval.request':
         this.mark('approval.request', { tool: m.tool, action: m.action });
         if (this.onApproval) this.onApproval(m, (approved) => this.send({ type: 'approval.answer', id: m.id, approved }));
@@ -536,6 +587,7 @@ export class CoreLink {
     if (!this.speakingSince) this.speakingSince = now;
     if (this.director.state !== 'sitting') this.setState('speaking', `sentence ${s.seq}`);
     this.queuedAction?.fire(); // a longer action the model started goes with this sentence
+    if (this.music) this.music.audio.volume = this.musicVolume();
     const method = this.speech.mode === 'wlipsync' && !s.lips ? 'rms' : this.speech.mode === 'text' ? 'rms' : this.speech.mode;
     this.speech.current = { stream: true, start: 0, delay: this.speech.audioDelay, lips: s.lips, method, voice: `${s.engine}-${s.lang}`,
       energyAt: (t) => this.energyAt(t) };
@@ -575,6 +627,7 @@ export class CoreLink {
       this.sentences = this.sentences.filter((x) => x.bytes === null || x.received < x.bytes);
       if (this.sentences.length) return this.scheduleEnd();
       this.mark('speech.ended');
+      if (this.music) this.music.audio.volume = 0.35;
       this.speakingSince = null;
       this.speech.current = null;
       this.life.setMouth(null, 0);

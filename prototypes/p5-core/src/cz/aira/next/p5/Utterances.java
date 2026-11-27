@@ -58,7 +58,7 @@ public final class Utterances {
             + "soubor|slozk|vytvor|"
             + "zapis|uloz|precti|stranku|stranka|webu|internet|http|www|"
             // open requests where she should decide and act on her own (and not invent what she "found")
-            + "zajimav|rekni mi neco|neco mi rekni|povidej|co budeme|co navrhujes|co bys navrhla|vymysli|napad|nudim|bav me)");
+            + "zajimav|prekvap|noveho|deje ve svete|rekni mi neco|neco mi rekni|povidej|co budeme|co navrhujes|co bys navrhla|vymysli|napad|nudim|bav me)");
 
     /**
      * True when a message probably asks for a tool or a body action. Such turns let the model think first:
@@ -87,15 +87,44 @@ public final class Utterances {
             "\\b(najdi|vyhledej|hledej|dohledej|zjisti|aktualn\\w*|zprav[ay]|novink\\w*|pocasi|prset|predpoved\\w*|kurz|kolik\\w*( \\w+){0,3} stoj\\w*"
             + "|cen[ay] |http|www|stranku|webu)|\\b(vytvor|zapis|uloz|precti|otevri|najdi)\\w*\\b.*\\b(soubor\\w*|slozk\\w*)");
 
+    private static final java.util.regex.Pattern MUSIC_REQUEST = java.util.regex.Pattern.compile(
+            "\\b(hudb\\w*|pisn\\w*|pisnick\\w*|skladb\\w*|playlist\\w*|radi[oa]\\w*|muzik\\w*)\\b|\\bpust\\w*( mi)? (neco|nejak\\w*)");
+
+    // "Vypni hudbu.", "Zastav to.", "Ztlum tu muziku." — never a request to play (live test: "Vypni hudbu" started it again).
+    private static final java.util.regex.Pattern MUSIC_STOP = java.util.regex.Pattern.compile(
+            "\\b(vypni|vypnout|zastav|zastavit|ztlum|stopni|utlum)\\w*( mi| prosim| uz)*( tu| tu tu| tuhle)? (hudb\\w*|muzik\\w*|radi\\w*|pisn\\w*|pisnick\\w*|to)\\b");
+
+    public static boolean asksForMusicStop(String text) {
+        return MUSIC_STOP.matcher(normalize(text)).find();
+    }
+
+    /** "Najdi mi nějakou hudbu", "Pusť mi něco na pozadí", "Zahraj písničku". */
+    public static boolean asksForMusic(String text) {
+        return !asksForMusicStop(text) && MUSIC_REQUEST.matcher(normalize(text)).find();
+    }
+
+    /** A style for music_play from the words, else something calm for the background. */
+    public static String musicStyle(String text) {
+        String n = normalize(text);
+        if (n.matches(".*\\b(lofi|lo fi)\\b.*")) return "lofi";
+        if (n.matches(".*\\bjazz\\w*.*")) return "jazz";
+        if (n.matches(".*\\b(klasick|vazn)\\w*.*")) return "classical";
+        if (n.matches(".*\\brock\\w*.*")) return "rock";
+        if (n.matches(".*\\bpop\\w*.*")) return "pop";
+        if (n.matches(".*\\b(tanec|tanecn|party)\\w*.*")) return "dance";
+        if (n.matches(".*\\b(cesk|cz)\\w*.*")) return "czech";
+        return "chillout";
+    }
+
     /** A plain request to search (not a file operation): "najdi mi…", "jaké bude počasí", "kolik to stojí". */
     public static boolean asksForSearch(String text) {
         String n = normalize(text);
-        return TOOL_REQUEST.matcher(n).find() && !n.matches(".*\\b(soubor|slozk)\\w*.*") && !n.matches(".*\\b(http|www)\\b.*");
+        return TOOL_REQUEST.matcher(n).find() && !asksForMusic(text) && !n.matches(".*\\b(soubor|slozk)\\w*.*") && !n.matches(".*\\b(http|www)\\b.*");
     }
 
     /** True when the message plainly asks for a tool, so an answer without any tool call is not accepted at once. */
     public static boolean asksForTool(String text) {
-        return TOOL_REQUEST.matcher(normalize(text)).find();
+        return TOOL_REQUEST.matcher(normalize(text)).find() || asksForMusic(text);
     }
 
     /** Which dance the words ask for: dance_snake / dance_rumba / dance_uprock, else dance (her choice). */

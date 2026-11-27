@@ -89,6 +89,7 @@ public final class EngineCheck {
         check("sit_down".equals(AvatarBridge.claimedAction("Jasně, sednu si.")) && "sit_down".equals(AvatarBridge.claimedAction("Tak, sedím.", a -> a.equals("sit_down")))
                 && AvatarBridge.claimedAction("Jsem tady na obrazovce, tančím, sedím si, bavím se s tebou.", a -> false) == null
                 && "dance".equals(AvatarBridge.claimedAction("Tak se dívej, zatančím ti!"))
+                && "dance".equals(AvatarBridge.claimedAction("Tancuji ti hadím tanec a pak se usměji."))
                 && AvatarBridge.claimedAction("Můžu si sednout, jestli chceš.") == null && AvatarBridge.claimedAction("Mám si sednout?") == null
                 && AvatarBridge.claimedAction("Tohle neumím, ale klidně zatančím.") == null, "oznámený pohyb poznán, nabídka a otázka ne");
         check(ConversationEngine.pseudoToolCalls("Jasně, podívám se! [[web_search query=\"zajímavé fakta o vesmíru\"]]").toString()
@@ -101,15 +102,22 @@ public final class EngineCheck {
                 .equals("něco divného v přírodě nebo vesmíru") && ConversationEngine.searchQuery("Hledám to teď.", "Jaké bude počasí v Brně?")
                 .equals("Jaké bude počasí v Brně?"), "dotaz pro hledání, které slíbila: "
                 + ConversationEngine.searchQuery("Jojo, to je nápad. Hledám něco divného v přírodě nebo vesmíru.", "x"));
-        check(java.util.stream.Stream.of("A co ty?", "Ty jak?", "Máš chuť na něco dalšího?", "Co bys rád/a věděl/a?", "A co tě na mně zajímá?",
-                "Co dalšího?", "Máš na něco dalšího chuť?", "Co si o tom myslíš?", "Co ty, co jsi dělal?", "Co chceš vědět?",
-                "Takové jednoduché počty, co?").allMatch(q -> ConversationEngine.FILLER_QUESTION.matcher(q).matches())
-                && java.util.stream.Stream.of("Mám ti to najít?", "Jak se jmenuje tvůj pes?", "Chceš, abych zatančila rumbu, nebo uprock?",
-                "Myslíš to vážně?").noneMatch(q -> ConversationEngine.FILLER_QUESTION.matcher(q).matches()), "vatová otázka na konci se pozná");
         check(SpeechTrace.words("Jasně! [[web_search query=\"vesmír\"]]").equals(List.of("jasně")), "zápis nástroje se nepočítá do slov");
-        check(ConversationEngine.dropGreeting("Ahoj! Historie Prahy je dlouhá.").equals("Historie Prahy je dlouhá.")
-                && ConversationEngine.dropGreeting("Ahoj znovu, tak co dál?").equals("Tak co dál?")
-                && ConversationEngine.dropGreeting("Ahojky jsou fajn.").equals("Ahojky jsou fajn."), "opakovaný pozdrav se vynechá");
+
+        check(Utterances.asksForMusic("Najdi mi nějakou hudbu.") && Utterances.asksForMusic("Pusť mi něco na pozadí.")
+                && Utterances.asksForTool("Najdi mi nějakou hudbu.") && !Utterances.asksForSearch("Najdi mi nějakou hudbu.")
+                && !Utterances.asksForMusic("Kolik je hodin?") && Utterances.musicStyle("pusť mi nějaký jazz").equals("jazz")
+                && Utterances.musicStyle("Najdi mi nějakou hudbu.").equals("chillout"), "hudební požadavek a výchozí styl");
+
+        check(ConversationEngine.MUSIC_PROMISE.matcher("Pustila jsem si něco v žánru chillout pro relaxaci.").find()
+                && !ConversationEngine.MUSIC_PROMISE.matcher("Máš ráda hudbu?").find() && Feminine.fix("Mám rád jazz.").equals("Mám ráda jazz.")
+                && Feminine.fix("Máš rád jazz?").equals("Máš rád jazz?"), "slib hudby a mám ráda");
+
+        check(Utterances.asksForMusicStop("Vypni hudbu.") && Utterances.asksForMusicStop("Vypni to.") && !Utterances.asksForMusic("Vypni hudbu.")
+                && !Utterances.asksForMusicStop("Pusť mi něco na pozadí."), "zastavení hudby není žádost o hudbu");
+
+        check("dance".equals(AvatarBridge.claimedAction("Zatančila jsem si krátký hadí tanec – líbilo se ti to?"))
+                && AvatarBridge.claimedAction("Mám si zatančit, chceš?") == null, "oznámení před otázkou v téže větě");
 
         // ---- chunker
         String longSentence = "Dnes ráno bylo v Praze zataženo a mlhavo, odpoledne se ale vyjasnilo, teploty vystoupaly až na "

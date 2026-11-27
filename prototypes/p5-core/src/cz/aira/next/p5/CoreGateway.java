@@ -73,6 +73,7 @@ public final class CoreGateway extends WebSocketServer {
     private final AiraEventBus bus = new AiraEventBus();
     private final AiraConfig config;
     private final AvatarBridge avatar = new AvatarBridge(this::sendJson);
+    private final MusicTools music = new MusicTools(this::sendJson);
     private SpeechTrace trace;
     private final ConversationStore store;
     private final ConversationEngine engine;
@@ -102,9 +103,13 @@ public final class CoreGateway extends WebSocketServer {
         config.set(Keys.VAD_SILENCE_MS, System.getProperty("aira.p5.vadSilenceMs", "1100"));
         // Qwen voice is English (P3 decision); "auto" let the server guess the language per sentence.
         if ("auto".equals(config.get(Keys.TTS_LANGUAGE))) config.set(Keys.TTS_LANGUAGE, "english");
-        // 0.5 instead of AIRA's 0.7: fewer slips (7 x 8 = 64 twice in three runs at 0.7) and fewer filler questions
-        // (persona check 2026-11-18: ending with a question 1/10 at 0.5, 4-9/10 at 0.7). -Daira.p5.temperature overrides.
-        config.set(Keys.AI_TEMPERATURE, System.getProperty("aira.p5.temperature", "0.5"));
+        // AIRA's 0.7 again: at 0.5 the model copied its own previous replies word for word in live use ("Jojo, jo! ..."
+        // three times in a row, 2026-11-19). -Daira.p5.temperature overrides.
+        config.set(Keys.AI_TEMPERATURE, System.getProperty("aira.p5.temperature", "0.7"));
+        // Context for dozens of messages: AIRA's default window was 24 messages (12 turns), so a fact from earlier in a
+        // longer talk was gone. 60 messages fit easily into 16k tokens with the short prompt.
+        config.set(Keys.AI_CONTEXT_MESSAGES, System.getProperty("aira.p5.contextMessages", "60"));
+        config.set(Keys.AI_NUM_CTX, System.getProperty("aira.p5.numCtx", "16384"));
 
         MemoryService memory = new MemoryService(Database.openInMemory(), config, bus);
         ApprovalService approvalService = new ApprovalService();
@@ -248,7 +253,10 @@ public final class CoreGateway extends WebSocketServer {
         broker.register(new BuiltInTools.SearchFiles(guard));
         broker.register(new BuiltInTools.ReadTextFile(guard));
         broker.register(new BuiltInTools.CreateTextFile(() -> workspace));
-        LOG.info("Nástroje: web_search, web_read, soubory v " + allowed.get());
+        broker.register(music.new Play());
+        broker.register(music.new Stop());
+        broker.register(new MusicTools.YouTubeOpen());
+        LOG.info("Nástroje: web_search, web_read, music_play, music_stop, youtube_open, soubory v " + allowed.get());
     }
 
     /** MEDIUM/HIGH tool call: the window shows the exact action and the user confirms or refuses it. */
@@ -346,10 +354,12 @@ public final class CoreGateway extends WebSocketServer {
                 }
                 case "avatar.capabilities" -> {
                     avatar.capabilities(m);
+                    music.windowOpen(true);
                     engine.warmUp(); // the body is part of the fixed prompt: let the model process it now
                     LOG.info("Tělo: " + avatar.promptText().replace('\n', ' '));
                 }
                 case "avatar.result" -> avatar.result(m);
+                case "music.state" -> music.state(m);
                 case "avatar.state" -> avatar.state(m);
                 case "avatar.event" -> avatar.event(m);
                 case "approval.answer" -> {
@@ -385,6 +395,7 @@ public final class CoreGateway extends WebSocketServer {
             client = null;
             engine.interrupt();
             avatar.disconnected();
+            music.windowOpen(false);
             approvals.values().forEach(f -> f.complete(false));
             voice.stopMicrophone();
         }
