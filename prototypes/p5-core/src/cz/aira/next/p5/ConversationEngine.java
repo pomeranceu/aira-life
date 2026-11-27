@@ -102,6 +102,7 @@ public final class ConversationEngine implements AutoCloseable {
         boolean interrupted;
         boolean thinking;
         boolean searched;                                  // web_search ran in this turn
+        int searches;                                      // how many times
         boolean read;                                      // web_read ran in this turn
         boolean musicTried;                                // music_play ran in this turn
         boolean commanded;                                 // the user commanded a movement in this message
@@ -536,11 +537,12 @@ public final class ConversationEngine implements AutoCloseable {
                     calls = List.of(new ToolCallRequest("music_play", JSON.createObjectNode().put("style", style)));
                     trace.log("music.kept", "turnId", turn.id, "style", style);
                 }
-                if (calls.isEmpty() && !lastRound && !tools.isEmpty() && !turn.searched && !turn.token.isCancelled()
-                        && (held == null || promiseRetries > 0)) {
+                if (calls.isEmpty() && !lastRound && !tools.isEmpty() && turn.searches < 2 && !turn.token.isCancelled()
+                        && (held == null || promiseRetries > 0 || turn.searched)) {
                     String said = held != null ? held.toString() : parser.visibleText();
                     boolean promised = SEARCH_PROMISE.matcher(said).find();
-                    if (promised || (promiseRetries > 0 && Utterances.asksForSearch(turn.userText))) {
+                    // After a search, only a new promise ("Zkusím najít něco konkrétnějšího…", live 2026-11-27) searches again.
+                    if (promised || (!turn.searched && promiseRetries > 0 && Utterances.asksForSearch(turn.userText))) {
                         String query = searchQuery(said, turn.userText);
                         calls = List.of(new ToolCallRequest("web_search", JSON.createObjectNode().put("query", query)));
                         trace.log("search.kept", "turnId", turn.id, "said", said, "query", query, "promised", promised);
@@ -631,7 +633,8 @@ public final class ConversationEngine implements AutoCloseable {
 
     // A tool call the model wrote as text ("[[web_search query="…"]]", "[[avatar_action: dance]]") instead of calling it.
     static final Pattern MUSIC_PROMISE = Pattern.compile("(?iuU)\\b(pustila jsem|pouštím|pustím ti|pustím)\\b.{0,40}\\b(hudb\\w*|písn\\w*|písničk\\w*|skladb\\w*|rádi\\w*|stanic\\w*|playlist\\w*|chillout|jazz|lofi)");
-    static final Pattern SEARCH_PROMISE = Pattern.compile("(?iu)\\b(hledám|vyhledám|vyhledávám|podívám se|dohledám|zjistím|zjišťuju|zjišťuji|najdu)\\b");
+    static final Pattern SEARCH_PROMISE = Pattern.compile("(?iuU)\\b(hledám|vyhledám|vyhledávám|podívám se|dohledám|zjistím|zjišťuju|zjišťuji|najdu"
+            + "|zkusím (?:vy|do)?hledat|zkusím najít|zkusím zjistit)\\b");
 
     /** What to search for: what she said she is looking for ("Hledám něco divného v přírodě."), else the user's words. */
     static String searchQuery(String said, String userText) {
@@ -906,7 +909,7 @@ public final class ConversationEngine implements AutoCloseable {
             e.put("seconds", r.seconds());
             turn.avatarEvents.add(e);
         } else {
-            if ("web_search".equals(call.name())) turn.searched = true;
+            if ("web_search".equals(call.name())) { turn.searched = true; turn.searches++; }
             if ("web_read".equals(call.name())) turn.read = true;
             if ("music_play".equals(call.name())) turn.musicTried = true;
             ToolCallResult r = broker.execute(call, turn.token);

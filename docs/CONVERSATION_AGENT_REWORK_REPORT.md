@@ -63,11 +63,36 @@ Ukázky tónu jsou jen popisy, aby je model nemohl zkopírovat doslova. Teplota 
 
 `run.ps1 -Check` (EngineCheck, CueTrackerCheck) prošel.
 
-## 4. Problémy a omezení
+## 4. Lokální SearXNG (doplněno 2026-11-28)
 
-- **Vyhledávání:** DuckDuckGo vrací 403, záložní hledání přes Wikipedii je slabé. Návrh:
-  - lokální **SearXNG** (podpora přes `AIRA_SEARXNG_URL` už je; instalace potřebuje stažení a tvůj souhlas),
-  - nebo **Brave Search API** s klíčem v proměnné prostředí `BRAVE_API_KEY` (bezplatný tarif, klíč nikdy do kódu).
+**Instalace** (se souhlasem uživatele):
+- staženo `searxng-master.zip` (7,3 MB) z github.com/searxng/searxng, licence AGPL-3.0, kód je beze změn;
+- balíčky podle jeho `requirements.txt` jsou v samostatném venv (103 MB);
+- vše je v `D:\AI\AIRA-Next-data\searxng`:
+  - `settings.yml`: jen 127.0.0.1:8888, formát JSON zapnutý, limiter vypnutý, náhodný `secret_key` vygenerovaný lokálně.
+
+**Spuštění:**
+- `services/Start-AIRA-Next-Backends.ps1` spouští SearXNG přes `services/searxng/run_searxng.py`.
+- Windows nemá unixový modul `pwd`, který SearXNG importuje jen kvůli chybové hlášce Valkey. Nahrazuje ho malá náhrada `services/searxng/pwd.py`.
+- Některé vyhledávače se nenačtou (wikidata, openstreetmap) a DuckDuckGo hlásí CAPTCHA. Výsledky dodávají ostatní, například Google CSE.
+
+**AIRA:**
+- `web_search` zkouší nejdřív `AIRA_SEARXNG_URL`, výchozí je `http://127.0.0.1:8888`. Když neodpoví, pokračuje na Brave, DuckDuckGo a Wikipedii.
+- Dotaz trvá 300–480 ms, „počasí Brno“ vrací 20 relevantních českých výsledků.
+- **Jádro nově rozpozná i slib „Zkusím najít / vyhledat…“.** Po prvním hledání smí hledat ještě jednou, pokud model slíbí přesnější dotaz. V živém testu tak u „Najdi mi něco zajímavého“ hledalo „novou vědeckou zprávu, zajímavost nebo aktuální událost“ místo doslovné věty uživatele.
+
+**Hudba:**
+- Ve dvou bězích nehrála žádná stanice. Okno zkoušelo až 6 stanic po 6 s, ale jádro čekalo jen 11 s, takže výsledek nikdy nedostalo a model to zkusil až šestkrát.
+- Nově okno zkouší 3 stanice po 5 s a jádro čeká 17 s. Při selhání model dostane pokyn zkusit nejvýš jednou jiný styl.
+- Výsledek každé stanice se zapisuje do `music.failed`.
+- SomaFM teď z tohoto počítače vrací 403. Ostatní stanice v prohlížeči hrají do 1 s.
+- Proč v Edge vypršely všechny 3 stanice, nevím jisté. V dalším běhu hrála hudba hned napoprvé.
+
+**Poslední běh testu agenta** se nedokončil: do okna přišla psaná zpráva „ahoj“, kterou testovací skript neposílá, a přerušila ho.
+
+## 5. Problémy a omezení
+
+- **Vyhledávání:** vyřešeno lokálním SearXNG (oddíl 4). Kvalita výsledků závisí na tom, které vyhledávače SearXNG zrovna nezablokují.
 - **YouTube** se zatím jen otevře v prohlížeči. Přímé přehrání konkrétního videa by potřebovalo klíč YouTube Data API. Scrapování nepoužívám.
 - **Model 9B:**
   - zhruba ve 13 z 31 odpovědí se ještě ptá (obecné otázky jádro vypustí, konkrétní nechá);

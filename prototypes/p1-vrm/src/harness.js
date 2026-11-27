@@ -1056,7 +1056,7 @@ async function run(p1) {
         core.say(text);
         await quiet(t0);
         record(i + 1, text, t0, {
-          music: core.log.filter((x) => x.t > t0 && x.ev.startsWith('music.')).map((x) => `${x.ev}:${x.name ?? x.error ?? ''}`),
+          music: core.log.filter((x) => x.t > t0 && x.ev.startsWith('music.')).map((x) => `${x.ev}:${x.name ?? x.error ?? ''}${x.tried ? ' [' + x.tried.join('; ') + ']' : ''}`),
           musicPlayingNow: Boolean(core.music && !core.music.audio.paused), musicName: core.music?.name ?? null,
           dancePlayed: p1.director.log.filter((x) => x.run && String(x.run).startsWith('dance') && x.t * 1000 > t0).map((x) => x.run) });
         await sleep(i === 0 || i === 2 ? 6000 : 2000); // let the music play a while

@@ -45,6 +45,7 @@ public final class WebTools {
     private static final int MAX_BYTES = 1_500_000;
     private static final int MAX_TEXT = 6000;
     private static final Duration TIMEOUT = Duration.ofSeconds(12);
+    private static final java.util.logging.Logger LOG = java.util.logging.Logger.getLogger("aira.next.web");
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
@@ -83,11 +84,21 @@ public final class WebTools {
             List<String[]> results;
             String backend;
             String searx = System.getenv("AIRA_SEARXNG_URL");
+            if (searx == null || searx.isBlank()) searx = "http://127.0.0.1:8888"; // started by Start-AIRA-Next-Backends.ps1
             String brave = System.getenv("BRAVE_API_KEY");
+            results = List.of();
+            backend = "SearXNG";
             try {
-                if (searx != null && !searx.isBlank()) {
-                    backend = "SearXNG";
-                    results = searxng(searx, query);
+                results = searxng(searx, query);
+            } catch (IOException e) {
+                LOG.info("SearXNG nedostupný (" + e.getMessage() + "), zkouším další vyhledávač.");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return ToolResult.failed("Hledání bylo přerušeno.");
+            }
+            try {
+                if (!results.isEmpty()) {
+                    // local SearXNG answered
                 } else if (brave != null && !brave.isBlank()) {
                     backend = "Brave";
                     results = brave(brave, query);

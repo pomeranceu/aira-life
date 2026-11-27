@@ -100,7 +100,9 @@ public final class EngineCheck {
                 "zápis nástroje bez dotazu: " + ConversationEngine.pseudoToolCalls("Hledám. [[web_search]]", "Jaké bude zítra počasí v Brně?"));
         check(ConversationEngine.searchQuery("Jojo, to je nápad. Hledám něco divného v přírodě nebo vesmíru.", "Najdi mi něco zajímavého.")
                 .equals("něco divného v přírodě nebo vesmíru") && ConversationEngine.searchQuery("Hledám to teď.", "Jaké bude počasí v Brně?")
-                .equals("Jaké bude počasí v Brně?"), "dotaz pro hledání, které slíbila: "
+                .equals("Jaké bude počasí v Brně?")
+                && ConversationEngine.searchQuery("Výsledky jsou samé tipy na výlety. Zkusím najít zajímavost o zvířatech nebo vědě.", "x")
+                .equals("zajímavost o zvířatech nebo vědě"), "dotaz pro hledání, které slíbila: "
                 + ConversationEngine.searchQuery("Jojo, to je nápad. Hledám něco divného v přírodě nebo vesmíru.", "x"));
         check(SpeechTrace.words("Jasně! [[web_search query=\"vesmír\"]]").equals(List.of("jasně")), "zápis nástroje se nepočítá do slov");
 

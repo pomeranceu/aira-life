@@ -146,10 +146,10 @@ public final class MusicTools {
                 return ToolResult.failed("Hledání hudby bylo přerušeno.");
             }
             if (found.isEmpty()) return ToolResult.failed("Pro styl „" + style + "“ jsem nenašla žádnou funkční stanici.");
-            JsonNode r = ask(Map.of("type", "music.play", "stations", found), 11_000); // within the broker's 20 s limit
-            if (r == null) return ToolResult.failed("Okno nepotvrdilo přehrávání, hudba asi nehraje.");
+            JsonNode r = ask(Map.of("type", "music.play", "stations", found), 17_000); // the window tries 3 stations x 5 s; within the broker's 20 s limit
+            if (r == null) return ToolResult.failed("Okno nepotvrdilo přehrávání, hudba asi nehraje. V této odpovědi to znovu nezkoušej.");
             if (!r.path("playing").asBoolean(false)) {
-                return ToolResult.failed("Žádnou z " + found.size() + " stanic se nepodařilo spustit (" + r.path("error").asText("neznámá chyba") + ").");
+                return ToolResult.failed("Žádnou z " + found.size() + " stanic se nepodařilo spustit (" + r.path("error").asText("neznámá chyba") + "). Můžeš jednou zkusit jiný styl, pak to vzdej.");
             }
             return ToolResult.ok("Hraje (potvrzeno přehrávačem): stanice „" + r.path("name").asText() + "“, styl " + style
                     + ". Řekni krátce, co hraje; adresu nečti.");

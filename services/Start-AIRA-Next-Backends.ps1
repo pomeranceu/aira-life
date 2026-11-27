@@ -76,6 +76,9 @@ if ($TtsEngine -eq 'pocket') {
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Write-Host '  tts-xtts ukončeno (přepnuto na Pocket).' -ForegroundColor Cyan }
 }
 Start-Backend "tts-$TtsEngine" $TtsPort $TtsPython @("`"$ToolsDir\tts\aira_tts_server.py`"", '--engine', $TtsEngine, '--port', $TtsPort, '--voice-dir', "`"$VoiceDir`"")
+# Local SearXNG for web_search (installed in AIRA-Next-data\searxng, see docs/CONVERSATION_AGENT_REWORK_REPORT.md).
+$SearxDir = 'D:\AI\AIRA-Next-data\searxng'
+Start-Backend 'searxng' 8888 "$SearxDir\venv\Scripts\python.exe" @("`"$PSScriptRoot\searxng\run_searxng.py`"", "`"$SearxDir`"")
 if (-not $NoQwen) {
     Start-Backend 'tts-qwen' 8080 $QwenServer @()
 } elseif ($TtsEngine -eq 'xtts' -and (Test-Port 8080)) {

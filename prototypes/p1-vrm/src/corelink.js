@@ -277,24 +277,26 @@ export class CoreLink {
   musicVolume() { return this.speakingSince ? 0.12 : 0.35; } // quieter while AIRA speaks
 
   /**
-   * Tries the stations in order until one really plays (the element's "playing" event, at most 6 s each) and only
+   * Tries the stations in order until one really plays (the element's "playing" event, at most 5 s each, 3 stations) and only
    * then answers the core; otherwise it reports that none could be started.
    */
   async playMusic(m) {
     this.stopMusic(null);
     let lastError = '';
-    for (const st of m.stations ?? []) {
+    const tried = [];
+    for (const st of (m.stations ?? []).slice(0, 3)) { // 3 x 5 s stays within the core's 17 s wait
       const audio = new Audio();
       audio.preload = 'none';
       audio.volume = this.musicVolume();
       audio.src = st.url;
       const ok = await new Promise((resolve) => {
         const done = (v, why) => { clearTimeout(timer); lastError = why ?? lastError; resolve(v); };
-        const timer = setTimeout(() => done(false, 'stanice neodpověděla do 6 s'), 6000);
+        const timer = setTimeout(() => done(false, 'stanice neodpověděla do 5 s'), 5000);
         audio.addEventListener('playing', () => done(true), { once: true });
         audio.addEventListener('error', () => done(false, `chyba přehrávače ${audio.error?.code ?? ''}`), { once: true });
         audio.play().catch((err) => done(false, err.message));
       });
+      tried.push(`${st.name}: ${ok ? 'hraje' : lastError}`);
       if (ok) {
         this.music = { audio, name: st.name };
         this.mark('music.playing', { name: st.name });
@@ -305,7 +307,7 @@ export class CoreLink {
       audio.removeAttribute('src');
       audio.load();
     }
-    this.mark('music.failed', { error: lastError });
+    this.mark('music.failed', { error: lastError, tried });
     this.send({ type: 'music.state', id: m.id, playing: false, error: lastError || 'žádná stanice' });
   }
 
