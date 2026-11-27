@@ -537,7 +537,10 @@ public final class ConversationEngine implements AutoCloseable {
                     calls = List.of(new ToolCallRequest("music_play", JSON.createObjectNode().put("style", style)));
                     trace.log("music.kept", "turnId", turn.id, "style", style);
                 }
-                if (calls.isEmpty() && !lastRound && !tools.isEmpty() && turn.searches < 2 && !turn.token.isCancelled()
+                // Not after a page was read or music started: live 2026-11-28 the extra search replaced the read answer
+                // (Olomouc → ZOO) and searched for her own sentence about the radio.
+                if (calls.isEmpty() && !lastRound && !tools.isEmpty() && turn.searches < 2 && !turn.read && !turn.musicTried
+                        && !turn.token.isCancelled()
                         && (held == null || promiseRetries > 0 || turn.searched)) {
                     String said = held != null ? held.toString() : parser.visibleText();
                     boolean promised = SEARCH_PROMISE.matcher(said).find();

@@ -100,3 +100,16 @@ Ukázky tónu jsou jen popisy, aby je model nemohl zkopírovat doslova. Teplota 
   - u hudby někdy přidá vlastní popisek stanice („Chill Lounge Radio“) vedle skutečného názvu.
 - **Thinking** u otevřených úkolů přidá 1–4 s, než AIRA začne mluvit.
 - **STT s reálným mikrofonem** rozpoznával špatně (z dřívějších záznamů). Tento test zadával úkoly psaným textem. Potlačení ozvěny při hrající hudbě není ověřené.
+
+## 6. Další běhy testu agenta (2026-11-28)
+
+- **Běh 5:** 7 z 8 úloh prošlo:
+  - hudba se 2× pustila a 2× vypnula;
+  - „Překvap mě“ → skutečná rumba;
+  - „Najdi něco zajímavého“ → hledání o Marsu;
+  - adresu 192.168 poctivě odmítla.
+  - Chyba: u Olomouce po přečtení stránky jádro ještě samo hledalo a odpověď o ZOO vytlačila počet obyvatel. Oprava: po `web_read` jádro samo nehledá.
+- **Běh 6:**
+  - Olomouc je opravená (103 tisíc obyvatel), hudba i adresa 192.168 v pořádku.
+  - Chyba: na „Najdi mi něco zajímavého“ model pustil hudbu (v kontextu byla hudba třikrát) a jádro pak hledalo jeho větu o rádiu. Oprava: po `music_play` jádro samo nehledá. Ověřeno jen kontrolou sestavení, ne dalším živým během.
+  - „Překvap mě“ tentokrát skončilo jen gestem, bez pohybu nebo nástroje. To je rozptyl modelu 9B.
