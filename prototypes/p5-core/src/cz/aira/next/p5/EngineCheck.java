@@ -104,6 +104,33 @@ public final class EngineCheck {
                 && ConversationEngine.searchQuery("Výsledky jsou samé tipy na výlety. Zkusím najít zajímavost o zvířatech nebo vědě.", "x")
                 .equals("zajímavost o zvířatech nebo vědě"), "dotaz pro hledání, které slíbila: "
                 + ConversationEngine.searchQuery("Jojo, to je nápad. Hledám něco divného v přírodě nebo vesmíru.", "x"));
+        {
+            java.util.Set<String> all = java.util.Set.of("web_search", "web_read", "music_play", "music_stop", AvatarBridge.TOOL);
+            java.util.Random rnd = new java.util.Random(1);
+            java.util.function.Function<String, String> plan = t -> {
+                AgentPlan.Plan p = AgentPlan.forUtterance(t, all, rnd);
+                return p == null ? "-" : p.calls().get(0).name() + " " + p.calls().get(0).arguments() + (p.readTop() ? " +read" : "");
+            };
+            String[][] cases = {
+                    {"Najdi mi nějakou hudbu.", "music_play {\"style\":\"chillout\"}"},
+                    {"Pusť mi něco na pozadí.", "music_play {\"style\":\"chillout\"}"},
+                    {"Máš ráda hudbu?", "-"},
+                    {"Vypni hudbu.", "-"},
+                    {"Ahoj, jak se máš?", "-"},
+                    {"Otevři stránku https://cs.wikipedia.org/wiki/Olomouc a řekni mi, kolik má obyvatel.", "web_read {\"url\":\"https://cs.wikipedia.org/wiki/Olomouc\"}"},
+                    {"Najdi mi recept na svíčkovou, prosím.", "web_search {\"query\":\"recept na svíčkovou\"}"},
+                    {"Jaké bude zítra počasí v Brně?", "web_search {\"query\":\"Jaké bude zítra počasí v Brně?\"}"},
+                    {"Řekni mi něco zajímavého o vesmíru.", "web_search {\"query\":\"zajímavosti vesmíru\"} +read"},
+            };
+            StringBuilder bad = new StringBuilder();
+            for (String[] c : cases) if (!plan.apply(c[0]).equals(c[1])) bad.append("\n   ").append(c[0]).append(" -> ").append(plan.apply(c[0]));
+            String open = plan.apply("Najdi mi něco zajímavého.");
+            if (!open.startsWith("web_search {\"query\":\"zajímavosti ") || !open.endsWith("+read")) bad.append("\n   zajímavé -> ").append(open);
+            java.util.Set<String> surprises = new java.util.TreeSet<>();
+            for (int i = 0; i < 40; i++) surprises.add(plan.apply("Překvap mě.").split(" ")[0]);
+            if (!surprises.equals(java.util.Set.of(AvatarBridge.TOOL, "music_play", "web_search"))) bad.append("\n   překvap -> ").append(surprises);
+            check(bad.length() == 0, "plán jádra pro jasné úkoly" + bad);
+        }
         check(SpeechTrace.words("Jasně! [[web_search query=\"vesmír\"]]").equals(List.of("jasně")), "zápis nástroje se nepočítá do slov");
 
         check(Utterances.asksForMusic("Najdi mi nějakou hudbu.") && Utterances.asksForMusic("Pusť mi něco na pozadí.")
@@ -113,7 +140,8 @@ public final class EngineCheck {
 
         check(ConversationEngine.MUSIC_PROMISE.matcher("Pustila jsem si něco v žánru chillout pro relaxaci.").find()
                 && !ConversationEngine.MUSIC_PROMISE.matcher("Máš ráda hudbu?").find() && Feminine.fix("Mám rád jazz.").equals("Mám ráda jazz.")
-                && Feminine.fix("Máš rád jazz?").equals("Máš rád jazz?"), "slib hudby a mám ráda");
+                && Feminine.fix("Máš rád jazz?").equals("Máš rád jazz?") && Feminine.fix("Mám to rád, když hraje.").equals("Mám to ráda, když hraje.")
+                && ConversationEngine.FILLER_QUESTION.matcher("Co sis přála?").find(), "slib hudby a mám ráda");
 
         check(Utterances.asksForMusicStop("Vypni hudbu.") && Utterances.asksForMusicStop("Vypni to.") && !Utterances.asksForMusic("Vypni hudbu.")
                 && !Utterances.asksForMusicStop("Pusť mi něco na pozadí."), "zastavení hudby není žádost o hudbu");

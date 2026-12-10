@@ -43,7 +43,10 @@ import cz.aira.core.cancellation.CancellationToken;
 public final class MusicTools {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String AGENT = "AIRA-Next/0.1 (local desktop assistant)";
-    private static final List<String> SERVERS = List.of("de1.api.radio-browser.info", "at1.api.radio-browser.info", "nl1.api.radio-browser.info");
+    private static final List<String> SERVERS = List.of("de1.api.radio-browser.info", "de2.api.radio-browser.info", "fi1.api.radio-browser.info",
+            "all.api.radio-browser.info"); // at1/nl1 no longer resolve (2026-12-10)
+    // Last good lookup per style: a short outage of the directory must not stop the music (live 2026-12-10).
+    private static final Map<String, List<Map<String, Object>>> LAST_GOOD = new java.util.concurrent.ConcurrentHashMap<>();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NORMAL).build();
 
     private final Consumer<Map<String, Object>> window;
@@ -108,11 +111,14 @@ public final class MusicTools {
                         if (out.size() >= 6) break;
                     }
                 }
+                if (!out.isEmpty()) LAST_GOOD.put(q, out);
                 return out;
             } catch (IOException e) {
                 last = e;
             }
         }
+        List<Map<String, Object>> cached = LAST_GOOD.get(q);
+        if (cached != null) return cached;
         throw last != null ? last : new IOException("Radio Browser nedostupný");
     }
 

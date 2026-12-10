@@ -448,6 +448,7 @@ public final class ConversationEngine implements AutoCloseable {
                 notes.clear();
             }
             messages.add(ChatMessage.user(turn.userText));
+            boolean planned = runPlan(turn, tools, messages);
 
             SentenceSegmenter segmenter = new SentenceSegmenter();
             // Thinking only where it decides whether a tool is used: the first round of a request for an action.
@@ -460,6 +461,7 @@ public final class ConversationEngine implements AutoCloseable {
                 // before the first word in every turn (persona check 2026-11-18: mean first token 2.5 s -> 0.2 s).
                 default -> config.getBoolean(Keys.OLLAMA_THINK) || Utterances.asksForTool(turn.userText) || Utterances.needsTools(turn.userText);
             };
+            if (planned) thinkFirst = false; // the tool already ran; the model only words the result
             turn.thinking = thinkFirst;
             int promiseRetries = 0;
             boolean emptyThinkingRetried = false;
@@ -554,7 +556,7 @@ public final class ConversationEngine implements AutoCloseable {
                 }
                 if (held != null && !turn.token.isCancelled()) {
                     // No tool call although the user plainly asked for one, or a promise of an action that did not happen.
-                    if (calls.isEmpty() && !lastRound && promiseRetries == 0 && !turn.searched && !turn.musicTried
+                    if (calls.isEmpty() && !lastRound && promiseRetries == 0 && !planned && !turn.searched && !turn.musicTried
                             && (Utterances.asksForTool(turn.userText) || PROMISE.matcher(held).find())) {
                         // (the first time: the model is asked to call the tool itself; see search.kept above)
                         // "Dobrá, tvořím ti nákupní seznam!" and no tool call: not said; the model is asked to act.
@@ -689,6 +691,7 @@ public final class ConversationEngine implements AutoCloseable {
             + "|co\\s+(?:bys|by\\s+sis)\\s+(?:chtěl|chtěla|rád|ráda|ještě)\\b[^?]*\\?"
             + "|(?:a\\s+)?co\\s+(?:tě|tebe)\\s+(?:na\\s+mně\\s+)?(?:zajímá|baví|napadá)\\b[^?]*\\?"
             + "|co\\s+(?:dalšího|ještě|teď)\\b[^?]*\\?"
+            + "|co\\s+(?:sis|by\\s+sis|si)\\s+(?:přál\\w*|chtěl\\w*)\\b[^?]*\\?"
             + "|co\\s+(?:si\\s+)?(?:o\\s+\\w+\\s+)?myslíš\\??"
             + "|co\\s+(?:chceš|bys\\s+chtěl\\w*)\\s+(?:vědět|dělat|slyšet|probrat)\\b[^?]*\\?"
             + "|co\\s+ty\\b[^?]{0,30}\\?"
@@ -817,7 +820,10 @@ public final class ConversationEngine implements AutoCloseable {
         e.put("commanded", true);
         turn.tools.add(e);
         trace.log("music.stop", "turnId", turn.id, "ok", r.success(), "result", r.content());
-        turn.bodyNotes.add(r.success() ? "Na pokyn uživatele jsi právě zastavila hudbu (" + r.content() + ") Řekni to jedním slovem nebo krátkou větou."
+        // "Žádná hudba nehrála" is a success too, but nothing was stopped (live 2026-12-10: "Zastavila jsem ji.").
+        boolean stopped = r.success() && !r.content().startsWith("Žádná");
+        turn.bodyNotes.add(stopped ? "Na pokyn uživatele jsi právě zastavila hudbu. Řekni to jedním slovem nebo krátkou větou."
+                : r.success() ? "Uživatel chtěl vypnout hudbu, ale žádná nehrála. Řekni to krátce; netvrď, že jsi něco zastavila."
                 : "Hudbu se nepodařilo zastavit: " + r.content() + " Řekni to.");
     }
 
@@ -888,6 +894,35 @@ public final class ConversationEngine implements AutoCloseable {
             LOG.info("turn=" + turn.id + " pohyb " + action + " (" + why + ") ok=" + r.ok());
         });
         turn.avatarEvents.add(e);
+        return true;
+    }
+
+    private static final Pattern RESULT_URL = Pattern.compile("https?://[^\\s)]+");
+
+    /**
+     * Runs the core's own plan for a clear task (AgentPlan) before the model is asked; the calls and results go into
+     * the conversation as if the model had made them. Returns true when something ran.
+     */
+    private boolean runPlan(Turn turn, List<ToolSpec> tools, List<ChatMessage> messages) {
+        Set<String> names = new java.util.HashSet<>();
+        for (ToolSpec t : tools) names.add(t.name());
+        AgentPlan.Plan plan = AgentPlan.forUtterance(turn.userText, names, java.util.concurrent.ThreadLocalRandom.current());
+        if (plan == null || turn.token.isCancelled()) return false;
+        trace.log("plan", "turnId", turn.id, "why", plan.why(), "calls", plan.calls().stream().map(c -> c.name() + " " + c.arguments()).toList());
+        LOG.info("turn=" + turn.id + " plán jádra: " + plan.why());
+        for (ToolCallRequest call : plan.calls()) {
+            if (turn.token.isCancelled()) break;
+            messages.add(ChatMessage.assistantToolCalls("", List.of(call)));
+            String result = runTool(turn, call);
+            messages.add(ChatMessage.toolResult(call.name(), result));
+            Matcher best = RESULT_URL.matcher(result);
+            if (plan.readTop() && "web_search".equals(call.name()) && names.contains("web_read") && best.find() && !turn.token.isCancelled()) {
+                ToolCallRequest read = new ToolCallRequest("web_read", JSON.createObjectNode().put("url", best.group()));
+                messages.add(ChatMessage.assistantToolCalls("", List.of(read)));
+                messages.add(ChatMessage.toolResult("web_read", runTool(turn, read)));
+            }
+        }
+        messages.add(ChatMessage.user("(Pokyn aplikace, uživatel ho nevidí: " + plan.hint() + " O tomto pokynu nemluv.)"));
         return true;
     }
 

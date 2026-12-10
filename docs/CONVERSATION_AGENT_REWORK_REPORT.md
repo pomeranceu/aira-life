@@ -113,3 +113,38 @@ Ukázky tónu jsou jen popisy, aby je model nemohl zkopírovat doslova. Teplota 
   - Olomouc je opravená (103 tisíc obyvatel), hudba i adresa 192.168 v pořádku.
   - Chyba: na „Najdi mi něco zajímavého“ model pustil hudbu (v kontextu byla hudba třikrát) a jádro pak hledalo jeho větu o rádiu. Oprava: po `music_play` jádro samo nehledá. Ověřeno jen kontrolou sestavení, ne dalším živým během.
   - „Překvap mě“ tentokrát skončilo jen gestem, bez pohybu nebo nástroje. To je rozptyl modelu 9B.
+
+## 7. Plán jádra pro jasné úkoly (2026-12-10)
+
+**Proč:** model qwen3.5:9b si nástroj vybíral nespolehlivě. Na „Najdi mi něco zajímavého“ pouštěl hudbu, „Překvap mě“ končilo jen gestem a hledal doslovnou větu uživatele. Jádro to dosud jen dodatečně záplatovalo.
+
+**Nově** (`AgentPlan.java`): u jasných úkolů jádro provede nástroj *před* modelem. Výsledek vloží do konverzace, jako by nástroj zavolal model, a přidá skrytý pokyn, co má model říct. U ostatních zpráv rozhoduje model jako dosud.
+
+| zpráva | co jádro udělá |
+|---|---|
+| adresa `http(s)://…` | `web_read` té adresy |
+| „najdi / pusť / zahraj … hudbu, něco na pozadí“ | `music_play` (styl ze slov, jinak chillout) |
+| „Máš ráda hudbu?“ | nic, rozhoduje model |
+| „Překvap mě“, „nudím se“ | náhodně: tanec, hudba, nebo zajímavost |
+| „něco zajímavého“ (bez tématu / s tématem „o X“) | `web_search` „zajímavosti <náhodné téma / X>“ a přečtení nejlepšího výsledku |
+| „co je nového ve světě“ | `web_search` „hlavní zprávy dnes“ a přečtení nejlepšího výsledku |
+| „najdi mi recept na svíčkovou“, „jaké bude počasí…“ | `web_search` s dotazem bez úvodních slov („recept na svíčkovou“) |
+
+**Další opravy:**
+- **Radio Browser:** servery at1/nl1 už neexistují; nově de1, de2, fi1 a all. Při výpadku adresáře se použijí naposledy nalezené stanice.
+- **„Vypni to“, když nic nehraje:** AIRA dřív tvrdila, že hudbu zastavila. Teď řekne, že žádná nehrála.
+- **Ženský rod:** „mám to rád“ → „mám to ráda“.
+- **Obecné otázky:** filtr nově vypouští i „Co sis přála?“.
+
+**Testy:**
+- `run.ps1 -Check` prošel, včetně nové kontroly plánu (10 vět a „Překvap mě“ 40× se všemi třemi variantami).
+- **Test agenta v okně, běh `agent-plan-4`: 8/8.**
+  - hudba se 2× pustila a 2× vypnula;
+  - „Překvap mě“ → rumba;
+  - „Najdi mi něco zajímavého“ → motory F-1 z Apolla 11 na dně oceánu;
+  - Olomouc 103 063;
+  - adresu 192.168 poctivě odmítla.
+- **Běh `agent-plan-1`:** 8/8, ale s mužským rodem a otázkou navíc (opraveno výše).
+- **Běh `agent-plan-2`:** výpadek Radio Browser a nepravdivé „zastavila jsem“ (opraveno výše).
+- **Běh `agent-plan-3`:** okno Edge se k jádru nepřipojilo (chyba testovacího prostředí, opakování prošlo).
+- **Persona test** (31 tahů, `persona-plan-1.txt`): jo 0, opakování 0, kontext po 30 tazích drží. Konec otázkou 23/31, tj. víc než dřívějších 13/31; plán se běžného povídání netýká, jde o rozptyl modelu.
