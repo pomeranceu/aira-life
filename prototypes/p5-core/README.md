@@ -55,7 +55,7 @@ powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\p5_l
   klíč z aistudio.google.com nebo build.nvidia.com se zadává v okně) nebo model nainstalovaný v Ollamě (bez klíče a bez limitu). Místnímu modelu jádro u povelů
   nejdřív vybere nástroj bez povahy (`ConversationEngine.runDesktop`), s povahou nástroje nevolal.
   Při zavolání jádro vybraný model vyzkouší (u „NVIDIA · nejrychlejší“ vezme první, který odpoví, `OpenAiProvider.pick`); když žádný do 6 s, použije místní.
-  **Jazyk se řídí mozkem** (`brain.set`, pole `lang`): Gemini a NVIDIA česky, místní model celý anglicky (přepis, pokyny, odpovědi i hlas), i když na něj
+  **Jazyk se řídí mozkem** (`brain.set`, pole `lang`): česky jen Gemini, NVIDIA i místní model celé anglicky (přepis, pokyny, odpovědi i hlas), i když na místní
   hovor spadne sám. Hlasy jsou v `p1-vrm/src/voices.js`: textové modely Anna, Azelma, Eve a Jane
   (Pocket TTS, česky i anglicky, hotový hlas se stáhne při prvním výběru), česky navíc a jako výchozí původní hlas AIRY; Gemini Live má 30 vlastních. Výběr pošle `voice.set` a zazní ukázka. Když anglicky
   Pocket neběží, zaskočí Zira. Po změně jazyka začíná rozhovor znovu, paměť zůstává.

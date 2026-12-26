@@ -1,17 +1,19 @@
 // Text model as the brain (Gemini's or NVIDIA's free API, or the local Ollama), with speech on this computer: the core listens
-// (VAD + Whisper), asks the model, runs tools and speaks. Czech with the online models, all English with the local one. This panel only sets it up and shows the talk.
+// (VAD + Whisper), asks the model, runs tools and speaks. All English, only Gemini speaks Czech. This panel only sets it up and shows the talk.
 import { LivePanel, $ } from './panel.js';
 import { PERSONAS, englishPrompt, systemPrompt } from './personas.js';
 import { LOCAL_VOICES, fillVoices } from './voices.js';
 
 const LOCAL = 'local'; // the model installed in Ollama on this computer
 const AUTO = 'auto'; // the core asks every NVIDIA model and keeps the first that answers
+/** She speaks English with every model except Gemini (the user's rule). */
+const languageOf = (model) => (model.startsWith('gemini-') ? 'cs' : 'en');
 const WAITING = 'Řekni „Airo“ nebo třikrát tleskni.';
 const STATES = { user_speaking: 'Poslouchám…', transcribing: 'Přepisuju…', waiting_for_more: 'Čekám, jestli to dořekneš…', thinking: 'Přemýšlí…' };
 
 export class CloudBrain extends LivePanel {
-  static options = [['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite'], [AUTO, 'NVIDIA · nejrychlejší'], ['qwen/qwen4-35b-a3b', 'NVIDIA · Qwen 4 35B'], ['z-ai/glm-5.3-flash', 'NVIDIA · GLM 5.3 Flash'],
-    ['minimaxai/minimax-m3.1-flash', 'NVIDIA · MiniMax M3.1'], ['moonshotai/kimi-k3.1-pro', 'NVIDIA · Kimi K3.1 Pro'],
+  static options = [['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite (česky)'], [AUTO, 'NVIDIA · nejrychlejší (anglicky)'], ['qwen/qwen4-35b-a3b', 'NVIDIA · Qwen 4 35B (anglicky)'], ['z-ai/glm-5.3-flash', 'NVIDIA · GLM 5.3 Flash (anglicky)'],
+    ['minimaxai/minimax-m3.1-flash', 'NVIDIA · MiniMax M3.1 (anglicky)'], ['moonshotai/kimi-k3.1-pro', 'NVIDIA · Kimi K3.1 Pro (anglicky)'],
     [LOCAL, 'Místní model (anglicky, bez limitu)']];
   static optionLabel = 'Model';
   static optionId = 'live-text-model';
@@ -33,7 +35,7 @@ export class CloudBrain extends LivePanel {
   }
 
   /** The voices for the language of the brain, with the one chosen last time in that language. */
-  showVoices(lang = $('live-option').value === LOCAL ? 'en' : 'cs') {
+  showVoices(lang = languageOf($('live-option').value)) {
     if (this.voiceLang === lang) return;
     this.voiceLang = lang;
     const voice = $('live-voice');
@@ -111,7 +113,7 @@ export class CloudBrain extends LivePanel {
       setTimeout(() => resolve({}), 15000);
     });
     if (m.refused) return null;
-    if (!m.model) this.fallback = `${this.service()} teď neodpovídá, jedu na místním modelu, ten mluví anglicky.`;
+    if (!m.model) this.fallback = `${this.service()} teď neodpovídá, jedu na místním modelu${languageOf(chosen) === 'cs' ? ', ten mluví anglicky' : ''}.`;
     return m.model || LOCAL;
   }
 
@@ -125,10 +127,9 @@ export class CloudBrain extends LivePanel {
     if (!model) { this.hangUp(`Služba ${this.service()} nepřijala klíč.`); return; }
     const persona = $('live-persona').value;
     this.core.mood = PERSONAS[persona].mood;
-    const english = model === LOCAL;
-    this.lang = english ? 'en' : 'cs';
+    this.lang = languageOf(model);
     this.core.send({ type: 'brain.set', model, lang: this.lang, key: model === LOCAL ? '' : $('live-key').value.trim(),
-      prompt: english ? englishPrompt(persona, { memory, log: this.log, model: 'Qwen, running right on this computer' })
+      prompt: this.lang === 'en' ? englishPrompt(persona, { memory, log: this.log, model: model === LOCAL ? 'Qwen, running right on this computer' : `${model} through ${this.service()}` })
         : systemPrompt(persona, { memory, log: this.log, tools: true, body: true, model: `${model} přes ${this.service()}` }) });
     this.showVoices(this.lang);
     this.sendVoice();
