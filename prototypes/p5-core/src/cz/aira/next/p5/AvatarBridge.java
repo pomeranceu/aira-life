@@ -190,6 +190,10 @@ public final class AvatarBridge {
         if (!connected) return "";
         String where = switch (posture) {
             case "sitting" -> "sedíš";
+            case "lying" -> "ležíš schoulená na boku";
+            case "tummy" -> "ležíš na bříšku";
+            case "hugging" -> "sedíš na zemi a objímáš si kolena";
+            case "kneeling" -> "klečíš";
             case "relaxed" -> "stojíš uvolněně s rukou v bok";
             default -> "stojíš";
         };
@@ -291,10 +295,16 @@ public final class AvatarBridge {
             "sit_down", Pattern.compile("\\b(sednu si|sedám si|sedla jsem si|posadím se|posadila jsem se|jsem si sedla)\\b"),
             "stand_up", Pattern.compile("\\b(vstanu|vstávám|vstala jsem|postavím se|stoupnu si)\\b"),
             "dance", Pattern.compile("\\b(zatančím|zatancuju|zatančila jsem|tak tančím|začnu tančit|začínám tančit|už tančím|teď tančím"
-                    + "|teď už tančím|pustím se do tance|(?:tančím|tancuju|tancuji) (?:ti|pro tebe)|ukážu(?: ti)?(?: [\\p{L}]+){0,2} tan|předvedu(?: ti)?(?: [\\p{L}]+){0,2} tan)"),
+                    + "|teď už tančím|pustím se do tance|(?:tančím|tancuju|tancuji) (?:ti|pro tebe)|ukážu(?: ti)?(?: [\\p{L}]+){0,2} tan|předvedu(?: ti)?(?: [\\p{L}]+){0,2} tan)"
+                    + "|\\b(?:i[’']ll|i will|let me|i[’']m (?:currently |now )?(?:going to|gonna|about to|doing|starting)|i am (?:currently |now )?(?:going to|about to|doing|starting))(?: [\\p{L}’'-]+){0,5} (?:dance|dancing|rumba|samba|uprock)\\b"
+                    + "|\\b(?:i[’']m|i am) (?:currently |now |already )?dancing\\b|\\bwatch me dance\\b"),
             "stretch", Pattern.compile("\\b(protáhnu se|protáhla jsem se)\\b"),
             "bow", Pattern.compile("\\b(ukloním se|uklonila jsem se)\\b"),
-            "celebrate", Pattern.compile("\\b(zajásám|zajásala jsem)\\b"));
+            "celebrate", Pattern.compile("\\b(zajásám|zajásala jsem)\\b"),
+            "lie_down", Pattern.compile("\\b(lehnu si|lehla jsem si|jsem si lehla|(?:i[’']ll|i will|let me|i[’']m (?:just |now )?(?:going to|gonna)) (?:just |now )?(?:lie|lay) down)\\b(?!.*(bříš|tummy|stomach|belly))"),
+            "lie_on_tummy", Pattern.compile("\\b(lehnu si na bříš\\p{L}*|(?:i[’']ll|i will|let me|i[’']m (?:just |now )?(?:going to|gonna)) (?:just |now )?(?:lie|lay) (?:down )?on my (?:tummy|stomach|belly))\\b"),
+            "hug_knees", Pattern.compile("\\b(obejmu si kolena|(?:i[’']ll|i will|let me|i[’']m (?:just |now )?(?:going to|gonna)) (?:just |now )?hug my knees)\\b"),
+            "kneel", Pattern.compile("\\b(kleknu si|klekla jsem si|(?:i[’']ll|i will|let me|i[’']m (?:just |now )?(?:going to|gonna)) (?:just |now )?kneel)\\b"));
     private static final Map<String, Pattern> PRESENT = Map.of(
             "sit_down", Pattern.compile("\\b(sedím|už sedím)\\b"),
             "stand_up", Pattern.compile("\\b(stojím|už stojím)\\b"),
@@ -316,6 +326,7 @@ public final class AvatarBridge {
     }
     private static final Pattern NOT_A_CLAIM = Pattern.compile(
             "(?U)\\?|\\b(můžu|mohu|můžeme|mohla bych|chceš|chtěl|chtěla|kdyby|kdybys|neumím|nebudu|nechci|nemůžu|nemohu|zkusím|klidně|jestli"
+                    + "|stop|skip|quit|can|could|would|might|if|want|maybe|sometimes|someday|love to|like to|practi[cs]\\p{L}*"
                     + "|občas|někdy|umím|dokážu|ráda si|rád si)\\b");
 
     /**

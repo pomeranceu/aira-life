@@ -33,9 +33,20 @@ const BODY_ACTIONS = {
   greet_bow: { entry: 'greeting-wave-bow', description: 'zamává a ukloní se na pozdrav' },
   celebrate: { tag: 'action:celebrate', description: 'zajásá s rukama nahoře' },
   sit_down: { posture: 'sitting', description: 'sedne si a zůstane sedět' },
+  lie_down: { posture: 'lying', description: 'lehne si na bok a schoulí se' },
+  lie_on_tummy: { posture: 'tummy', description: 'lehne si na bříško a opře se o lokty' },
+  hug_knees: { posture: 'hugging', description: 'sedne si na zem a obejme si kolena' },
+  kneel: { posture: 'kneeling', description: 'klekne si' },
   stand_up: { posture: null, description: 'vstane nebo přestane tančit, vrátí se do běžného postoje' },
   relax: { posture: 'relaxed', description: 'uvolněný postoj s rukou v bok' },
 };
+/** Two frames later, or after 200 ms: a covered window draws no frames and the core waited 6 s for the answer (2026-12-26). */
+function twoFrames(fn) {
+  let done = false;
+  const once = () => { if (!done) { done = true; fn(); } };
+  requestAnimationFrame(() => requestAnimationFrame(once));
+  setTimeout(once, 200);
+}
 const ACTION_FALLBACK_MS = 1200; // an action waits for the next heard sentence at most this long
 const STATE_KEEPS_POSTURE = ['speaking', 'thinking', 'listening', 'idle'];
 const SCHEDULE_AHEAD = 0.08; // s of buffer before the first chunk of a burst plays (network jitter)
@@ -226,7 +237,7 @@ export class CoreLink {
   /** What this body can really do now (only animations that loaded). */
   capabilities() {
     const catalog = this.director.catalog;
-    const actions = Object.entries(BODY_ACTIONS).filter(([, a]) => ('posture' in a ? (a.posture !== 'sitting' || this.hasTag('sit:enter'))
+    const actions = Object.entries(BODY_ACTIONS).filter(([, a]) => ('posture' in a ? (a.posture === null || this.hasTag(a.posture === 'sitting' ? 'sit:enter' : `state:${a.posture}`))
       : a.entry ? this.loaded(catalog.get(a.entry)) : this.hasTag(a.tag))).map(([id, a]) => ({ id, description: a.description }));
     const gestures = Object.keys(GESTURE_TAG).filter((g) => this.hasTag(GESTURE_TAG[g]));
     return { actions, gestures, emotions: EMOTIONS.filter((e) => e !== 'disgust') };
@@ -259,9 +270,9 @@ export class CoreLink {
       if (spec.posture === (this.posture ?? null) && (spec.posture || this.director.state !== 'sitting')) {
         return answer(true, 0, spec.posture === 'sitting' ? 'už sedíš' : 'už v té pozici jsi');
       }
-      duration = spec.posture === 'sitting' ? this.clipSeconds('sit-down') : this.posture === 'sitting' ? this.clipSeconds('sit-up') : 0.6;
+      duration = spec.posture === 'sitting' ? this.clipSeconds('sit-down') : this.posture === 'sitting' ? this.clipSeconds('sit-up') : 1.2;
       run = () => this.setPosture(spec.posture);
-      verify = () => (spec.posture === 'sitting' ? this.director.state === 'sitting' : this.director.state !== 'sitting')
+      verify = () => (spec.posture ? this.director.state === spec.posture : this.director.state !== 'sitting')
         || `stav těla je ${this.director.state}`;
     } else {
       const entry = spec.entry ? this.director.catalog.get(spec.entry)
@@ -274,6 +285,8 @@ export class CoreLink {
         : this.director.gestures.active.some((g) => g.entry === entry)) || 'animace nehraje';
       verify.clip = entry.id;
     }
+    // What the user asks for now goes before her own movements still waiting (a dance waited 9 s behind a stretch, 2026-12-26).
+    if (m.now) this.cancelQueuedAction('nahradil ho pohyb, o který uživatel požádal');
     this.queueAction({ id: m.id, name: m.action, run, verify, duration });
     answer(true, duration);
     // A movement the user commanded starts now (the core waits for "started" before AIRA speaks about it);
@@ -364,7 +377,7 @@ export class CoreLink {
       if (!item) return;
       item.run();
       // Two frames later the animation system must be playing it.
-      requestAnimationFrame(() => requestAnimationFrame(() => {
+      twoFrames(() => {
         const ok = item.verify();
         if (ok === true) {
           this.runningAction = item.name;
@@ -387,15 +400,15 @@ export class CoreLink {
           this.avatarEvent(item.id, item.name, 'failed', { detail: ok });
           next();
         }
-      }));
+      });
     };
     next();
   }
 
-  cancelQueuedAction() {
+  cancelQueuedAction(why = 'zrušeno povelem Přestaň') {
     if (this.queuedAction) clearTimeout(this.queuedAction.timer);
     this.queuedAction = null;
-    for (const item of this.actionQueue ?? []) this.avatarEvent(item.id, item.name, 'failed', { detail: 'zrušeno povelem Přestaň' });
+    for (const item of this.actionQueue ?? []) this.avatarEvent(item.id, item.name, 'failed', { detail: why });
     this.actionQueue = [];
   }
 

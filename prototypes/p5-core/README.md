@@ -51,10 +51,15 @@ powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\p5_l
 
 `start_aira.ps1` spustí Whisper, Pocket TTS, SearXNG, Ollamu, jádro s `-Daira.p5.brain=window` a okno `?brain=window`. Mozek se volí v okně:
 
+- **Ovládání aplikací** (`AppControl`, `tools/apps.ps1`): `spotify_play`, `media_control` (přehrávač a hlasitost), `app_look`, `app_click`, `app_type`
+  přes UI Automation a média Windows, bez pohybu myší. Kliknutí a psaní potvrzuje uživatel v okně AIRY. Příkazové řádky, správci hesel, Claude a okno AIRY
+  jsou zakázané. Jasné příkazy k hudbě a otevření stránek vykoná jádro rovnou (`AgentPlan.media`, `AgentPlan.page`).
+- **Otevři to**: jádro si 15 minut pamatuje odkazy z posledního `web_search` nebo `video_search`. „Otevři to“, „pusť to druhé“ i „najdi … a otevři to“
+  vykoná samo (`AgentPlan.found`, `beforeOpening`); model je má navíc v situaci. `video_search` bere nejnovější videa tvůrce z veřejného přehledu kanálu.
 - **Textový model** (`p1-vrm/src/cloud.js`): řeč zůstává v jádru (VAD, Whisper, Pocket TTS), odpovídá textový Gemini nebo model z NVIDIA API (`OpenAiProvider`,
   klíč z aistudio.google.com nebo build.nvidia.com se zadává v okně) nebo model nainstalovaný v Ollamě (bez klíče a bez limitu). Místnímu modelu jádro u povelů
   nejdřív vybere nástroj bez povahy (`ConversationEngine.runDesktop`), s povahou nástroje nevolal.
-  Při zavolání jádro vybraný model vyzkouší (u „NVIDIA · nejrychlejší“ vezme první, který odpoví, `OpenAiProvider.pick`); když žádný do 6 s, použije místní.
+  Při zavolání jádro vybraný model vyzkouší (u „NVIDIA · nejrychlejší“ vezme první, který odpoví, `OpenAiProvider.pick`); když žádný do 2,5 s, použije místní.
   **Jazyk se řídí mozkem** (`brain.set`, pole `lang`): česky jen Gemini, NVIDIA i místní model celé anglicky (přepis, pokyny, odpovědi i hlas), i když na místní
   hovor spadne sám. Hlasy jsou v `p1-vrm/src/voices.js`: textové modely Anna, Azelma, Eve a Jane
   (Pocket TTS, česky i anglicky, hotový hlas se stáhne při prvním výběru), česky navíc a jako výchozí původní hlas AIRY; Gemini Live má 30 vlastních. Výběr pošle `voice.set` a zazní ukázka. Když anglicky

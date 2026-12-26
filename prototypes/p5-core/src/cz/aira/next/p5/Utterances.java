@@ -77,11 +77,16 @@ public final class Utterances {
                     + "|predved\\w* (\\w+ )?tan\\w*|(muzes|mohla bys|zkus|chci videt|ukaz)( mi| si| se| nejak\\w*| ten| toho| ty)* (za)?tan\\w*"
                     + "|(zkus|udelej|predved|ukaz|dej|zahraj)\\w*( mi| si| ten| toho| ty| nejak\\w*)* (hadi\\w*|hadak\\w*|rumb\\w*|uprock\\w*|breakdanc\\w*|samb\\w*|(anime|blazniv\\w*|soul\\w*) tan\\w*))\\b"
                     + "|^((hey |ok |okay |please |aira |now |come on )*|.*\\b(can|could|will|would) you (please )?|.*\\bi want you to )(dance|do (a|the|some) (\\w+ )?danc\\w*|show me (a|some|your) (\\w+ )?danc\\w*)\\b"),
-            "sit_down", java.util.regex.Pattern.compile("\\b(sedni|sednete|sednte|posad se|posadte se|sedej|sit down|take a seat)\\b"),
+            "sit_down", java.util.regex.Pattern.compile("\\b(sedni|sednete|sednte|posad se|posadte se|sedej|sit down|take a seat)\\b(?!.* (na zem|floor|ground|knees)\\b)"),
             "stand_up", java.util.regex.Pattern.compile("\\b(vstan|vstante|postav se|stoupni si|stan|stand up|get up)\\b"),
             "stretch", java.util.regex.Pattern.compile("\\b(protahni|protahnete|stretch yourself|do a stretch)\\b|^(please |now )?stretch\\b"),
             "bow", java.util.regex.Pattern.compile("\\b((uklon|poklon)( se)?|take a bow|bow (to|for) me)\\b"),
-            "celebrate", java.util.regex.Pattern.compile("\\b(zajasej|oslavuj|celebrate with me|let s celebrate)\\b"));
+            "celebrate", java.util.regex.Pattern.compile("\\b(zajasej|oslavuj|celebrate with me|let s celebrate)\\b"),
+            // Not "lie" alone ("don't lie to me") and not "lay" about things.
+            "lie_down", java.util.regex.Pattern.compile("\\b(lehni( si)?|lehnete|poloz se|schoul se|(lie|lay|laying|lying) (down|on your side)|curl up)\\b(?!.*\\b(tummy|stomach|belly|brich\\w*|brisk\\w*)\\b)"),
+            "lie_on_tummy", java.util.regex.Pattern.compile("\\b(lehni|poloz|lie|lay|laying|lying)\\b.*\\b(tummy|stomach|belly|brich\\w*|brisk\\w*)\\b"),
+            "hug_knees", java.util.regex.Pattern.compile("\\b(obejmi( si)? kolena|hug your knees|sit (down )?on the (floor|ground)|sedni si na zem)\\b"),
+            "kneel", java.util.regex.Pattern.compile("\\b(klekni( si)?|kneel( down)?|(get|go|sit) (down )?on your knees)\\b"));
 
     // A clear request for a tool: search / current facts, a file, a web page (no accents).
     private static final java.util.regex.Pattern TOOL_REQUEST = java.util.regex.Pattern.compile(
@@ -127,7 +132,7 @@ public final class Utterances {
     /** True when the message plainly asks for a tool, so an answer without any tool call is not accepted at once. */
     // Something to be done on the computer: open, write down, remember, switch a scene, draft.
     private static final java.util.regex.Pattern DESKTOP_REQUEST = java.util.regex.Pattern.compile(
-            "\\b(otevri|otevres|spust|spustis|zapis|zapises|pridej|odskrtni|zapamatuj|prepni|prepnes|napis mi (navrh|e ?mail|zpravu)"
+            "\\b(otevri|otevres|klikni|zmackni|napis (do|v|ve)\\b|(click|press|tap)( on)? \\w+|type .* in(to)?\\b|na co (se da|muzu) klik\\w*|spust|spustis|zapis|zapises|pridej|odskrtni|zapamatuj|prepni|prepnes|napis mi (navrh|e ?mail|zpravu)"
                     + "|co mam\\b.*\\bukol\\w*|ukaz mi ukoly|jake mam ukoly"
                     + "|open|launch|start (the |up )?(steam|spotify|discord|chrome|obs|minecraft|youtube|calculator|counter|cs|notepad)\\w*|write (that |this |it )?down|add .*\\b(task|list|to ?do)\\w*"
                     + "|remind me|remember (that|my|i)|(what|which|show|read|tell).*\\b(tasks?|to ?do list|to ?dos)|(mark|cross|check|tick) .*\\b(done|off|finished)|switch .*\\bscene|write me an? (e ?mail|message|draft)|draft an?)\\b");
@@ -151,6 +156,45 @@ public final class Utterances {
         return "dance";
     }
 
+    // English requests to dance, wherever they are in the sentence (live 2026-12-26: "you can go for the anime dance",
+    // "let's skip to another dance" and "where is a dance?" started nothing while she said she was dancing).
+    private static final String DANCE_WORD = "(danc(e|es|ing)|rumba|samba|uprock|breakdance)";
+    private static final java.util.regex.Pattern DANCE_EN = java.util.regex.Pattern.compile(
+            "\\b(do|go for|go with|go ahead with|start|begin|try|switch|change|skip to|move on to|show|give|perform|see|let s|how about|another|next|where (is|s))( \\w+){0,4} " + DANCE_WORD + "\\b"
+                    + "|\\b" + DANCE_WORD + "( \\w+){0,2} (again|please|now)\\b|^((yes|yeah|no|ok|okay|please|now) )*(the |another )?((anime|snake|silly|soul|hip hop) dance|rumba|samba|uprock)$");
+    private static final java.util.regex.Pattern NOT_DANCE_EN = java.util.regex.Pattern.compile(
+            "\\b(stop|quit|enough|no more|without)\\b|\\b(don t|do not|never) (\\w+ ){0,2}danc|\\bskip (the|this|that)\\b|\\bdanc\\w* (music|song|songs|video|videos|class|party|game)\\b"
+                    + "|^(so |and |well )*(what|which|why|who|when|how (many|do|did|long)|do you|did you|are you|were you) ");
+    // An answer to what she said about dancing: "Yeah." to her offer, "You can start.", "I don't see anything."
+    private static final java.util.regex.Pattern AGREED = java.util.regex.Pattern.compile("((yes|yeah|yep|sure|ok|okay|please|aira|jo|ano|jasne|klidne|dobre|prosim) ?)+");
+    private static final java.util.regex.Pattern GO_ON = java.util.regex.Pattern.compile(
+            "((yes|yeah|yep|sure|ok|okay|please|now|aira|so|well|then|just|jo|ano|jasne|tak|no) )*(you can (start|begin|go)|start|begin|go|go for it|go ahead|do it|let s go|let s see( it)?|show me|i m (ready|waiting)|zacni|muzes( zacit)?|do toho|ukaz)( now| then| please| aira| already| it)*"
+                    + "|.*\\b(i (don t|do not|didn t|can t) see (it|you|any|anything|that)|have you( already)? started|nic nevidim|nevidim (nic|to))\\b.*");
+
+    private static final java.util.regex.Pattern DANCE_TALK = java.util.regex.Pattern.compile("\\b(" + DANCE_WORD + "|tan(ec|ce|cit)|zatanc\\w*)\\b");
+
+    /** True when a short answer means "yes, dance" because she has just talked about dancing. */
+    static boolean agreesToDance(String userText, String lastReply) {
+        if (!DANCE_TALK.matcher(normalize(lastReply)).find()) return false;
+        String n = normalize(userText);
+        return GO_ON.matcher(n).matches() || lastReply.matches("(?is).*(\\?\\s*$|\\b(i (could|can|might)|if you (want|like)|shall i|můžu|jestli chceš)\\b.*)") && AGREED.matcher(n).matches();
+    }
+
+    /** Whisper hears "dance" from this user as "lens" or "Rens" (live 2026-12-26, five times); only while they talk about dancing. */
+    static String dancingWords(String userText, String lastReply) {
+        return DANCE_TALK.matcher(normalize(lastReply)).find() ? userText.replaceAll("(?i)\\b(lens|rens|lance)\\b", "dance") : userText;
+    }
+
+    /** The dance named last in a text ("…skip the snake dance… how about the anime dance?" -> dance_anime), else dance. */
+    static String lastDanceNamed(String text) {
+        String[] clauses = text.split("[.!?,;:…–—]+");
+        for (int i = clauses.length - 1; i >= 0; i--) if (!danceVariant(clauses[i]).equals("dance")) return danceVariant(clauses[i]);
+        return "dance";
+    }
+
+    /** "Do it again" or "where is it?": the dance she talked about, not another one. */
+    static boolean sameDance(String userText) { return normalize(userText).matches(".*\\b(again|where|see|znovu|jeste jednou|nevidim)\\b.*") && !normalize(userText).matches(".*\\b(another|other|different|jiny)\\b.*"); }
+
     /** Body movements the message commands, in the order they appear ("Vstaň a protáhni se." -> stand_up, stretch). */
     public static List<String> commandedActions(String text) {
         String n = normalize(text);
@@ -159,6 +203,8 @@ public final class Utterances {
             java.util.regex.Matcher m = e.getValue().matcher(n);
             if (m.find()) found.put(m.start(), e.getKey());
         }
+        java.util.regex.Matcher dance = DANCE_EN.matcher(n);
+        if (!found.containsValue("dance") && dance.find() && !NOT_DANCE_EN.matcher(n).find()) found.put(dance.start(), "dance");
         return List.copyOf(found.values());
     }
 
@@ -173,6 +219,9 @@ public final class Utterances {
         if (actionId.startsWith("dance_")) return danceVariant(userText).equals(actionId);
         String stems = ACTION_WORDS.get(actionId);
         if (actionId.equals("relax")) stems = "odpocin|uvoln|relax";
+        if (actionId.startsWith("lie_")) stems = "leh|poloz|schoul|lie|lay|lying|curl";
+        if (actionId.equals("hug_knees")) stems = "kolen|knees|floor|ground|zem";
+        if (actionId.equals("kneel")) stems = "klek|kneel|knees";
         return stems != null && java.util.regex.Pattern.compile("\\b(" + stems + ")").matcher(normalize(userText)).find();
     }
 

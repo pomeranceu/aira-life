@@ -350,6 +350,26 @@ public final class EngineCheck {
                 && Utterances.commandedActions("Přestaň tancovat.").isEmpty() && Utterances.commandedActions("Zkus sambu.").equals(List.of("dance")) && Utterances.danceVariant("Zkus sambu.").equals("dance_samba")
                 && Utterances.commandedActions("Ukaž mi bláznivý tanec.").equals(List.of("dance")) && Utterances.asksForAction("Ukaž mi bláznivý tanec.", "dance_silly")
                 && Utterances.danceVariant("Zatanči.").equals("dance"), "přirozené pokyny k tanci a výběr tance");
+        for (String[] c : new String[][]{{"Lie down.", "[lie_down]"}, {"Can you lay down on your side?", "[lie_down]"}, {"Lehni si.", "[lie_down]"}, {"Lie on your tummy.", "[lie_on_tummy]"}, {"Lehni si na bříško.", "[lie_on_tummy]"},
+                {"Hug your knees.", "[hug_knees]"}, {"Sedni si na zem.", "[hug_knees]"}, {"Klekni si.", "[kneel]"}, {"Kneel down please.", "[kneel]"}, {"Sedni si.", "[sit_down]"}, {"Don't lie to me.", "[]"}, {"My knees hurt.", "[]"}})
+            check(Utterances.commandedActions(c[0]).toString().equals(c[1]), "póza: " + c[0] + " -> " + Utterances.commandedActions(c[0]));
+        for (String[] c : new String[][]{{"So I'll lie down.", "lie_down"}, {"Tak si lehnu si na bříško.", "lie_on_tummy"}, {"I'll lie on my tummy.", "lie_on_tummy"}, {"Let me hug my knees.", "hug_knees"}, {"Kleknu si.", "kneel"}, {"Should I lie down?", "null"}, {"I won't lie to you.", "null"}})
+            check(String.valueOf(AvatarBridge.claimedAction(c[0])).equals(c[1]), "tvrzení o póze: " + c[0] + " -> " + AvatarBridge.claimedAction(c[0]));
+        for (String t : new String[]{"Can you show me some of your dances?", "Let's skip to another dance.", "So, where is it a dance?", "Can you do the dance again? I didn't see it.",
+                "Okay, can you switch this to another dance?", "No, no, no, I mean you can go for the anime dance.", "Do the rumba please.", "Dance for me.", "How about the snake dance?"})
+            check(Utterances.commandedActions(t).equals(List.of("dance")), "pokyn k tanci anglicky: " + t);
+        for (String t : new String[]{"No, skip the snake dance.", "Stop dancing.", "Don't dance.", "Play some dance music.", "What dances do you know?", "Do you like dancing?", "Yeah.", "I went to a dance class."})
+            check(Utterances.commandedActions(t).isEmpty(), "není pokyn k tanci: " + t);
+        check(Utterances.agreesToDance("Yeah.", "How about the snake dance? Shall I get moving?") && Utterances.agreesToDance("Yeah.", "The snake dance? I guess I could try. …") && Utterances.agreesToDance("You can start.", "Ah, the anime dance! That suits my style.")
+                && Utterances.agreesToDance("Yeah, go for it.", "I guess I'll do the uprock!") && Utterances.agreesToDance("Have you already started? I don't see anything.", "I'll start with the rumba.")
+                && !Utterances.agreesToDance("Yeah.", "I loved that dance.") && !Utterances.agreesToDance("You can start.", "Shall I open the page?") && !Utterances.agreesToDance("That's amazing.", "How about a dance?")
+                && Utterances.lastDanceNamed("The snake dance again? Fine, how about I try the anime dance instead? It's theatrical.").equals("dance_anime"), "souhlas s tancem podle její poslední věty");
+        check(Utterances.dancingWords("Okay, can you switch this to another lens?", "I'm doing the uprock.").equals("Okay, can you switch this to another dance?")
+                && Utterances.dancingWords("I need a new camera lens.", "Your photos are great.").equals("I need a new camera lens."), "přeslechnuté dance jen v řeči o tanci");
+        for (String t : new String[]{"I'll launch into that anime dance right now, full of flair.", "I'm dancing the uprock now!", "I am currently doing the rumba for you!", "Let me do the uprock again, sharp and punchy this time!"})
+            check("dance".equals(AvatarBridge.claimedAction(t)), "oznámení tance anglicky: " + t);
+        for (String t : new String[]{"Do you want me to switch to the snake dance?", "I can dance if you want.", "I'm glad you liked the dance.", "Okay, I'll stop the snake dance right now.", "How about the snake dance?"})
+            check(AvatarBridge.claimedAction(t) == null, "není oznámení tance: " + t);
         check("dance".equals(AvatarBridge.claimedAction("Takže teď už tančím!")) && "dance".equals(AvatarBridge.claimedAction("Teď ti ukážu ten hadí tanec!"))
                 && "dance".equals(AvatarBridge.claimedAction("Tak, teď začnu tančit."))
                 && AvatarBridge.claimedAction("Ráda se s tebou bavím a občas si zatančím, když mám náladu.") == null, "oznámení tance; zvyk není oznámení");
@@ -530,6 +550,45 @@ public final class EngineCheck {
         check(Utterances.commandedActions("Dance for me.").equals(List.of("dance")) && Utterances.commandedActions("Can you dance?").equals(List.of("dance"))
                 && Utterances.commandedActions("I like dance music.").isEmpty() && Utterances.commandedActions("Sit down.").equals(List.of("sit_down")),
                 "anglicky: pohyby " + Utterances.commandedActions("Dance for me.") + Utterances.commandedActions("Sit down."));
+        for (String[] c : new String[][] {
+                {"Can you just open the Spotify song and play it?", "spotify_play {\"query\":\"\"}"}, {"Play Bohemian Rhapsody on Spotify.", "spotify_play {\"query\":\"Bohemian Rhapsody\"}"},
+                {"Open Spotify and play something.", "spotify_play {\"query\":\"\"}"}, {"Play Get Lucky by Daft Punk, please.", "spotify_play {\"query\":\"Get Lucky Daft Punk\"}"},
+                {"Pusť mi na Spotify Medvídka od Lucie.", "spotify_play {\"query\":\"Medvídka Lucie\"}"}, {"Play my Techno playlist on Spotify.", "spotify_play {\"query\":\"Techno\"}"},
+                {"Play some music by Queen on Spotify.", "spotify_play {\"query\":\"Queen\"}"}, {"Pusť na Spotify něco od Queen.", "spotify_play {\"query\":\"Queen\"}"},
+                {"Next song, please.", "media_control {\"action\":\"next\"}"}, {"Další písničku.", "media_control {\"action\":\"next\"}"}, {"Turn it down.", "media_control {\"action\":\"volume_down\"}"},
+                {"What song is playing?", "media_control {\"action\":\"now\"}"}, {"Pause the music.", "media_control {\"action\":\"pause\"}"},
+                {"Open Spotify.", "null"}, {"Play some lofi music.", "null"}, {"What is this?", "null"}, {"What's next?", "null"}, {"I like Spotify.", "null"}, {"Spusť Spotify.", "null"}}) {
+            var call = AgentPlan.media(c[0]);
+            check(c[1].equals(call == null ? "null" : call.name() + " " + call.arguments()), "přehrávač: " + c[0] + " -> " + call);
+        }
+        for (String[] c : new String[][] {
+                {"Open YouTube.", "https://youtube.com"}, {"Hey Aira, can you open Gmail please?", "https://mail.google.com"}, {"Otevři mi seznam.cz.", "https://seznam.cz"},
+                {"Otevři stránku Alza.", "https://alza.cz"}, {"Open seznam dot cz", "https://seznam.cz"}, {"Go to the Wikipedia website.", "https://wikipedia.org"},
+                {"Open https://example.com/a?b=1.", "https://example.com/a?b=1"}, {"Find cat videos on YouTube.", "https://www.youtube.com/results?search_query=cat+videos"},
+                {"Open YouTube and play Daft Punk.", "https://www.youtube.com/results?search_query=daft+punk"}, {"Najdi na YouTube Medvídka.", "https://www.youtube.com/results?search_query=medvidka"},
+                {"Open Discord.", "null"}, {"Open Spotify.", "null"}, {"I love YouTube.", "null"}, {"Open notes.txt.", "null"}, {"Read https://example.com", "null"}, {"What is Google?", "null"}}) {
+            var call = AgentPlan.page(c[0]);
+            check(c[1].equals(call == null ? "null" : call.arguments().path("url").asText()), "stránka: " + c[0] + " -> " + call);
+        }
+        var links = AgentPlan.links("Výsledky:\n1. Goulash recipe – https://a.example/1\n   text\n2. Best – ever dumplings – https://a.example/2\n   text\n3. Third thing – https://a.example/3\n");
+        check(links.size() == 3 && links.get(1).title().equals("Best – ever dumplings"), "odkazy z výsledků: " + links);
+        for (String[] c : new String[][] {
+                {"Open it.", "I found the best dumplings ever.", "2"}, {"Play that video, please.", "Nothing about it.", "1"}, {"Otevři mi to.", "Našla jsem goulash.", "1"},
+                {"Pusť to druhé.", "", "2"}, {"Open the third one.", "", "3"}, {"Yes, play it.", "", "1"}, {"Spusť to video.", "", "1"}, {"Open the last link.", "", "3"},
+                {"Yeah.", "It came out nine days ago. Would you like me to open it for you?", "1"}, {"Jo, jasně.", "Mám to pustit?", "1"}, {"Yeah.", "How are you?", "null"}, {"Yeah, good job.", "Shall I open it?", "null"},
+                {"Open the fifth one.", "", "null"}, {"Open Discord.", "", "null"}, {"Play some jazz.", "", "null"}, {"Show me a dance.", "", "null"}, {"I will open it later.", "", "null"}, {"Start.", "", "null"}}) {
+            var link = AgentPlan.found(c[0], links, c[1]);
+            check(link == null ? c[2].equals("null") : link.url().endsWith("/" + c[2]), "otevři nalezené: " + c[0] + " -> " + link);
+        }
+        check(AgentPlan.found("Open it.", List.of(), "") == null, "nic nalezeného: nic se neotevře");
+        check("Find me a goulash recipe".equals(AgentPlan.beforeOpening("Find me a goulash recipe and open it.")) && "Najdi recept na guláš".equals(AgentPlan.beforeOpening("Najdi recept na guláš a otevři mi to."))
+                && AgentPlan.beforeOpening("Can you now open the video from the channel called Wedry?") != null && AgentPlan.beforeOpening("Did MrBeast release a new video?") == null
+                && AgentPlan.media("Play the newest video by MrBeast.") == null && AgentPlan.beforeOpening("Open the window.") == null, "najdi a otevři");
+        for (String[] c : new String[][] {{"Did MrBeast release a new video?", "mrbeast"}, {"Can you check the latest video from Linus Tech Tips?", "linus tech tips"}, {"Nevyšlo nějaké nové video od Agraela?", "agraela"},
+                {"What's MrBeast's newest video?", "mrbeast"}, {"Is there any new video by Veritasium on YouTube?", "veritasium"}, {"New video from the channel named Wedry.", "wedry"}, {"Can you now open the video from the channel called Wedry?", "wedry"}, {"Play the newest video by MrBeast.", "mrbeast"}, {"I made a video.", "null"}, {"Did you make a new video?", "null"}, {"What's new?", "null"}}) {
+            check(c[1].equals(String.valueOf(AgentPlan.newVideoOf(c[0]))), "nové video: " + c[0] + " -> " + AgentPlan.newVideoOf(c[0]));
+        }
+        check(Utterances.asksForDesktop("Click on settings in Discord.") && Utterances.asksForDesktop("Klikni na Domů."), "klikání v aplikaci je úkon v počítači");
         check(Utterances.asksForMusic("Play some lofi music.") && Utterances.asksForMusicStop("Stop the music.") && Utterances.isStopCommand("Okay, stop it."),
                 "anglicky: hudba a ztichnutí");
         check(Utterances.asksForSearch("What is the weather in Brno today?") && !Utterances.asksForSearch("How are you?"), "anglicky: hledání");

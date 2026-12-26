@@ -5,20 +5,20 @@ import { PERSONAS, englishPrompt, systemPrompt } from './personas.js';
 import { LOCAL_VOICES, fillVoices } from './voices.js';
 
 const LOCAL = 'local'; // the model installed in Ollama on this computer
-const AUTO = 'auto'; // the core asks every NVIDIA model and keeps the first that answers
 /** She speaks English with every model except Gemini (the user's rule). */
 const languageOf = (model) => (model.startsWith('gemini-') ? 'cs' : 'en');
 const WAITING = 'Řekni „Airo“ nebo třikrát tleskni.';
 const STATES = { user_speaking: 'Poslouchám…', transcribing: 'Přepisuju…', waiting_for_more: 'Čekám, jestli to dořekneš…', thinking: 'Přemýšlí…' };
 
 export class CloudBrain extends LivePanel {
-  static options = [['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite (česky)'], [AUTO, 'NVIDIA · nejrychlejší (anglicky)'], ['qwen/qwen4-35b-a3b', 'NVIDIA · Qwen 4 35B (anglicky)'], ['z-ai/glm-5.3-flash', 'NVIDIA · GLM 5.3 Flash (anglicky)'],
-    ['minimaxai/minimax-m3.1-flash', 'NVIDIA · MiniMax M3.1 (anglicky)'], ['moonshotai/kimi-k3.1-pro', 'NVIDIA · Kimi K3.1 Pro (anglicky)'],
-    [LOCAL, 'Místní model (anglicky, bez limitu)']];
+  static options = [['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite (česky)'], [LOCAL, 'Nejrychlejší · místní model (anglicky, bez limitu)'], ['qwen/qwen4-35b-a3b', 'NVIDIA · Qwen 4 35B (anglicky)'], ['z-ai/glm-5.3-flash', 'NVIDIA · GLM 5.3 Flash (anglicky)'],
+    ['minimaxai/minimax-m3.1-flash', 'NVIDIA · MiniMax M3.1 (anglicky)'], ['moonshotai/kimi-k3.1-pro', 'NVIDIA · Kimi K3.1 Pro (anglicky)']];
   static optionLabel = 'Model';
   static optionId = 'live-text-model';
 
   constructor(core) {
+    // "Fastest" used to try NVIDIA first; its models took 3-12 s for a reply, the local one 1-2 s (2026-12-26).
+    if (localStorage.getItem(CloudBrain.optionId) === 'auto') localStorage.setItem(CloudBrain.optionId, LOCAL);
     super(core);
     const voice = $('live-voice');
     $('live-voice-row').hidden = false;
@@ -100,16 +100,15 @@ export class CloudBrain extends LivePanel {
     this.say(this.thinking ? STATES.thinking : this.awake ? (this.lang === 'en' ? 'Mluv anglicky, poslouchá tě.' : 'Mluv, poslouchá tě.') : `${this.fallback ?? ''} ${this.lang === 'en' ? 'Mluv anglicky: řekni „Aira“ nebo třikrát tleskni.' : WAITING}`.trim());
   }
 
-  /** The model to use now: the chosen one if it answers, the first that answers for AUTO, else the local one; null = bad key. */
+  /** The model to use now: the chosen one if it answers, else the local one; null = bad key. */
   async pick() {
     const chosen = $('live-option').value;
     this.fallback = null;
     if (chosen === LOCAL) return LOCAL;
     this.say(`Zkouším, jestli ${this.service()} odpoví…`);
-    const models = chosen === AUTO ? CloudBrain.options.map(([id]) => id).filter((id) => id.includes('/')) : [chosen];
     const m = await new Promise((resolve) => {
       this.onPicked = resolve;
-      this.core.send({ type: 'brain.pick', key: $('live-key').value.trim(), models });
+      this.core.send({ type: 'brain.pick', key: $('live-key').value.trim(), models: [chosen] });
       setTimeout(() => resolve({}), 15000);
     });
     if (m.refused) return null;
@@ -143,7 +142,7 @@ export class CloudBrain extends LivePanel {
     if (m.type === 'brain.picked') this.onPicked?.(m);
     if (m.type === 'attention') { this.awake = m.awake; if (this.active) this.calm(); return; }
     if (m.type === 'turn.state' || m.type === 'error') clearTimeout(this.stuck);
-    if (m.type === 'error' && this.active) { this.thinking ? this.calm() : this.say(m.message); return; }
+    if (m.type === 'error' && this.active) { this.thinking ? this.calm() : this.say(this.lang === 'en' && m.message.startsWith('Nerozuměla') ? 'Nerozuměla jsem. Mluv anglicky, česky umí jen s Gemini.' : m.message); return; }
     if (m.type === 'transcript') this.add('Ty', m.text, true);
     if (m.type === 'chat.done' && m.text.trim()) this.add('Aira', m.text.replace(/\[\[.*?\]\]/g, '').trim(), true);
     if (m.type !== 'turn.state' || !this.active) return;

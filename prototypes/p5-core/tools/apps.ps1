@@ -1,0 +1,225 @@
+﻿# Controls running apps for AIRA (AppControl.java): Spotify, the media keys, and named controls of other windows.
+# One JSON request on stdin, one JSON answer {ok, text} on stdout. Uses only what Windows itself offers
+# (UI Automation, media sessions), so the mouse and the keyboard focus stay with the user.
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Runtime.WindowsRuntime
+$A = [Windows.Automation.AutomationElement]
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$in = [Console]::In.ReadToEnd() | ConvertFrom-Json
+
+function Answer($ok, $text) { @{ ok = $ok; text = "$text" } | ConvertTo-Json -Compress; exit 0 }
+function Plain($s) { (("$s".Normalize('FormD') -replace '\p{M}', '').ToLowerInvariant() -replace '[^\p{L}\p{N}]+', ' ').Trim() }
+function Has($text, $words) { $t = " $(Plain $text)"; foreach ($w in (Plain $words) -split ' ') { if (-not $t.Contains(" $w")) { return $false } }; $true }
+
+# ---- windows and their controls
+# Never touched: command lines, system tools, password managers, and windows where a click approves an AI's own actions.
+$never = '^(powershell|pwsh|cmd|WindowsTerminal|conhost|OpenConsole|regedit|mmc|Taskmgr|SystemSettings|claude|KeePass\w*|1Password|Bitwarden)$'
+
+function Find-Window($name) {
+    $all = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle })
+    $found = @($all | Where-Object { Has "$($_.ProcessName) $($_.Description)" $name })
+    if (-not $found) { $found = @($all | Where-Object { Has $_.MainWindowTitle $name }) }
+    $p = $found | Select-Object -First 1
+    if (-not $p) { Answer $false "Aplikace '$name' nemá otevřené okno. Nejdřív ji otevři." }
+    if ($p.ProcessName -match $never -or $p.MainWindowTitle -match '^AIRA') { Answer $false "Okno '$($p.MainWindowTitle)' ovládat nesmíš." }
+    $p
+}
+function Controls($p) {
+    $q = New-Object Windows.Automation.CacheRequest
+    foreach ($x in $A::NameProperty, $A::ControlTypeProperty, $A::IsPasswordProperty, $A::IsEnabledProperty) { $q.Add($x) }
+    $on = $q.Activate()
+    try { $list = $A::FromHandle($p.MainWindowHandle).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) } finally { $on.Dispose() }
+    foreach ($e in $list) {
+        $type = try { $e.Cached.ControlType.ProgrammaticName -replace '^ControlType\.', '' } catch { '' }
+        if ($type) { [pscustomobject]@{ el = $e; type = $type; name = "$($e.Cached.Name)".Trim(); secret = $e.Cached.IsPassword; on = $e.Cached.IsEnabled } }
+    }
+}
+# Browser-like apps build the list only after the first question, so it is asked again until it stops growing.
+function Settled($p) {
+    $x = $null
+    if ($A::FromHandle($p.MainWindowHandle).TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$x) -and $x.Current.WindowVisualState -eq 'Minimized') { $x.SetWindowVisualState('Normal') }
+    $last = -1
+    do { $c = @(Controls $p); $same = $c.Count -eq $last; $last = $c.Count; if (-not $same) { Start-Sleep -Milliseconds 350 } } until (($same -and $last -gt 12) -or $clock.Elapsed.TotalSeconds -gt 6)
+    $c
+}
+function Press($e) {
+    $x = $null
+    if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$x)) { $x.Invoke() }
+    elseif ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$x)) { $x.Toggle() }
+    elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$x)) { $x.Select() }
+    elseif ($e.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$x)) { $x.Expand() }
+    else { return $false }
+    $true
+}
+$clickable = 'Button', 'Hyperlink', 'MenuItem', 'TabItem', 'ListItem', 'TreeItem', 'DataItem', 'CheckBox', 'RadioButton', 'SplitButton'
+$writable = 'Edit', 'ComboBox', 'Document'
+# The one control the words mean: the exact name first, else the only name that contains all the words.
+function Pick($list, $words) {
+    $hit = @($list | Where-Object { (Plain $_.name) -eq (Plain $words) })
+    if (-not $hit) { $hit = @($list | Where-Object { Has $_.name $words }) }
+    $names = @($hit.name | Select-Object -Unique)
+    if ($names.Count -eq 1) { return $hit[0] }
+    $offer = if ($names.Count) { $names } else { @($list.name | Select-Object -Unique) }
+    $text = ($offer | Select-Object -First 40) -join '; '
+    Answer $false "$(if ($names.Count) { 'Odpovídá víc prvků' } else { 'Takový prvek v okně není. Jsou tam' }): $text"
+}
+
+# ---- media sessions (what plays in Windows, with the real state)
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+$asTask = @([WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); if ($t.Wait(4000)) { $t.Result } }
+function Sessions { @((Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])).GetSessions()) }
+function Spotify-Session { Sessions | Where-Object { $_.SourceAppUserModelId -match 'spotify' } | Select-Object -First 1 }
+function Playing($s) { $s -and "$($s.GetPlaybackInfo().PlaybackStatus)" -eq 'Playing' }
+function Track($s) {
+    $m = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+    if ($m -and $m.Title) { if ($m.Artist) { "$($m.Title) – $($m.Artist)" } else { $m.Title } }
+}
+# Reports only what Windows confirms: playing, and (when a new track is expected) no longer the old one.
+function Confirm-Playing($old) {
+    $until = $clock.Elapsed.TotalSeconds + 5
+    do {
+        Start-Sleep -Milliseconds 250
+        $s = Spotify-Session
+        if (Playing $s) { $t = Track $s; if ($t -and $t -ne $old) { Answer $true "Ve Spotify hraje: $t" } }
+    } while ($clock.Elapsed.TotalSeconds -lt $until)
+    if ($t -and (Playing $s)) { Answer $true "Ve Spotify hraje: $t" }
+    Answer $false 'Spotify přehrávání nepotvrdilo, nic nehraje.'
+}
+
+function Spotify-Window($uri) {
+    Start-Process $uri
+    while ($clock.Elapsed.TotalSeconds -lt 12) {
+        $p = Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+        if ($p) { return $p }
+        Start-Sleep -Milliseconds 250
+    }
+    Answer $false 'Spotify se neotevřelo.'
+}
+$play = '^(Přehrát|Play|Pozastavit|Pause)\b\s*'
+
+# The play buttons: the search result whose title covers most words of the query (else the first one), and a playlist of the user's own with exactly this name.
+function Results($p, $query) {
+    $o = @{ mine = $null; top = $null; list = '' }
+    $grid = ''; $title = ''; $best = -1; $asked = (Plain $query) -split ' '
+    foreach ($c in Controls $p) {
+        if ($c.type -eq 'DataGrid') { $grid = $c.name }
+        elseif ($grid -eq 'Search results' -and $c.type -eq 'Group') { if ($c.name) { $title = $c.name; $o.list += "$title|" } }
+        elseif ($c.type -eq 'Button' -and $c.on -and $c.name -match $play) {
+            if ($grid -eq 'Search results') {
+                $words = @((Plain ($title -replace '\s+[-(\[].*$', '')) -split ' ')
+                $score = if (@($words | Where-Object { $_ -notin $asked })) { 0 } else { $words.Count }
+                if ($score -gt $best) { $best = $score; $o.top = $c }
+            }
+            elseif (-not $o.mine -and (Plain ($c.name -replace $play, '')) -eq (Plain $query)) { $o.mine = $c }
+        }
+    }
+    $o
+}
+
+function Spotify-Play($query) {
+    if (-not (Test-Path 'Registry::HKEY_CLASSES_ROOT\spotify')) { Answer $false 'Spotify v počítači není.' }
+    $s = Spotify-Session
+    if (-not $query) {
+        if (Playing $s) { Answer $true "Ve Spotify už hraje: $(Track $s)" }
+        if ($s) { [void](Await ($s.TryPlayAsync()) ([bool])); Confirm-Playing }
+        $p = Spotify-Window 'spotify:'
+        while ($clock.Elapsed.TotalSeconds -lt 12) { # the player's own button is the first one without a title
+            $b = Controls $p | Where-Object { $_.type -eq 'Button' -and $_.on -and $_.name -match '^(Přehrát|Play)$' } | Select-Object -First 1
+            if ($b -and (Press $b.el)) { Confirm-Playing }
+            Start-Sleep -Milliseconds 400
+        }
+        Answer $false 'Spotify je otevřené, ale tlačítko Přehrát se nenašlo.'
+    }
+    $old = if ($s) { Track $s }
+    # What the window shows now: after the search the old results stay for a moment in the window.
+    $shown = Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    $was = if ($shown) { Results $shown $query }
+    $p = Spotify-Window "spotify:search:$([Uri]::EscapeDataString($query))"
+    $before = ''
+    $asked = $clock.Elapsed.TotalSeconds
+    while ($clock.Elapsed.TotalSeconds -lt 13) {
+        $now = Results $p $query
+        # The same search again changes nothing, so after a while the list counts as the answer.
+        $fresh = -not $was -or $now.list -ne $was.list -or $clock.Elapsed.TotalSeconds -gt $asked + 5
+        $hit = if ($now.mine) { $now.mine } elseif ($fresh -and $now.list -eq $before) { $now.top }
+        if ($hit) {
+            if ($hit.name -match '^(Pozastavit|Pause)') { Answer $true "Ve Spotify už hraje: $(Track (Spotify-Session))" }
+            if (Press $hit.el) { Confirm-Playing $old }
+        }
+        $before = $now.list
+        Start-Sleep -Milliseconds 300
+    }
+    Answer $false "Spotify pro '$query' nic k přehrání neukázalo."
+}
+
+function Media($do) {
+    $keys = @{ volume_up = 0xAF; volume_down = 0xAE; mute = 0xAD }
+    if ($keys.ContainsKey($do)) {
+        (New-Object -ComObject WScript.Shell).SendKeys([string][char]$keys[$do] * $(if ($do -eq 'mute') { 1 } else { 5 }))
+        Answer $true $(switch ($do) { volume_up { 'Hlasitost počítače je o 10 % výš.' } volume_down { 'Hlasitost počítače je o 10 % níž.' } mute { 'Zvuk počítače se přepnul (ztlumeno, nebo zase zapnuto).' } })
+    }
+    $s = Spotify-Session
+    if ($do -eq 'play') { # goes on with what Windows had as the last player
+        $last = (Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])).GetCurrentSession()
+        if ($last) { $s = $last }
+    }
+    if (-not $s -or ($do -in 'pause', 'now' -and -not (Playing $s))) {
+        $other = Sessions | Where-Object { Playing $_ } | Select-Object -First 1
+        if ($other) { $s = $other }
+    }
+    if (-not $s) { if ($do -eq 'play') { Spotify-Play '' }; Answer $false 'Žádný přehrávač teď nic nehraje.' }
+    $old = Track $s
+    switch ($do) {
+        now { Answer $true "$(if (Playing $s) { 'Hraje' } else { 'Pozastaveno' }): $old" }
+        pause {
+            if (-not (Playing $s)) { Answer $true 'Žádná hudba nehrála.' }
+            if (Await ($s.TryPauseAsync()) ([bool])) { Answer $true "Pozastaveno: $old" }
+        }
+        play { if (Await ($s.TryPlayAsync()) ([bool])) { Answer $true "Hraje: $old" } }
+        default {
+            $ok = if ($do -eq 'next') { Await ($s.TrySkipNextAsync()) ([bool]) } else { Await ($s.TrySkipPreviousAsync()) ([bool]) }
+            if ($ok) {
+                foreach ($i in 1..12) { Start-Sleep -Milliseconds 200; $t = Track $s; if ($t -and $t -ne $old) { break } }
+                Answer $true "Teď hraje: $t"
+            }
+        }
+    }
+    Answer $false 'Přehrávač to odmítl.'
+}
+
+try {
+    switch ($in.do) {
+        spotify { Spotify-Play "$($in.query)".Trim() }
+        media { Media $in.action }
+        look {
+            $p = Find-Window $in.app
+            $c = Settled $p | Where-Object { $_.name -and $_.on -and $_.type -in ($clickable + $writable) }
+            $w = @($c | Where-Object { $_.type -in $writable -and -not $_.secret } | ForEach-Object name | Select-Object -Unique -First 10)
+            $b = @($c | Where-Object { $_.type -in $clickable } | ForEach-Object name | Select-Object -Unique -First 60)
+            Answer ($w.Count + $b.Count -gt 0) "Okno '$($p.MainWindowTitle)'. Pole k psaní: $($w -join '; '). Dá se kliknout na: $($b -join '; ')"
+        }
+        # find = what a click or a text would hit (shown to the user for approval); the action itself takes the exact name
+        { $_ -in 'find', 'click', 'type' } {
+            $p = Find-Window $in.app
+            $list = @(Settled $p | Where-Object { $_.on -and -not $_.secret })
+            if ($in.text) {
+                $fields = @($list | Where-Object { $_.type -in $writable -and $_.el.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::IsReadOnlyProperty) -eq $false -and
+                    $_.el.GetCurrentPropertyValue($A::IsValuePatternAvailableProperty) })
+                if (-not $fields) { Answer $false 'V okně není pole, do kterého by šlo psát.' }
+                $c = if ($in.control) { Pick $fields $in.control } elseif ($fields.Count -eq 1) { $fields[0] } else { Pick $fields '?' }
+                $v = $c.el.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                if ($v.Current.Value.Length -gt 200 -or $v.Current.Value.Trim().Contains("`n")) { Answer $false 'V poli už je delší text, nepřepíšu ho.' }
+                if ($in.do -eq 'find') { Answer $true $c.name }
+                $v.SetValue($in.text)
+                Answer $true "Napsáno do pole '$($c.name)'. Nic se neodeslalo."
+            }
+            $c = Pick @($list | Where-Object { $_.name -and $_.type -in $clickable }) $in.control
+            if ($in.do -eq 'find') { Answer $true $c.name }
+            if (Press $c.el) { Answer $true "Kliknuto na '$($c.name)' v okně '$($p.MainWindowTitle)'." }
+            Answer $false "Na '$($c.name)' se takhle kliknout nedá."
+        }
+    }
+    Answer $false 'Neznámá akce.'
+} catch { Answer $false "Ovládání selhalo: $($_.Exception.Message)" }

@@ -51,7 +51,7 @@ final class OpenAiProvider implements StreamingChatProvider {
     static final String LOCAL = "local";
     private static final java.util.logging.Logger LOG = java.util.logging.Logger.getLogger(OpenAiProvider.class.getName());
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final long PICK_SECONDS = 6; // a model slower than this for one word is no use in a talk
+    private static final long PICK_MILLIS = 2500; // live 2026-12-26: a model that needed 5 s here took 5-8 s for every step; the local one takes 1-2 s
     private static final long STALL_SECONDS = 12; // measured 2026-12-25: an overloaded model said nothing for over 20 s
 
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
@@ -101,7 +101,7 @@ final class OpenAiProvider implements StreamingChatProvider {
         var first = new java.util.concurrent.CompletableFuture<Pick>();
         var all = models.stream().map(model -> {
             ObjectNode body = body(new ChatRequest(model, List.of(ChatMessage.user("Ahoj")), tools, 0, 0, false)).put("stream", false).put("max_tokens", 1);
-            return client.sendAsync(HttpRequest.newBuilder(address(model)).timeout(Duration.ofSeconds(PICK_SECONDS))
+            return client.sendAsync(HttpRequest.newBuilder(address(model)).timeout(Duration.ofMillis(PICK_MILLIS))
                     .header("Content-Type", "application/json").header("Authorization", "Bearer " + key)
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)).build(), HttpResponse.BodyHandlers.ofString())
                     .handle((r, e) -> {

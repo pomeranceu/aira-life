@@ -288,6 +288,7 @@ public final class CoreGateway extends WebSocketServer {
         broker.register(new BuiltInTools.SearchFiles(guard));
         broker.register(new BuiltInTools.ReadTextFile(guard));
         broker.register(new BuiltInTools.CreateTextFile(() -> workspace));
+        broker.register(new WebTools.Videos());
         broker.register(music.new Play());
         broker.register(music.new Stop());
         broker.register(new MusicTools.YouTubeOpen());
@@ -297,6 +298,7 @@ public final class CoreGateway extends WebSocketServer {
     private void registerDesktopTools(Path home, AiraPaths paths) throws java.io.IOException {
         broker.register(new DesktopTools.OpenApp());
         broker.register(DesktopTools.openUrl());
+        AppControl.tools(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1"))).forEach(broker::register);
         Files.createDirectories(paths.workspace());
         broker.register(new DesktopTools.ShowDraft(paths.workspace()));
         DesktopTools.tasks(new DesktopTools.Lines(home.resolve("ukoly.txt"))).forEach(broker::register);

@@ -4,7 +4,9 @@
 // round-robin order (least used relative to weight first), so variants rotate and nothing repeats in a row.
 // The catalog is checked by tools/validate_catalog.py (schema, bones, files).
 
-export const STATES = ['idle', 'listening', 'thinking', 'speaking', 'relaxed', 'sitting'];
+export const STATES = ['idle', 'listening', 'thinking', 'speaking', 'relaxed', 'sitting', 'lying', 'tummy', 'hugging', 'kneeling'];
+/** Poses near the floor: no full-body gestures (authored standing), and the camera comes down to her. */
+export const LOW_STATES = ['lying', 'tummy', 'hugging', 'kneeling'];
 export const EMOTIONS = ['neutral', 'happy', 'sad', 'angry', 'disgust', 'confused', 'surprised', 'relaxed', 'thinking'];
 
 /** Emotion reactions: face expression + posture (procedural); `tag` = optional gesture tag. */

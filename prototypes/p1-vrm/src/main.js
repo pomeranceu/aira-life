@@ -13,7 +13,7 @@ import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-v
 import { Director } from './director.js';
 import { SpeechPlayer } from './speech.js';
 import { TwistDriver } from './twist.js';
-import { Catalog, EMOTIONS, STATES } from './catalog.js';
+import { Catalog, EMOTIONS, LOW_STATES, STATES } from './catalog.js';
 import { GestureLayer } from './gestures.js';
 import { parseCues } from './cues.js';
 
@@ -171,7 +171,7 @@ function chips(containerId, items, onClick, label = (x) => x) {
 }
 
 const STATE_LABEL = { idle: 'Nečinná', listening: 'Poslouchá', thinking: 'Přemýšlí', speaking: 'Mluví',
-  relaxed: 'Odpočívá', sitting: 'Sedí' };
+  relaxed: 'Odpočívá', sitting: 'Sedí', lying: 'Leží', tummy: 'Na bříšku', hugging: 'Objímá kolena', kneeling: 'Klečí' };
 const EMOTION_LABEL = { neutral: 'neutrální', happy: 'radost', sad: 'smutek', angry: 'zlost', disgust: 'znechucení',
   confused: 'zmatení',
   surprised: 'překvapení', relaxed: 'klid', thinking: 'zamyšlení' };
@@ -179,7 +179,7 @@ const EMOTION_LABEL = { neutral: 'neutrální', happy: 'radost', sad: 'smutek', 
 /** Plays a speech file; gestures come from `cueText` (reply text with [[action:...]] tags) or the file's text. */
 async function speak(name, cueText) {
   // Sitting stays sitting while talking (mouth, head motion and gestures still run).
-  if (state.director.state !== 'sitting') state.director.setState('speaking');
+  if (state.director.state !== 'sitting' && !LOW_STATES.includes(state.director.state)) state.director.setState('speaking');
   const item = await state.speech.play(name);
   const { cues } = parseCues(cueText ?? item.text);
   state.director.speak(cues, item.buffer.duration);
@@ -253,7 +253,8 @@ async function connectCore(port, token) {
     const TOOL_LABEL = { web_search: 'Hledám na internetu', web_read: 'Čtu stránku', avatar_action: 'Pohyb těla',
       list_allowed_directory: 'Prohlížím složku', search_files: 'Hledám soubory', read_text_file: 'Čtu soubor', create_text_file: 'Vytvářím soubor',
       open_application: 'Otevírám aplikaci', open_url: 'Otevírám stránku', show_draft: 'Píšu návrh', remember: 'Ukládám do paměti',
-      task_add: 'Zapisuji úkol', task_list: 'Čtu úkoly', task_done: 'Odškrtávám úkol', obs_scene: 'Přepínám scénu v OBS', music_play: 'Pouštím hudbu',
+      task_add: 'Zapisuji úkol', task_list: 'Čtu úkoly', task_done: 'Odškrtávám úkol', obs_scene: 'Přepínám scénu v OBS', spotify_play: 'Pouštím Spotify', video_search: 'Hledám videa', media_control: 'Ovládám přehrávač',
+      app_look: 'Dívám se do okna aplikace', app_click: 'Klikám v aplikaci', app_type: 'Píšu do aplikace', music_play: 'Pouštím hudbu',
       music_stop: 'Vypínám hudbu', youtube_open: 'Otevírám YouTube' };
     core.onActivity = (m) => {
       const label = TOOL_LABEL[m.tool] ?? m.tool;
@@ -455,8 +456,32 @@ function withTimeout(promise, ms, message) {
 // Render loop with stats.
 const clock = new THREE.Clock();
 const perf = { frames: 0, cpu: 0, last: performance.now(), fps: 0, cpuMs: 0 };
+/** Moves the camera down to a pose near the floor and back to the user's own view afterwards. */
+function followPose(dt) {
+  const spec = state.catalog?.byTag(`state:${state.director.state}`).find((e) => e.camera)?.camera ?? null;
+  if (spec !== state.lowCamera) {
+    if (spec && !state.lowCamera) state.standingView = { position: camera.position.clone(), target: controls.target.clone() };
+    state.lowCamera = spec;
+    let to = state.standingView;
+    if (spec) {
+      const s = state.vrm.humanoid.getNormalizedBoneNode('hips').parent.getWorldScale(new THREE.Vector3()).y;
+      const dist = spec[0] * s * Math.max(1, 1.2 / camera.aspect);
+      to = { position: new THREE.Vector3(0, spec[1] * s + 0.25, dist), target: new THREE.Vector3(0, spec[1] * s, 0) };
+    }
+    state.cameraMove = { to, t: 0, from: { position: camera.position.clone(), target: controls.target.clone() } };
+  }
+  const m = state.cameraMove;
+  if (!m) return; // the user may turn the camera as usual
+  m.t = Math.min(1, m.t + dt / 1.2);
+  const k = m.t * m.t * (3 - 2 * m.t);
+  camera.position.lerpVectors(m.from.position, m.to.position, k);
+  controls.target.lerpVectors(m.from.target, m.to.target, k);
+  if (m.t === 1) state.cameraMove = null;
+}
+
 function step(dt) {
   state.director.update(dt);
+  followPose(dt);
   state.mixer.update(dt);
   state.speech.update();
   state.life.update(dt);

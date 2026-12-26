@@ -47,7 +47,7 @@ def validate(cat, data_dir=DATA, check_files=True):
                 p(f"mask {name}: weight of {bone} must be 0..1")
     for name, pose in poses.items():
         for bone, e in pose.items():
-            if bone not in BONES or len(e) != 3:
+            if (bone not in BONES and bone != "hipsPosition") or len(e) != 3:
                 p(f"pose {name}: bad entry {bone}")
     ids = set()
     tags = set()

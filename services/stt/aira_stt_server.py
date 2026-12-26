@@ -51,10 +51,16 @@ MAX_BODY_BYTES = 32 * 1024 * 1024  # ~16 minutes of 16 kHz mono PCM; far above a
 # Names Whisper otherwise misspells. Measured 2026-12-25 on 16 Czech commands, turbo: word errors in noise (5 dB) 0.31 -> 0.16.
 # The two greetings: without them "Hej Airo." came out as "Aira, Airo.", "Ahoj Airo." as "Ahojera."
 HOTWORDS = "Hej Airo! Ahoj Airo. Aira, Discord, Spotify, Steam, YouTube, OBS, Minecraft, Counter-Strike, Chrome, lofi, kalkulačka, e-mail."
-HOTWORDS_EN = "Hey Aira! Hi Aira. Aira, Discord, Spotify, Steam, YouTube, OBS, Minecraft, Counter-Strike, Chrome, lofi, calculator, e-mail."
+HOTWORDS_EN = "Hey Aira! Hi Aira. Aira, Discord, Spotify, Steam, YouTube, OBS, Minecraft, Counter-Strike, Chrome, lofi, calculator, e-mail, dance."
 # Mean log-probability under which a transcript is thrown away. Measured 2026-12-25 with turbo: 32 real commands (clean and
 # 5 dB noise) -0.54 or better; several voices at once, reversed speech and cut-off words mostly below -0.65.
 MIN_LOGPROB = -0.65
+# English with a Czech accent is less certain: "Open YouTube" in light noise -0.71 (2026-12-26, synthetic Czech voice).
+MIN_LOGPROB_EN = -0.75
+# Czech speech forced into English gives confident nonsense (-0.32). Detected as Czech: Czech 0.91-0.99, accented English up to 0.80.
+CZECH = 0.87
+# A greeting with her name at the start; with an accent the second pass loses the name ("Hey-ya-da-da!").
+GREETING_EN = re.compile(r"(hey|hi|hello)\W+aira\b", re.IGNORECASE)
 # A short call ("Airo!", "Hej Airo.") gives Whisper little to go by: measured -0.61 and -0.77.
 MIN_LOGPROB_CALL = -1.0
 CALL = re.compile(r"((?!a[ij]r)\w+\W+)?(a[ij]r[aou]|jero)\W*", re.IGNORECASE)
@@ -188,17 +194,19 @@ class SttServer:
         like_name = sounds_like_name_en if language == "en" else sounds_like_name
         with self.lock:
             text, confidence, info = self._run(samples, language, hotwords)
-            heard_twice = False
+            if text and language == "en" and dict(self.model.detect_language(samples)[2]).get("cs", 0) >= CZECH:
+                text = ""
+            heard_twice = language == "en" and confidence >= MIN_LOGPROB and GREETING_EN.match(text) is not None
             # The word list makes Whisper hear her name in scraps of other words (24 of 87, 2026-12-26). Such a text
             # is written again without the list and the name counts only if something like it is there too.
-            if hotwords and (NAME.search(text) or echoes_hotwords(text, hotwords)):
+            if hotwords and not heard_twice and (NAME.search(text) or echoes_hotwords(text, hotwords)):
                 plain, plain_confidence, _ = self._run(samples, language, None)
                 if echoes_hotwords(text, hotwords) or not like_name(plain):
                     text, confidence = plain, plain_confidence
                 else:
                     heard_twice = True
         # A short call confirmed by the second pass is kept whatever its confidence: "Hej Airo" was dropped in a test call.
-        unsure = confidence < (MIN_LOGPROB_CALL if CALL.fullmatch(text) else MIN_LOGPROB)
+        unsure = confidence < (MIN_LOGPROB_CALL if CALL.fullmatch(text) else MIN_LOGPROB_EN if language == "en" else MIN_LOGPROB)
         if unsure and not (heard_twice and len(text.split()) <= 4) or "titulky vytvořil" in text.lower():
             text = ""
         return {

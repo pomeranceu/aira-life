@@ -53,7 +53,7 @@ export function relaxedClip(vrm, name = 'Neutral', overrides = {}) {
   }
   // Hips height of the rest pose, horizontally centred like the in-place Mixamo clips.
   const hips = vrm.humanoid.getNormalizedBoneNode('hips');
-  tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, [0], [0, hips.position.y, 0]));
+  tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, [0], (overrides.hipsPosition ?? [0, 1, 0]).map((v) => v * hips.position.y))); // in hip heights, so it fits every character
   const clip = new THREE.AnimationClip(name, 1, tracks);
   clip.userData = { humanBones: bones };
   return clip;

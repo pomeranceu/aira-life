@@ -3,7 +3,7 @@
 // Upper-body and additive gestures run on the gesture layer over any base, also while sitting.
 // Emotions change face and posture.
 import * as THREE from 'three';
-import { GESTURE_ALIASES, REACTIONS, RULES } from './catalog.js';
+import { GESTURE_ALIASES, LOW_STATES, REACTIONS, RULES } from './catalog.js';
 
 export class Director {
   constructor({ mixer, catalog, gestures, life }) {
@@ -66,7 +66,7 @@ export class Director {
   pick(tag, usable, opts) { return this.catalog.pick(tag, this.time, usable, opts); }
 
   /** Standing and not busy standing up: full-body one-shots are authored standing. */
-  get standing() { return this.state !== 'sitting' && this.oneShot?.kind !== 'sitExit'; }
+  get standing() { return this.state !== 'sitting' && !LOW_STATES.includes(this.state) && this.oneShot?.kind !== 'sitExit'; }
 
   setState(state) {
     if (state === this.state && !this.pendingState) return;
