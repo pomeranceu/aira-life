@@ -15,9 +15,11 @@ export const GEMINI_VOICES = [
 // Voices of the text models (services/tts, PRESETS), the ones the user kept (2026-12-26). AIRA's own voice speaks only
 // Czech, so it is offered (and first) only while she speaks Czech; the rest speak both languages.
 const BOTH = [['anna', 'Anna'], ['azelma', 'Azelma'], ['eve', 'Eve'], ['jane', 'Jane']];
+// Made for the user with Qwen3-TTS VoiceDesign and picked from ten (2026-12-26); English only.
+const ANIME = [['anime-shy', 'Stydlivá'], ['anime-sweet', 'Sladká'], ['anime-calm', 'Klidná'], ['anime-princess', 'Princezna'], ['anime-dreamy', 'Snová'], ['anime-sister', 'Starší ségra']];
 export const LOCAL_VOICES = {
   cs: [group('Česky', [['aira-female-reference', 'AIRA (původní česká)'], ...BOTH])],
-  en: [group('Anglicky', BOTH)],
+  en: [group('Anime (anglicky)', ANIME), group('Ostatní (anglicky)', BOTH)],
 };
 
 export function fillVoices(select, groups) {

@@ -36,6 +36,11 @@ export class GeminiLive extends LivePanel {
     this.core.setState('thinking', 'text sent');
   }
 
+  speakUp(note) { this.ws.send(JSON.stringify({ realtimeInput: { text: note } })); }
+
+  /** Someone is making a sound right now. */
+  hearing() { return performance.now() - (this.lastLoud ?? 0) < 1500; }
+
   /** Awake: the microphone goes to Google. Asleep: Google gets silence and only the core listens, for her name. */
   wake(text) {
     this.awake = true;
@@ -58,6 +63,7 @@ export class GeminiLive extends LivePanel {
     if (!this.takeKey()) return;
     this.active = true;
     this.awake = true;
+    this.welcomed = false;
     this.quietSince = performance.now();
     $('live-call').textContent = 'Zavěsit';
     this.say('Čekám na povolení mikrofonu…');
@@ -141,6 +147,7 @@ export class GeminiLive extends LivePanel {
       this.ready = true;
       this.greeting = hasTools ? 'Mluv, poslouchá tě.' : 'Mluv, poslouchá tě. Počítač ale neovládá, jádro AIRY neběží.';
       this.calm();
+      if (!this.welcomed) { this.welcomed = true; this.welcome(); }
     }
     if (m.goAway) { this.connect(); return; }
     for (const call of m.toolCall?.functionCalls ?? []) this.runTool(call);

@@ -25,7 +25,7 @@ import cz.aira.core.cancellation.CancellationToken;
 
 /**
  * Control of the user's computer by voice. All tools are LOW risk (no click needed, still audited): they only
- * open things or add to AIRA's own files. Nothing here closes, deletes, sends or passes arguments to a program.
+ * open things or change AIRA's own files (tasks, lists, memory). Nothing here closes programs (only her own Notepad windows), deletes other files, sends or passes arguments to a program.
  */
 final class DesktopTools {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -102,21 +102,94 @@ final class DesktopTools {
         };
     }
 
-    /** Puts a text (e-mail, message) on the screen in Notepad. It never sends anything. */
-    static final class ShowDraft extends Simple {
-        private final Path folder;
+    /** Shows a changed text in Notepad, or closes its window. False: the user has rewritten it there meanwhile; their version is then in {@code file}. */
+    interface DraftView { boolean show(Path file, String before, String after, boolean close) throws IOException; }
 
-        ShowDraft(Path folder) {
-            super("show_draft", "Napíše text (návrh e-mailu, zprávy, poznámku) a ukáže ho uživateli v Poznámkovém bloku. Nic neodesílá. "
-                    + "Při úpravě pošli znovu celý text.", "text", "Celý text návrhu.");
+    /** One text (e-mail, message, note) in Notepad that the user and she go on editing. It never sends anything. */
+    static final class ShowDraft extends Simple {
+        private static final long OPEN_MS = 15 * 60_000;
+        private static final java.util.regex.Pattern BLANK = java.util.regex.Pattern.compile("\\[[^\\[\\]\\n]{2,60}\\]");
+        private final Path folder;
+        private final Path desktop;
+        private final DraftView view;
+        private final Map<Path, String> saved = new java.util.HashMap<>();
+        private Path current;
+        private volatile long usedAt;
+
+        ShowDraft(Path folder, Path desktop, DraftView view) {
+            super("show_draft", "Píše a upravuje souvislý text (e-mail, zprávu, dopis, poznámku) v Poznámkovém bloku; umí ho i uložit na plochu a zavřít. Nic neodesílá. Ne pro seznamy položek. "
+                    + "Úprava otevřeného textu (doplnit jméno, změnit větu, zkrátit) = pošli znovu celý text i se změnou.", null, null);
             this.folder = folder;
+            this.desktop = desktop;
+            this.view = view;
+            property("text", "string", "Celý nový text. Vynech, když se má text jen uložit nebo zavřít. Co uživatel neřekl, nevymýšlej; chybějící údaj napiš do hranatých závorek, např. [Your Name].");
+            property("new", "boolean", "true = začít další, jiný text a ten otevřený nechat být.");
+            property("save_to_desktop", "boolean", "true = uložit text jako soubor na plochu uživatele.");
+            property("close", "boolean", "true = zavřít okno s textem.");
         }
 
-        @Override public ToolResult execute(JsonNode a, CancellationToken token) throws ToolException, IOException {
-            Path file = folder.resolve("koncept-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss-SSS")) + ".txt");
-            Files.writeString(file, text(a, "text"), StandardCharsets.UTF_8);
-            new ProcessBuilder("notepad.exe", file.toString()).start();
-            return ToolResult.ok("Návrh je na obrazovce, nic se neodeslalo.");
+        long usedAt() { return usedAt; }
+
+        /** The text the user is working with now, or "". */
+        synchronized String open() {
+            if (current == null || System.currentTimeMillis() - usedAt > OPEN_MS) return "";
+            try {
+                String t = plain(Files.readString(current));
+                return t.length() > 3000 ? "" : t; // shortcut: a longer text is not edited by voice, raise with a model that reads faster
+            } catch (IOException e) {
+                return "";
+            }
+        }
+
+        @Override public String describeAction(JsonNode a) { return name(); }
+
+        @Override public synchronized ToolResult execute(JsonNode a, CancellationToken token) throws ToolException, IOException {
+            String wanted = plain(a.path("text").asText("").replace("\\n", "\n"));
+            boolean save = a.path("save_to_desktop").asBoolean();
+            boolean close = a.path("close").asBoolean();
+            boolean fresh = current == null || a.path("new").asBoolean() && !wanted.isEmpty() || open().isEmpty() && !wanted.isEmpty();
+            if (wanted.isEmpty() && (current == null || !save && !close)) throw new ToolException("Chybí text, nic se nenapsalo.");
+            if (fresh) current = folder.resolve("koncept-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss-SSS")) + ".txt");
+            String before = fresh ? "" : plain(Files.readString(current));
+            String after = wanted.isEmpty() ? before : wanted;
+            usedAt = System.currentTimeMillis();
+            if (!fresh && !wanted.isEmpty() && after.equals(before) && !save && !close)
+                return ToolResult.failed("Text zůstal úplně stejný, nic se nezměnilo." + blanks(before));
+            if (fresh) Files.writeString(current, windows(after), StandardCharsets.UTF_8);
+            if (!view.show(current, before, after, close)) {
+                if (!wanted.isEmpty()) return ToolResult.failed("Uživatel text mezitím sám přepsal, nechala jsem jeho verzi a nic nezměnila. Ať úpravu řekne znovu.");
+                after = plain(Files.readString(current));
+            }
+            String done = wanted.isEmpty() ? "" : fresh ? "Text je napsaný na obrazovce. " : "Text na obrazovce je změněný. ";
+            if (save) done += "Uloženo na plochu jako „" + toDesktop(desktop, "e-mail", after, saved).getFileName() + "“. ";
+            if (close) {
+                done += "Okno s textem je zavřené. ";
+                usedAt = 0; // "close it" then means what is still open
+            }
+            return ToolResult.ok(done + "Nic se neodeslalo." + (close ? "" : blanks(after)));
+        }
+
+        private static String blanks(String text) {
+            List<String> left = BLANK.matcher(text).results().map(java.util.regex.MatchResult::group).distinct().toList();
+            return left.isEmpty() ? "" : " Ještě chybí: " + String.join(", ", left) + ". Zeptej se uživatele, co tam patří.";
+        }
+    }
+
+    static String plain(String text) { return text.lines().map(String::stripTrailing).collect(java.util.stream.Collectors.joining("\n")).strip(); }
+
+    private static String windows(String text) { return text.replace("\n", "\r\n"); }
+
+    /** Never overwrites a file she did not write herself (or that was changed since): takes the next free name. */
+    private static Path toDesktop(Path desktop, String name, String text, Map<Path, String> saved) throws IOException {
+        for (int i = 1; ; i++) {
+            Path target = desktop.resolve(name + (i == 1 ? "" : " (" + i + ")") + ".txt");
+            if (Files.exists(target)) {
+                String there = plain(new String(Files.readAllBytes(target), StandardCharsets.UTF_8));
+                if (!there.equals(plain(text)) && !there.equals(saved.get(target))) continue;
+            }
+            Files.writeString(target, windows(plain(text)) + "\r\n", StandardCharsets.UTF_8);
+            saved.put(target, plain(text));
+            return target;
         }
     }
 
@@ -165,6 +238,180 @@ final class DesktopTools {
                 return new ToolResult(false, found.isEmpty() ? "Takový úkol v seznamu není." : "Odpovídá víc úkolů: " + String.join("; ", found));
             }
         });
+    }
+
+    /** Shows a changed list on the screen, or closes its window; lines the user typed there are saved to {@code file} first. */
+    interface ListView { java.util.concurrent.Future<?> show(Path file, List<String> before, List<String> after, boolean open, boolean close); }
+
+    /** Named lists (shopping, packing for a trip…), one text file each, shown live in Notepad. */
+    static final class Lists extends Simple {
+        private static final long OPEN_MS = 5 * 60_000;
+        private final Path folder;
+        private final ListView view;
+        private String current = "";
+        private volatile long usedAt;
+
+        private final Path desktop;
+        private final Map<Path, String> saved = new java.util.HashMap<>(); // what she wrote to the desktop herself
+
+        Lists(Path folder, Path desktop, ListView view) {
+            super("list_edit", "Pracuje s pojmenovaným seznamem uživatele (nákupní seznam, věci na výlet, cokoli): založí ho, přidá nebo smaže položky a ukáže ho "
+                    + "v Poznámkovém bloku. Výměna položky = remove staré a zároveň add nové. Bez add a remove seznam jen ukáže.", "list", "Krátký název seznamu, např. shopping list. Položky do názvu nikdy nepatří, ty patří do add.");
+            this.folder = folder;
+            this.desktop = desktop;
+            this.view = view;
+            array("add", "Položky, které přidat, každá zvlášť.");
+            array("remove", "Položky, které smazat.");
+            property("clear", "boolean", "true = smazat všechny položky.");
+            property("save_to_desktop", "boolean", "true = uložit tento seznam jako soubor na plochu uživatele (ne create_text_file).");
+            property("close", "boolean", "true = zavřít okno se seznamem; seznam zůstane uložený.");
+        }
+
+        long usedAt() { return usedAt; }
+
+        /** The list the user is working with now, for the model ("shopping list": milk; eggs), or "". */
+        synchronized String open() {
+            if (current.isEmpty() || System.currentTimeMillis() - usedAt > OPEN_MS) return "";
+            try {
+                List<String> others = names().stream().filter(n -> !n.equals(current)).toList();
+                return "\"" + current + "\": " + String.join("; ", read(folder.resolve(current + ".txt"))) + (others.isEmpty() ? "" : " (other lists: " + String.join(", ", others) + ")");
+            } catch (IOException e) {
+                return "";
+            }
+        }
+
+        private static List<String> read(Path file) throws IOException {
+            return new ArrayList<>(new Lines(file).all().stream().map(String::strip).toList());
+        }
+
+        private String named(String wanted) throws IOException {
+            String clean = wanted.replaceAll("[^\\p{L}\\p{N} _-]", " ").replaceAll("\\s+", " ").strip();
+            if (clean.length() > 60) clean = clean.substring(0, 60).strip();
+            List<String> found = match(names(), clean);
+            return found.size() == 1 ? found.get(0) : clean;
+        }
+
+        private List<String> names() throws IOException {
+            Files.createDirectories(folder);
+            try (var files = Files.list(folder)) {
+                return files.map(f -> f.getFileName().toString()).filter(f -> f.endsWith(".txt")).map(f -> f.substring(0, f.length() - 4)).sorted().toList();
+            }
+        }
+
+        private static List<String> strings(JsonNode a, String field) {
+            List<String> out = new ArrayList<>();
+            JsonNode v = a.path(field);
+            if (v.isTextual()) out.add(v.asText()); // small models send one item without the array
+            else v.forEach(x -> out.add(x.asText()));
+            return out.stream().map(x -> x.replaceAll("\\s+", " ").strip()).filter(x -> !x.isEmpty()).toList();
+        }
+
+        @Override public synchronized ToolResult execute(JsonNode a, CancellationToken token) throws ToolException, IOException {
+            String name = named(text(a, "list"));
+            if (name.isEmpty()) throw new ToolException("Seznam nemá název.");
+            boolean save = a.path("save_to_desktop").asBoolean();
+            boolean close = a.path("close").asBoolean();
+            // Saving and closing is about the list on the screen: the model sometimes makes a name up ("tea") and an empty list was saved.
+            if ((save || close) && strings(a, "add").isEmpty() && !Files.exists(folder.resolve(name + ".txt"))) {
+                if (current.isEmpty()) throw new ToolException("Seznam „" + name + "“ není, nic se neuložilo ani nezavřelo. Existují: " + String.join(", ", names()));
+                name = current;
+            }
+            Path file = folder.resolve(name + ".txt");
+            List<String> before = read(file);
+            List<String> items = new ArrayList<>(before);
+            List<String> removed = new ArrayList<>();
+            List<String> added = new ArrayList<>();
+            List<String> problems = new ArrayList<>();
+            if (a.path("clear").asBoolean()) {
+                removed.addAll(items);
+                items.clear();
+            }
+            for (String query : a.path("clear").asBoolean() ? List.<String>of() : strings(a, "remove")) {
+                List<String> found = match(items, query);
+                if (found.isEmpty() && query.endsWith("s")) found = match(items, query.substring(0, query.length() - 1));
+                if (found.size() == 1) {
+                    items.remove(found.get(0));
+                    removed.add(found.get(0));
+                } else problems.add(found.isEmpty() ? "„" + query + "“ v seznamu není" : "„" + query + "“ může být víc věcí: " + String.join(", ", found));
+            }
+            for (String item : strings(a, "add")) {
+                if (items.stream().anyMatch(item::equalsIgnoreCase)) problems.add("„" + item + "“ už v seznamu je");
+                else {
+                    items.add(item);
+                    added.add(item);
+                }
+            }
+            if (!Files.exists(file) || !items.equals(before)) Files.write(file, items, StandardCharsets.UTF_8);
+            current = name;
+            usedAt = System.currentTimeMillis();
+            var shown = view.show(file, before, items, !save && !close, close);
+            String done = "";
+            if (save || close) {
+                try { // the window first: what the user typed there belongs to the saved list
+                    shown.get(12, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ToolException("Přerušeno, na plochu se nic neuložilo.");
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                    throw new ToolException("Okno se seznamem neodpovědělo, na plochu se nic neuložilo.");
+                }
+                items = read(file);
+                if (save && items.isEmpty()) problems.add("seznam je prázdný, na plochu se NEULOŽIL");
+                else if (save) done += "Uloženo na plochu jako „" + toDesktop(desktop, name, String.join("\n", items), saved).getFileName() + "“. ";
+                if (close) {
+                    done += "Okno se seznamem je zavřené. ";
+                    usedAt = 0;
+                }
+            }
+            boolean failed = done.isEmpty() && added.isEmpty() && removed.isEmpty() && problems.stream().anyMatch(p -> !p.endsWith("už v seznamu je"));
+            return new ToolResult(!failed, done + (added.isEmpty() ? "" : "Přidáno: " + String.join(", ", added) + ". ") + (removed.isEmpty() ? "" : "Smazáno: " + String.join(", ", removed) + ". ")
+                    + (problems.isEmpty() ? "" : "Pozor: " + String.join("; ", problems) + ". ")
+                    + "Seznam „" + name + "“" + (save || close ? "" : " je otevřený v Poznámkovém bloku") + (items.isEmpty() ? " a je PRÁZDNÝ, žádná položka v něm není." : ", teď v něm je: " + String.join(", ", items) + "."));
+        }
+    }
+
+    /** Writes the change into the open Notepad window, or opens one. In the background: the voice does not wait for it. */
+    static ListView notepad(Path script) {
+        var worker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "aira-notepad");
+            t.setDaemon(true);
+            return t;
+        });
+        return (file, before, after, open, close) -> worker.submit(() -> {
+            try {
+                run(script, Map.of("file", file.toString(), "before", before, "after", after, "open", open, "close", close));
+            } catch (IOException | InterruptedException e) {
+                java.util.logging.Logger.getLogger("aira.p5").warning("Seznam se neukázal v Poznámkovém bloku: " + e.getMessage());
+                throw e;
+            }
+            return null;
+        });
+    }
+
+    /** Exit code of the script: 0 = done, 3 = the user has changed the text in the window. */
+    private static int run(Path script, Map<String, ?> request) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script.toString())
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+        try (var in = p.getOutputStream()) {
+            in.write(JSON.writeValueAsBytes(request));
+        }
+        if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            throw new IOException("okno neodpovídá");
+        }
+        if (p.exitValue() != 0 && p.exitValue() != 3) throw new IOException("kód " + p.exitValue());
+        return p.exitValue();
+    }
+
+    static DraftView notepadDraft(Path script) {
+        return (file, before, after, close) -> {
+            try {
+                return run(script, Map.of("file", file.toString(), "was", windows(before), "text", windows(after), "open", !close, "close", close)) == 0;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("přerušeno");
+            }
+        };
     }
 
     static Tool remember(Lines memory) {
@@ -296,6 +543,15 @@ final class DesktopTools {
                 properties.putObject(field).put("type", "string").put("description", fieldDescription);
                 schema.putArray("required").add(field);
             }
+        }
+
+        final void property(String field, String type, String text) {
+            ((ObjectNode) schema.get("properties")).putObject(field).put("type", type).put("description", text);
+        }
+
+        final void array(String field, String text) {
+            property(field, "array", text);
+            ((ObjectNode) schema.get("properties").get(field)).putObject("items").put("type", "string");
         }
 
         @Override public String name() { return name; }

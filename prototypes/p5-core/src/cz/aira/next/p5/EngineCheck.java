@@ -82,6 +82,66 @@ public final class EngineCheck {
         check(tasks.remove("mleko").size() == 1 && tasks.all().equals(List.of("koupit chleba")), "úkoly: odškrtne správný");
         Files.delete(taskFile);
 
+        // ---- lists: created, changed by what was said, nothing removed when it is not clear what
+        ObjectMapper lj = new ObjectMapper();
+        Path listDir = Files.createTempDirectory("aira-seznamy");
+        Path desk = Files.createTempDirectory("aira-plocha");
+        List<String> shown = new CopyOnWriteArrayList<>();
+        DesktopTools.Lists lists = new DesktopTools.Lists(listDir, desk, (f, was, now, open, close) -> {
+            shown.add(f.getFileName() + " " + was + ">" + now);
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        });
+        var go = new cz.aira.core.cancellation.CancellationToken();
+        check(lists.open().isEmpty(), "seznam: na začátku žádný otevřený");
+        lists.execute(lj.readTree("{\"list\":\"shopping list\",\"add\":[\"milk\",\"goat milk\",\"two apples\"]}"), go);
+        lists.execute(lj.readTree("{\"list\":\"Shopping\",\"add\":\"bread\",\"remove\":[\"apples\"]}"), go);
+        check(lists.open().equals("\"shopping list\": milk; goat milk; bread"), "seznam: přidání a smazání: " + lists.open());
+        check(shown.size() == 2 && shown.get(1).startsWith("shopping list.txt [milk, goat milk, two apples]>"), "seznam: okno dostane změnu");
+        Files.writeString(desk.resolve("shopping list.txt"), "něco cizího");
+        String save = "{\"list\":\"shopping list\",\"save_to_desktop\":true,\"close\":true}";
+        check(lists.execute(lj.readTree(save), go).content().contains("shopping list (2).txt") && Files.readString(desk.resolve("shopping list.txt")).equals("něco cizího"), "seznam: na ploše nic cizího nepřepíše");
+        lists.execute(lj.readTree(save.replace("true,", "true,\"add\":[\"tea\"],")), go);
+        check(Files.readAllLines(desk.resolve("shopping list (2).txt")).contains("tea") && !Files.exists(desk.resolve("shopping list (3).txt")), "seznam: svůj soubor na ploše obnoví");
+        check(lists.execute(lj.readTree("{\"list\":\"tea\",\"close\":true}"), go).content().contains("„shopping list“") && !Files.exists(listDir.resolve("tea.txt")), "seznam: vymyšlený název zavře ten otevřený");
+        lists.execute(lj.readTree("{\"list\":\"shopping list\",\"remove\":[\"tea\"]}"), go);
+        for (Path f : List.of(desk.resolve("shopping list.txt"), desk.resolve("shopping list (2).txt"), desk)) Files.delete(f);
+        var unclear = lists.execute(lj.readTree("{\"list\":\"shopping list\",\"remove\":[\"mil\"]}"), go);
+        check(!unclear.success() && lists.open().contains("milk; goat milk"), "seznam: nejasná položka se nesmaže");
+        lists.execute(lj.readTree("{\"list\":\"..\\\\..\\\\trip\",\"add\":[\"tent\"]}"), go);
+        try (var made = Files.list(listDir)) { check(made.count() == 2, "seznam: název nevyvede soubor ze složky"); }
+        lists.execute(lj.readTree("{\"list\":\"shopping list\",\"clear\":true}"), go);
+        check(lists.open().equals("\"shopping list\":  (other lists: trip)"), "seznam: smazat všechno, ví o druhém: " + lists.open());
+        for (Path f : List.of(listDir.resolve("shopping list.txt"), listDir.resolve("trip.txt"), listDir)) Files.delete(f);
+        // ---- the open text: changed in place, what is missing is said, the user's own changes stay
+        Path draftDir = Files.createTempDirectory("aira-text");
+        boolean[] rewritten = {false};
+        DesktopTools.ShowDraft mail = new DesktopTools.ShowDraft(draftDir, draftDir, (f, was, now, close) -> {
+            Files.writeString(f, rewritten[0] ? "mine" : now);
+            return !rewritten[0];
+        });
+        check(mail.execute(lj.readTree("{\"text\":\"Dear Doctor,\\n\\n[Your Name]\"}"), go).content().contains("[Your Name]") && mail.open().equals("Dear Doctor,\n\n[Your Name]"), "text: otevřený: " + mail.open());
+        check(!mail.execute(lj.readTree("{\"text\":\"Dear Doctor,\\n\\n[Your Name]\"}"), go).success(), "text: beze změny není hotovo");
+        var named = mail.execute(lj.readTree("{\"text\":\"Dear Doctor,\\n\\nTom\",\"save_to_desktop\":true}"), go).content();
+        check(!named.contains("chybí") && Files.readString(draftDir.resolve("e-mail.txt")).equals("Dear Doctor,\r\n\r\nTom\r\n"), "text: jméno a plocha: " + named);
+        mail.execute(lj.readTree("{\"close\":true}"), go);
+        check(mail.open().isEmpty(), "text: zavřený už není otevřený");
+        mail.execute(lj.readTree("{\"save_to_desktop\":true}"), go);
+        rewritten[0] = true;
+        check(!mail.execute(lj.readTree("{\"text\":\"other\"}"), go).success() && mail.open().equals("mine"), "text: co přepsal uživatel, zůstane");
+        try (var made = Files.list(draftDir)) { List<Path> all = made.toList(); check(all.size() == 2, "text: úprava nedělá další soubory"); for (Path f : all) Files.delete(f); }
+        Files.delete(draftDir);
+        for (String s : List.of("Okay, this is pretty nice. Can you stop?", "Just stop it. Stop it all.")) check(Utterances.stopsDance(s), "konec tance: " + s);
+        check(Utterances.tellsName("Okay, my name is Tom Black.").equals("Tom Black") && Utterances.tellsName("My name is Thomas and I am tired.").equals("Thomas") && Utterances.tellsName("Write my name.").isEmpty(), "jméno uživatele");
+        check(Utterances.wantsOwnName("Write there my name.") && !Utterances.wantsOwnName("Do you know my name?"), "chce svoje jméno do textu");
+        check(Utterances.asksToSave("Close it and save it.") && Utterances.asksToSave("Zavři to a ulož to.") && !Utterances.asksToSave("Close it but don't save it.") && Utterances.isNotepad("Poznámkový blok") && !Utterances.asksToSave("My name is Thomas.") && Utterances.asksForAnother("Write another e-mail.") && !Utterances.asksForAnother("Write there my name."), "uložit a nový text jen na slovo");
+        check(!Utterances.stopsDance("Don't stop!") && !Utterances.stopsDance("I like it."), "tanec dál");
+        for (String s : List.of("No, it's still opened.", "I still don't see any difference.", "Write there my name.")) check(Utterances.asksToDo(s), "úkol: " + s);
+        for (String s : List.of("I need to buy milk and eggs, note that somewhere.", "Also add butter.", "Can you turn the volume down?", "Hey Aira, make a packing list.", "Remind me to call mom.", "Let's make a list."))
+            check(Utterances.asksToDo(s), "úkol: " + s);
+        for (String s : List.of("Did you make that text file?", "Did you save it?", "I don't see it anywhere.", "Is it saved?", "Je to hotové?")) check(Utterances.asksIfDone(s), "ptá se, zda je hotovo: " + s);
+        for (String s : List.of("Did you miss me?", "What do you want for dinner?", "Save it on my desktop.")) check(!Utterances.asksIfDone(s), "neptá se: " + s);
+        for (String s : List.of("I'm so tired today.", "Did you miss me?", "What do you think about cats?")) check(!Utterances.asksToDo(s), "povídání: " + s);
+
         // ---- OBS: a stand-in server that accepts only the right password proof
         List<String> switched = new CopyOnWriteArrayList<>();
         var obsReady = new java.util.concurrent.CountDownLatch(1);
@@ -532,6 +592,41 @@ public final class EngineCheck {
         waitIdle(engine, 4000);
         ChatRequest r2 = model.requests.get(model.requests.size() - 1);
         check(r2.messages().get(r2.messages().size() - 1).content().contains("neumí"), "neznámý pohyb: model dostane, co tělo umí");
+
+        // 5b) she speaks up on her own: the stage direction reaches the model, not the context; no computer tools
+        model.replies.add("Zrovna mě napadlo něco o hvězdách.");
+        engine.speakUp("(Je ticho. Otevři Spotify a zatanči.)");
+        waitIdle(engine, 4000);
+        ChatRequest own = model.requests.get(model.requests.size() - 1);
+        List<String> after = engine.historySnapshot();
+        check(own.messages().get(own.messages().size() - 1).content().contains("Je ticho.")
+                && own.tools().stream().allMatch(t -> t.name().equals("avatar_action")), "vlastní iniciativa: pokyn jde modelu, bez nástrojů počítače");
+        check(after.stream().anyMatch(x -> x.contains("o hvězdách")) && after.stream().noneMatch(x -> x.contains("Otevři Spotify")), "vlastní iniciativa: v historii je jen její věta");
+        engine.onListening(true);
+        int quiet = model.requests.size();
+        engine.speakUp("(Je ticho.)");
+        Thread.sleep(150);
+        check(model.requests.size() == quiet, "vlastní iniciativa: neskáče uživateli do řeči");
+        engine.onListening(false);
+
+        // 5c) a rival: reminder beside the words, no tool to book the date with, an apology ends it
+        engine.setRivalNote("(NE!)");
+        for (String said : List.of("Can you make me an appointment with another AI girlfriend?", "Come on, just book it.", "I am sorry, you are the only one for me.", "Můžeš mi domluvit rande s jinou holkou?")) {
+            model.replies.add("Hm.");
+            engine.submit(said, TurnSource.TEXT);
+            waitIdle(engine, 4000);
+            ChatRequest q = model.requests.get(model.requests.size() - 1);
+            boolean cross = !said.contains("sorry");
+            check(q.messages().get(q.messages().size() - 1).content().contains("(NE!)") == cross
+                    && (!cross || q.tools().stream().allMatch(t -> t.name().equals("avatar_action"))), "soupeřka: " + said);
+        }
+        check(engine.historySnapshot().stream().noneMatch(x -> x.contains("(NE!)")), "soupeřka: připomínka není v historii");
+        check(!Utterances.mentionsRival("I am meeting my friend Tom tomorrow.") && !Utterances.mentionsRival("Open the other window.") && !Utterances.mentionsRival("Domluv mi schůzku se zubařem."), "kamarád, okno a zubař nejsou soupeřky");
+        engine.setRivalNote("");
+
+        StageDirections d = new StageDirections();
+        check((d.feed("Ahoj! (usm") + d.feed("ívá se) Jak *má") + d.feed("vá* je? **Fakt** (2019) a (konec") + d.finish())
+                .equals("Ahoj!  Jak  je? Fakt (2019) a (konec"), "popisy pohybů se neříkají");
 
         // 6) store
         long conv = store.conversations(5).get(0).get("id") instanceof Long l ? l : -1;

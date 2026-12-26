@@ -1,12 +1,13 @@
 // The call panel shared by every brain: call button, personality, key, transcript, typed messages.
 import { ClapDetector } from './claps.js';
-import { PERSONAS } from './personas.js';
+import { PERSONAS, ownWords } from './personas.js';
 import { fillVoices } from './voices.js';
 
+const OWN_WORDS = 3; // she speaks up on her own at most this many times before the user answers, each time after a longer quiet
 const LOG_LINES = 30; // kept in this browser and given to the model at the start of a call
 export const $ = (id) => document.getElementById(id);
 
-/** A brain extends this with: static options/optionLabel/keyLabel/keyName, call(), connect() (apply settings now), sendText(), hangUp(). */
+/** A brain extends this with: static options/optionLabel/keyLabel/keyName, call(), connect() (apply settings now), sendText(), speakUp(note), hangUp(). */
 export class LivePanel {
   constructor(core) {
     this.core = core;
@@ -39,7 +40,34 @@ export class LivePanel {
       this.sendText(text);
       $('live-text').value = '';
     };
+    const own = $('live-own');
+    own.checked = localStorage.getItem('live-own') !== 'off';
+    own.onchange = () => localStorage.setItem('live-own', own.checked ? 'on' : 'off');
+    this.heard();
+    setInterval(() => this.maybeSpeak(), 1000);
     this.draw();
+  }
+
+  /** The user said something: the quiet starts again. */
+  heard() { this.quietFrom = performance.now(); this.unanswered = 0; }
+
+  /** Quiet for long enough: she says something nobody asked for. */
+  maybeSpeak() {
+    const now = performance.now();
+    if (!this.active || !this.ready || !this.awake || this.core.speakingSince || this.thinking) { this.quietFrom = now; return; }
+    if (!$('live-own').checked || this.unanswered >= OWN_WORDS || this.hearing?.()) return;
+    if (now - this.quietFrom < PERSONAS[$('live-persona').value].quiet * 1000 * (this.unanswered + 1)) return;
+    this.unanswered++;
+    this.quietFrom = now;
+    this.speakUp(ownWords(this.lang));
+  }
+
+  /** The call has started: she speaks first. */
+  welcome() {
+    this.heard();
+    if (!$('live-own').checked) return;
+    const last = Number(localStorage.getItem('aira-last-talk'));
+    this.speakUp(ownWords(this.lang, last ? (Date.now() - last) / 3600000 : null), true);
   }
 
   /** Select that survives a restart; a change during a call takes effect at once. */
@@ -105,6 +133,8 @@ export class LivePanel {
   }
 
   add(who, text, whole = false) {
+    if (who === 'Ty') this.heard();
+    localStorage.setItem('aira-last-talk', Date.now());
     const last = this.log.at(-1);
     const persona = $('live-persona').value;
     if (!whole && last?.who === who && last.persona === persona && !this.newLine) last.text += (/[.!?…]$/.test(last.text) && /^\p{Lu}/u.test(text) ? ' ' : '') + text; // the reply after a tool

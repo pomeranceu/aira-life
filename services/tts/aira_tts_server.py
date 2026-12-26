@@ -16,6 +16,8 @@ Engines:
           ready voices (PRESETS). They speak Czech too: the Czech model clones a sentence they say.
   xtts    Coqui XTTS-v2 via the maintained `coqui-tts` package. Runs on the GPU (~2-3 GB).
           Its weights are under the non-commercial Coqui Public Model License.
+  qwen    Qwen3-TTS 0.6B Base (Apache-2.0) through qwentts.cpp. English only here, on the GPU (~2.5 GB), first
+          sound in ~40 ms. Each voice needs NAME.txt with the words of NAME.wav next to it.
 
 Voices are plain WAV reference recordings (5-15 s of clean speech) in --voice-dir; the file
 name without ".wav" is the voice name. Text and audio are never logged or written to disk.
@@ -176,6 +178,45 @@ class XttsEngine:
                 yield to_pcm16(chunk)
 
 
+class QwenEngine:
+    languages = ("en",)
+    presets = ()
+
+    def __init__(self):
+        from qwentts_cpp import QwenTTS
+
+        # Only the files already in the cache: this service never downloads.
+        self.model = QwenTTS.from_pretrained("Qwen/Qwen3-TTS-12Hz-0.6B-Base", quant="Q8_0", local_files_only=True,
+                                             codec_chunk_sec=4)  # 24 s (default) takes 0.3 GB more for its buffers
+
+    def prepare(self, name, wav_path, language):
+        import numpy as np
+
+        # Computed once and kept next to the recording: extracting loads an encoder that then holds 0.5 GB of graphics memory.
+        saved = Path(wav_path).with_suffix(".npz")
+        if not saved.exists() or saved.stat().st_mtime < Path(wav_path).stat().st_mtime:
+            samples, rate = read_wav_mono(wav_path)
+            if rate != SAMPLE_RATE:
+                raise ValueError(f"reference WAV must be {SAMPLE_RATE} Hz")
+            ref = self.model.extract_voice_ref(samples)
+            np.savez(saved, emb=ref.ref_spk_emb, codes=ref.ref_codes)
+        with np.load(saved) as data:
+            ref = data["emb"], data["codes"]
+        state = ref, Path(wav_path).with_suffix(".txt").read_text(encoding="utf-8").strip()
+        for _ in self.stream(state, "Hello.", language, threading.Event()):  # the very first synthesis took 30 s
+            pass
+        return state
+
+    def stream(self, state, text, language, stop):
+        (emb, codes), ref_text = state
+        # The token limit (12.5 per second of speech) ends a runaway; normal speech needs about 0.8 per character.
+        for chunk, _rate in self.model.stream(text=text, lang="english", ref_spk_emb=emb, ref_codes=codes,
+                                              ref_text=ref_text, max_new_tokens=60 + 2 * len(text), cancel_event=stop):
+            if stop.is_set():
+                return
+            yield to_pcm16(chunk)
+
+
 class Voices:
     def __init__(self, engine, voice_dir: Path, synth_lock):
         self.engine, self.voice_dir, self.synth_lock = engine, voice_dir, synth_lock
@@ -310,7 +351,7 @@ def make_handler(engine, voices, engine_name, synth_lock):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="AIRA local neural TTS bridge (loopback only)")
-    parser.add_argument("--engine", choices=("pocket", "xtts"), default="pocket")
+    parser.add_argument("--engine", choices=("pocket", "xtts", "qwen"), default="pocket")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--voice-dir", type=Path, default=Path.home() / ".aira" / "voices")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda", help="xtts only")
@@ -319,7 +360,7 @@ def main() -> int:
 
     started = time.monotonic()
     try:
-        engine = PocketEngine(args.threads) if args.engine == "pocket" else XttsEngine(args.device)
+        engine = {"pocket": lambda: PocketEngine(args.threads), "xtts": lambda: XttsEngine(args.device), "qwen": QwenEngine}[args.engine]()
     except Exception as exc:  # noqa: BLE001
         print(f"[tts] FATAL: cannot load {args.engine}: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

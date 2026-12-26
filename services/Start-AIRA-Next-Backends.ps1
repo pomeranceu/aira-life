@@ -62,6 +62,11 @@ if (Test-Port 11434) {
     Write-Host '  ollama už běží (port 11434).' -ForegroundColor Green
 } elseif (Test-Path -LiteralPath $OllamaApp) {
     # The server itself: Ollama's tray app sometimes starts without it (2026-12-25, the port never opened).
+    # The model's picture reader stays out of the graphics memory (AIRA sends no pictures): with it the model, Whisper
+    # and the anime voices overflowed 12 GB and replies stopped (2026-12-26).
+    $env:LLAMA_ARG_MMPROJ_OFFLOAD = '0'
+    $env:OLLAMA_FLASH_ATTENTION = '1'  # needed by the next one: conversation memory in half the space
+    $env:OLLAMA_KV_CACHE_TYPE = 'q8_0'
     Start-Process -FilePath $OllamaApp -ArgumentList 'serve' -WindowStyle Hidden | Out-Null
     Write-Host '  ollama spuštěna.' -ForegroundColor Cyan
 } else {
@@ -77,6 +82,10 @@ if ($TtsEngine -eq 'pocket') {
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Write-Host '  tts-xtts ukončeno (přepnuto na Pocket).' -ForegroundColor Cyan }
 }
 Start-Backend "tts-$TtsEngine" $TtsPort $TtsPython @("`"$ToolsDir\tts\aira_tts_server.py`"", '--engine', $TtsEngine, '--port', $TtsPort, '--voice-dir', "`"$VoiceDir`"")
+# The user's English anime voices (made with Qwen3-TTS VoiceDesign, 2026-12-26); without this service the others still work.
+if ($TtsEngine -eq 'pocket') {
+    Start-Backend 'tts-anime' 8768 "$env:USERPROFILE\qwen-tts-env\Scripts\python.exe" @("`"$ToolsDir\tts\aira_tts_server.py`"", '--engine', 'qwen', '--port', 8768, '--voice-dir', '"D:\AI\voice-envs\voices-anime"')
+}
 # Local SearXNG for web_search (installed in AIRA-Next-data\searxng, see docs/CONVERSATION_AGENT_REWORK_REPORT.md).
 $SearxDir = 'D:\AI\AIRA-Next-data\searxng'
 Start-Backend 'searxng' 8888 "$SearxDir\venv\Scripts\python.exe" @("`"$PSScriptRoot\searxng\run_searxng.py`"", "`"$SearxDir`"")
@@ -89,6 +98,7 @@ if (-not $NoQwen) {
 if ($Wait) {
     # Models take a while to load; report when each port answers (at most ~2 minutes).
     $ports = [ordered]@{ stt = 8765; "tts-$TtsEngine" = $TtsPort }
+    if ($TtsEngine -eq 'pocket') { $ports['tts-anime'] = 8768 }
     if (-not $NoQwen) { $ports['tts-qwen'] = 8080 }
     $ports['ollama'] = 11434
     $deadline = (Get-Date).AddSeconds(120)

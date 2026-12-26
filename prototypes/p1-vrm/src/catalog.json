@@ -22,15 +22,15 @@
     },
     "lieSide": {
       "hips": [0, 0, -90], "hipsPosition": [-0.4, 0.17, 0], "spine": [14, 0, 2], "chest": [12, 0, 2], "neck": [4, 0, 0], "head": [0, -6, 6],
-      "leftUpperLeg": [-80, 0, -4], "rightUpperLeg": [-95, 0, 4], "leftLowerLeg": [95, 0, 0], "rightLowerLeg": [105, 0, 0],
-      "leftFoot": [25, 0, 0], "rightFoot": [25, 0, 0], "leftUpperArm": [42, -84, 0], "rightUpperArm": [38, 84, 0],
-      "leftLowerArm": [0, 6, 142], "rightLowerArm": [0, -8, -142]
+      "leftUpperLeg": [-28, 0, -3], "rightUpperLeg": [-38, 0, 3], "leftLowerLeg": [62, 0, 0], "rightLowerLeg": [78, 0, 0],
+      "leftFoot": [25, 0, 0], "rightFoot": [25, 0, 0], "leftUpperArm": [48, -70, 0], "rightUpperArm": [44, 70, 0],
+      "leftLowerArm": [0, -8, 128], "rightLowerArm": [0, 8, -128]
     },
     "lieTummy": {
       "hips": [82, 0, 0], "hipsPosition": [0, 0.14, -0.4], "spine": [-20, 0, 0], "chest": [-15, 0, 0], "neck": [-15, 0, 0], "head": [-22, 0, 6],
       "leftUpperLeg": [5, 0, 3], "rightUpperLeg": [5, 0, -3], "leftLowerLeg": [95, 0, 0], "rightLowerLeg": [70, 0, 0],
-      "leftFoot": [30, 0, 0], "rightFoot": [30, 0, 0], "leftUpperArm": [-15, -86, 0], "rightUpperArm": [-15, 86, 0],
-      "leftLowerArm": [0, 1, 136], "rightLowerArm": [0, -1, -136], "leftHand": [0, 0, -10], "rightHand": [0, 0, 10]
+      "leftFoot": [30, 0, 0], "rightFoot": [30, 0, 0], "leftUpperArm": [-15, -60, 0], "rightUpperArm": [-15, 60, 0],
+      "leftLowerArm": [0, -14, 126], "rightLowerArm": [0, 14, -126], "leftHand": [0, 0, -10], "rightHand": [0, 0, 10]
     },
     "hugKnees": {
       "hips": [-10, 38, 0], "hipsPosition": [0, 0.13, -0.1], "spine": [14, 0, 0], "chest": [12, 0, 0], "neck": [4, 0, 0], "head": [-2, -26, 10],
@@ -39,8 +39,8 @@
       "leftLowerArm": [0, -50, 0], "rightLowerArm": [0, 50, 0]
     },
     "kneel": {
-      "hips": [-4, 28, 0], "hipsPosition": [0, 0.27, 0], "spine": [4, 0, 0], "head": [2, -18, 7],
-      "leftUpperLeg": [-78, 0, -1], "rightUpperLeg": [-78, 0, 1], "leftLowerLeg": [150, 0, 0], "rightLowerLeg": [150, 0, 0],
+      "hips": [-4, 28, 0], "hipsPosition": [0, 0.53, 0], "spine": [4, 0, 0], "head": [2, -18, 7],
+      "leftUpperLeg": [-12, 0, -1], "rightUpperLeg": [-12, 0, 1], "leftLowerLeg": [104, 0, 0], "rightLowerLeg": [104, 0, 0],
       "leftFoot": [35, 0, 0], "rightFoot": [35, 0, 0], "leftUpperArm": [-22, -25, -68], "rightUpperArm": [-22, 25, 68],
       "leftLowerArm": [0, -35, 0], "rightLowerArm": [0, 35, 0]
     }
@@ -62,9 +62,9 @@
     { "id": "lie-tummy", "source": "pose:lieTummy", "layer": "base", "loop": true, "weight": 1, "cooldown": 0,
       "tags": ["state:tummy"], "fadeIn": 1.2, "camera": [2.2, 0.45] },
     { "id": "hug-knees", "source": "pose:hugKnees", "layer": "base", "loop": true, "weight": 1, "cooldown": 0,
-      "tags": ["state:hugging"], "fadeIn": 1.2, "camera": [2.7, 0.42] },
+      "tags": ["state:hugging"], "fadeIn": 1.2, "camera": [1.7, 0.58] },
     { "id": "kneel", "source": "pose:kneel", "layer": "base", "loop": true, "weight": 1, "cooldown": 0,
-      "tags": ["state:kneeling"], "fadeIn": 1.2, "camera": [2.6, 0.55] },
+      "tags": ["state:kneeling"], "fadeIn": 1.2, "camera": [2.9, 0.65] },
     { "id": "sit-down", "source": "mixamo:Sitting down", "layer": "base", "loop": false, "weight": 1, "cooldown": 0,
       "tags": ["state:sitting", "sit:enter"], "fadeIn": 0.6 },
     { "id": "sit-up", "source": "mixamo:Sit To Stand", "layer": "body", "loop": false, "weight": 1, "cooldown": 0,

@@ -40,7 +40,7 @@ def characters():
     listed = [{"id": c["id"], "label": c["label"], "size": c["size"], "downloaded": c["id"] in on_disk} for c in known]
     own = on_disk - {c["id"] for c in known} - {"esper-zero"}
     return [{"id": "esper-zero", "label": "AIRA (Esper Zero)", "downloaded": True}] + listed + [
-        {"id": d, "label": d, "downloaded": True} for d in sorted(own)]
+        {"id": d, "label": d.replace("-", " ").title(), "downloaded": True} for d in sorted(own)]
 
 
 def download_character(wanted):

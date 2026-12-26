@@ -78,6 +78,7 @@ public final class ConversationEngine implements AutoCloseable {
     static final class Turn {
         final String id = UUID.randomUUID().toString().substring(0, 8);
         final String userText;
+        final String note;                                 // she speaks on her own: the stage direction (userText is empty)
         final TurnSource source;
         final CancellationToken token = new CancellationToken();
         final long started = System.nanoTime();
@@ -98,6 +99,7 @@ public final class ConversationEngine implements AutoCloseable {
         long totalMs;
         long assistantRow = -1;
         int historyIndex = -1;
+        volatile boolean askedClick;                       // a tool waited for the user's click
         boolean generationDone;
         boolean interrupted;
         boolean thinking;
@@ -110,7 +112,10 @@ public final class ConversationEngine implements AutoCloseable {
         String status = "generating";
         String error;
 
-        Turn(String userText, TurnSource source) {
+        Turn(String userText, TurnSource source) { this(userText, source, null); }
+
+        Turn(String userText, TurnSource source, String note) {
+            this.note = note;
             this.userText = userText;
             this.source = source;
         }
@@ -129,6 +134,8 @@ public final class ConversationEngine implements AutoCloseable {
     private volatile SpeechSink speech = SpeechSink.NONE;
     private volatile String persona; // whole prompt from the window (switchable personality); null = the prompt file
     private volatile boolean strongModel;
+    private volatile String rivalNote = ""; // what she is reminded of while the user talks about another girl; empty = she does not mind
+    private int crossFor; // replies she still stays cross for (worker thread only)
     private boolean personaEnglish;
     private static final int FORGOTTEN = -2;
 
@@ -137,6 +144,7 @@ public final class ConversationEngine implements AutoCloseable {
     private final Object lock = new Object();
     private final List<ChatMessage> history = new ArrayList<>();
     private final List<String> notes = new ArrayList<>(); // told to the model once, in the next turn
+    private int undoneFor; // turns in which "did you do it?" gets the plain truth: the last task failed or was interrupted
     private final Map<String, Turn> recent = new LinkedHashMap<>(16, 0.75f, false) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Turn> eldest) { return size() > 8; }
     };
@@ -187,6 +195,23 @@ public final class ConversationEngine implements AutoCloseable {
      * searches on its own) are off. After a change the context keeps only what the user said: with her
      * old replies in it the model copied the previous personality.
      */
+    private volatile java.util.function.Supplier<String> openList = () -> ""; // the list the user is putting together now
+
+    public void setOpenList(java.util.function.Supplier<String> list) { openList = list; }
+
+    private volatile java.util.function.Supplier<String> openDraft = () -> ""; // the e-mail or other text in Notepad
+    private volatile java.util.function.BooleanSupplier draftIsNewer = () -> false; // than the list: what "it" means
+    private volatile java.util.function.Supplier<List<String>> facts = List::of; // what she remembers about the user
+
+    public void setOpenDraft(java.util.function.Supplier<String> draft, java.util.function.BooleanSupplier newerThanList) {
+        openDraft = draft;
+        draftIsNewer = newerThanList;
+    }
+
+    public void setFacts(java.util.function.Supplier<List<String>> known) { facts = known; }
+
+    public void setRivalNote(String note) { rivalNote = note; }
+
     public void setPersona(String prompt, boolean strong) {
         synchronized (lock) {
             strongModel = strong;
@@ -199,7 +224,7 @@ public final class ConversationEngine implements AutoCloseable {
                 notes.clear();
                 return;
             }
-            List<String> said = history.stream().filter(m -> m.role() == cz.aira.ai.api.AiTypes.Role.USER).map(ChatMessage::content).toList();
+            List<String> said = history.stream().filter(m -> m.role() == cz.aira.ai.api.AiTypes.Role.USER).map(ChatMessage::content).filter(t -> !t.equals(OWN_CS) && !t.equals(OWN_EN)).toList();
             history.clear();
             if (said.isEmpty()) return;
             history.add(ChatMessage.user(told("Dřív jsem ti řekl: ", "Earlier I told you: ") + String.join(" / ", said.subList(Math.max(0, said.size() - 15), said.size()))));
@@ -229,6 +254,42 @@ public final class ConversationEngine implements AutoCloseable {
         speech.stop(); // anything still playing is interrupted (SpeechFinished -> onSpeechFinished)
         worker.execute(() -> run(turn));
     }
+
+    /** She says something nobody asked for. Skipped when the user or she is in the middle of something. */
+    public void speakUp(String note) {
+        if (note == null || note.isBlank() || note.length() > MAX_USER_CHARS) return;
+        Turn turn;
+        synchronized (lock) {
+            if (active != null || userSpeaking || pendingFragment != null) return; // not "transcribing": a noise never ends it
+            turn = new Turn("", TurnSource.TEXT, note);
+            active = turn;
+            recent.put(turn.id, turn);
+        }
+        worker.execute(() -> run(turn));
+    }
+
+    private static final int CROSS_REPLIES = 3;
+
+    /** Said while a tool waits for the user's click; the turn's own thread is waiting for that tool. */
+    void askToConfirm() {
+        Turn turn;
+        synchronized (lock) { turn = active; }
+        if (turn == null || turn.token.isCancelled()) return;
+        String ask = told("Potvrď mi to prosím v okně.", "Please confirm it in my window.");
+        turn.askedClick = true;
+        turn.text.append(ask).append(' ');
+        bus.publish(new AiraEvent.AssistantDelta(turn.id, ask + " "));
+        SpeechSink sink = speech;
+        if (sink.isActive()) speakNow(turn, ask, sink);
+    }
+
+    /** What the context keeps as the user's side of a turn. */
+    private ChatMessage asked(Turn turn) {
+        return ChatMessage.user(turn.note == null ? turn.userText : told(OWN_CS, OWN_EN));
+    }
+
+    private static final String OWN_CS = "(Chvíli bylo ticho a ozvala ses sama.)";
+    private static final String OWN_EN = "(It was quiet and you spoke up on your own.)";
 
     /** Voice transcript: merges an unfinished fragment with what follows a short pause. */
     public void onTranscript(String text) {
@@ -411,7 +472,7 @@ public final class ConversationEngine implements AutoCloseable {
         turn.status = "interrupted";
         if (turn.historyIndex == FORGOTTEN) return;
         if (turn.historyIndex < 0) {
-            history.add(ChatMessage.user(turn.userText));
+            if (turn.note == null || !heard.isEmpty()) history.add(asked(turn));
             if (!heard.isEmpty()) {
                 history.add(ChatMessage.assistant(heard + " …"));
                 turn.historyIndex = history.size() - 1;
@@ -422,6 +483,7 @@ public final class ConversationEngine implements AutoCloseable {
         } else {
             history.set(turn.historyIndex, ChatMessage.assistant(heard + " …"));
         }
+        if (heard.isEmpty() && turn.note != null) return; // nobody waits for it
         if (heard.isEmpty()) {
             notes.add(told("Na předchozí zprávu uživatele („" + Redactor.preview(turn.userText, 120) + "“) jsi nestihla nic říct, "
                     + "protože pokračoval. Ber jeho zprávy dohromady a odpověz na to, co teď chce.",
@@ -462,16 +524,26 @@ public final class ConversationEngine implements AutoCloseable {
         try {
             if (store != null) {
                 long conv = conversation();
-                store.insert(conv, turn.id, "user", turn.source.name().toLowerCase(Locale.ROOT), turn.userText, null, promptVersion);
+                if (turn.note == null) store.insert(conv, turn.id, "user", turn.source.name().toLowerCase(Locale.ROOT), turn.userText, null, promptVersion);
                 turn.assistantRow = store.insert(conv, turn.id, "assistant", null, "", model(), promptVersion);
             }
             runCommandedMovements(turn);
+            if (System.nanoTime() < danceEnds && Utterances.stopsDance(turn.userText)) { // only the music stopped; she danced on for 30 s
+                danceEnds = 0;
+                turn.commanded = true;
+                ui.accept(Map.of("type", "avatar.stop"));
+                turn.bodyNotes.add(told("Na pokyn uživatele jsi právě přestala tančit. Řekni to krátce.", "You have just stopped dancing as the user asked. Say so in a short sentence."));
+            }
             runCommandedMusicStop(turn);
-            List<ToolSpec> tools = new ArrayList<>(broker.specs());
+            List<ToolSpec> tools = new ArrayList<>(turn.note == null ? broker.specs() : List.of()); // on her own she only moves her body
             if (turn.musicTried) { // just stopped: the 9B model started it again, or went on calling other tools
                 if (strongModel || Utterances.asksForDesktop(turn.userText)) tools.removeIf(t -> PLAYERS.contains(t.name()) || t.name().equals("music_stop"));
                 else tools.clear();
             }
+            boolean rival = Utterances.mentionsRival(turn.userText);
+            if (turn.note == null) crossFor = rivalNote.isEmpty() ? 0 : Utterances.makesUp(turn.userText) ? 0 : rival ? CROSS_REPLIES : Math.max(0, crossFor - 1);
+            boolean cross = turn.note == null && crossFor > 0;
+            if (cross && (rival || !Utterances.asksForDesktop(turn.userText))) tools.clear(); // the date cannot be written down either
             if (avatar.available()) tools.add(0, avatar.toolSpec());
             boolean toolsUsable = !tools.isEmpty() && provider.supportsTools(model());
             if (!toolsUsable) tools = List.of();
@@ -483,13 +555,44 @@ public final class ConversationEngine implements AutoCloseable {
                 messages.addAll(history.subList(Math.max(0, history.size() - window), history.size()));
                 notes.clear();
             }
-            messages.add(ChatMessage.user(turn.userText));
+            messages.add(ChatMessage.user(turn.note != null ? turn.note : cross && !Utterances.asksForDesktop(turn.userText) ? turn.userText + "\n" + rivalNote : turn.userText));
             boolean desktop = persona != null && Utterances.asksForDesktop(turn.userText);
             boolean direct = AgentPlan.media(turn.userText) != null || AgentPlan.page(turn.userText) != null
                     || AgentPlan.beforeOpening(turn.userText) != null || AgentPlan.newVideoOf(turn.userText) != null || foundLink(turn) != null;
             // A clear task never waits for a model, whichever one it is.
-            boolean planned = strongModel ? direct && runPlan(turn, tools, messages)
-                    : desktop && !direct ? runDesktop(turn, tools, messages) : runPlan(turn, tools, messages);
+            // The truth about an unfinished task is not left to the model: told twice that it failed, the 9B one still said "I did make that file".
+            String plain = turn.note == null && undoneFor > 0 && undoneFor-- > 0 && Utterances.asksIfDone(turn.userText)
+                    ? told("Ne, po pravdě to hotové není. Řekni mi to ještě jednou a zkusím to znovu.", "No, honestly, that one isn't done. Tell me once more and I'll try again.") : null;
+            String name = turn.note == null ? Utterances.tellsName(turn.userText) : "";
+            if (!name.isEmpty() && facts.get().stream().noneMatch(f -> f.contains(name)) && broker.specs().stream().anyMatch(t -> t.name().equals("remember")))
+                broker.execute(new ToolCallRequest("remember", JSON.createObjectNode().put("fact", told("Uživatel se jmenuje ", "The user's name is ") + name + ".")), turn.token);
+            // "Write there my name": the 9B model made one up ("Alex").
+            if (plain == null && turn.note == null && name.isEmpty() && Utterances.wantsOwnName(turn.userText) && facts.get().stream().noneMatch(f -> f.contains("name is") || f.contains("jmenuje")))
+                plain = told("Já ale ještě nevím, jak se jmenuješ. Řekni mi to a hned to tam napíšu.", "I don't know your name yet. Tell me and I'll write it in.");
+            boolean planned = plain != null || turn.note != null || cross && rival ? false : strongModel ? direct && runPlan(turn, tools, messages)
+                    : desktop && !direct ? false : runPlan(turn, tools, messages);
+            // Everything else that may be work: the model is first asked only for the tool, in 0.4-0.9 s. Fixed phrases alone missed
+            // "note that somewhere" and "also butter", and she then said it was done (2026-12-26).
+            if (plain == null && turn.note == null && !planned && !strongModel && persona != null && !direct && !(cross && rival) && !tools.isEmpty()) {
+                boolean toDo = desktop || Utterances.asksToDo(turn.userText);
+                if (toDo || !openList.get().isEmpty() || !openDraft.get().isEmpty()) {
+                    Pick pick = runDesktop(turn, tools, messages, toDo);
+                    planned = pick == Pick.DONE;
+                    if (planned && turn.askedClick && undoneFor > 0) plain = told("Nepotvrdil jsi mi to v okně, takže jsem to neudělala.", "You didn't confirm it, so I didn't do it.");
+                    if (pick == Pick.TALK || pick == Pick.CANNOT) {
+                        desktop = false;
+                        // The reply gets no computer tools: at "I'm so tired" she edited the list again, then searched the web.
+                        boolean web = pick == Pick.TALK && Utterances.asksForTool(turn.userText);
+                        tools = new ArrayList<>(tools.stream().filter(t -> t.name().equals(AvatarBridge.TOOL) || web && t.name().startsWith("web_")).toList());
+                    }
+                    // Live: she closed nothing and typed nothing, but said "There, I've closed that app for you" six times in one talk.
+                    if (pick == Pick.TALK && !turn.commanded) messages.set(messages.size() - 1, ChatMessage.user(turn.userText + told("\n(Na počítači se teď nic neprovedlo ani nezměnilo. Netvrď, že jsi něco otevřela, napsala, změnila, uložila nebo zavřela; jestli to uživatel chtěl, zeptej se, co přesně. O této poznámce nemluv.)",
+                            "\n(Nothing was done or changed on the computer just now. Never say you opened, wrote, changed, saved or closed something; if the user wanted that, ask what exactly. Do not mention this note.)")));
+                    // In the same message as the words: a separate note after them made the model answer the previous topic.
+                    if (pick == Pick.CANNOT) messages.set(messages.size() - 1, ChatMessage.user(turn.userText + told("\n(Tohle na počítači neumíš a nic se neprovedlo. Řekni to po pravdě, po svém, jednou nebo dvěma krátkými větami.)",
+                            "\n(You cannot do this on the computer and nothing was done. Say honestly that you can't, in your own way, in one or two short sentences.)")));
+                }
+            }
             // The task is done; live the 9B model then searched for something else and "the second one" opened that.
             if (planned) tools = new ArrayList<>(tools.stream().filter(t -> Set.of("web_search", "web_read", AvatarBridge.TOOL).contains(t.name())).toList());
 
@@ -508,12 +611,14 @@ public final class ConversationEngine implements AutoCloseable {
             turn.thinking = thinkFirst;
             int promiseRetries = 0;
             boolean emptyThinkingRetried = false;
-            for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+            if (plain != null) emit(turn, plain, segmenter, sink, speak);
+            for (int round = 0; plain == null && round <= MAX_TOOL_ROUNDS; round++) {
                 boolean lastRound = round == MAX_TOOL_ROUNDS;
                 ChatRequest request = new ChatRequest(model(), messages, lastRound ? List.of() : tools,
                         config.getDouble(Keys.AI_TEMPERATURE, 0, 2), config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000),
                         round == 0 || (promiseRetries > 0 && round == 1) ? thinkFirst : config.getBoolean(Keys.OLLAMA_THINK));
                 ReplyStreamParser parser = new ReplyStreamParser();
+                StageDirections directions = new StageDirections();
                 StringBuilder raw = new StringBuilder();
                 long roundStart = (System.nanoTime() - turn.started) / 1_000_000;
                 // A request for a tool: the first answer is held until it is clear whether the model called the tool,
@@ -526,11 +631,11 @@ public final class ConversationEngine implements AutoCloseable {
                 ChatResult result = provider.streamChat(request, delta -> {
                     if (delta.text().isEmpty() || turn.token.isCancelled()) return;
                     raw.append(delta.text());
-                    String visible = parser.feed(delta.text());
+                    String visible = directions.feed(parser.feed(delta.text()));
                     if (held != null) held.append(visible);
                     else emit(turn, visible, segmenter, sink, speak);
                 }, turn.token);
-                String tail = turn.token.isCancelled() ? "" : parser.finish();
+                String tail = turn.token.isCancelled() ? "" : directions.feed(parser.finish()) + directions.finish();
                 if (held != null) held.append(tail);
                 else emit(turn, tail, segmenter, sink, speak);
                 trace.log("model.raw", "turnId", turn.id, "round", round, "text", raw.toString(), "cancelled", result.cancelled(),
@@ -1064,36 +1169,102 @@ public final class ConversationEngine implements AutoCloseable {
      * The local 9B model called no tool in 4 of 4 commands with the personality prompt, and the right one every time with
      * a plain prompt (2026-12-25). So it first picks the tool without the personality; the reply then words the result.
      */
-    private boolean runDesktop(Turn turn, List<ToolSpec> tools, List<ChatMessage> messages) throws AiProviderException {
+    private enum Pick { DONE, TALK, CANNOT, NONE }
+
+    private static final ToolSpec JUST_TALK = new ToolSpec("just_talk", "Zpráva je jen povídání, otázka na tebe nebo na tvoje pocity, vtip, nebo pohyb tvého těla. Nic se neprovede.",
+            JSON.createObjectNode().put("type", "object").set("properties", JSON.createObjectNode()));
+    private static final ToolSpec CANNOT_DO = new ToolSpec("cannot_do", "Uživatel chce na počítači něco, co žádný jiný nástroj přesně neumí (například časovač, budík, vypnutí počítače, odeslání zprávy).",
+            JSON.createObjectNode().put("type", "object").set("properties", JSON.createObjectNode()));
+
+    private static List<ToolSpec> pickTools(List<ToolSpec> all, boolean toDo) {
+        List<ToolSpec> tools = new ArrayList<>(all.stream().filter(t -> toDo ? !t.name().equals(AvatarBridge.TOOL) : Set.of("list_edit", "show_draft").contains(t.name())).toList());
+        tools.removeIf(t -> Set.of("list_allowed_directory", "create_text_file").contains(t.name())); // her work folder: taken for "put it on my desktop"
+        tools.add(0, JUST_TALK);
+        if (toDo) tools.add(1, CANNOT_DO);
+        return tools;
+    }
+
+    private static boolean normalizedHasMusic(String text) { return Utterances.asksForMusic(text) || text.toLowerCase(java.util.Locale.ROOT).matches("(?s).*\\b(music|song|spotify|track|hudb\\w*|písni\\w*)\\b.*"); }
+
+    private Pick runDesktop(Turn turn, List<ToolSpec> all, List<ChatMessage> messages, boolean toDo) throws AiProviderException {
+        String list = openList.get();
+        String draft = openDraft.get();
+        List<ToolSpec> tools = pickTools(all, toDo);
+        // "Can you do a samba?" is her body, which already dances; music was started or called for it as well.
+        if (turn.commanded && !normalizedHasMusic(turn.userText)) tools.removeIf(t -> PLAYERS.contains(t.name()));
+        String context = draft.isEmpty() ? "" : told("\nV Poznámkovém bloku je teď otevřený tento text:\n<<<\n", "\nThis text is open in Notepad now:\n<<<\n") + draft
+                + told("\n>>>\nUživatel ho upravuje hlasem („napiš tam…“, „na konec…“, „zkrať to“, „ulož to“): zavolej show_draft s celým novým textem. Když řekne údaj, který v textu chybí v závorkách, doplň ho.",
+                        "\n>>>\nThe user edits it by voice (\"write there …\", \"at the end …\", \"make it shorter\", \"save it\"): call show_draft with the whole new text, everything else unchanged. "
+                                + "When the user tells you something that is missing in the text in brackets, fill it in. If the user wants a detail filled in that you do not know, call just_talk.");
+        if (!draft.isEmpty() && !list.isEmpty()) context += draftIsNewer.getAsBoolean() ? told("\n„To“ je teď ten text, ne seznam.", "\n\"It\" now means this text, not the list.") : told("\n„To“ je teď ten seznam, ne text.", "\n\"It\" now means the list, not this text.");
+        if (!facts.get().isEmpty()) context += told("\nO uživateli víš: ", "\nYou know about the user: ") + String.join(" ", facts.get());
+        String said = lastReply();
+        if (!said.isEmpty()) context += told("\nNaposledy jsi řekla: ", "\nThe last thing you said: ") + "\"" + said.substring(Math.max(0, said.length() - 300)) + "\"";
+        // Here only a tool is wanted. Live the model once went on writing text without an end (14 s and more of silence).
+        cz.aira.core.cancellation.CancellationToken enough = new cz.aira.core.cancellation.CancellationToken();
+        turn.token.onCancel(enough::cancel);
+        StringBuilder prose = new StringBuilder();
+        long pickStart = System.nanoTime();
         ChatResult pick = provider.streamChat(new ChatRequest(model(), List.of(
                 ChatMessage.system(told("Jsi asistentka v počítači uživatele. Jeho požadavek splň zavoláním správného nástroje. Teď je "
                         + now() + ". Přepis řeči může mít chyby, oprav zjevné překlepy.", "You are an assistant on the user's computer. Carry out the request by calling "
-                        + "the right tool. Now it is " + now() + ". The speech transcript may contain errors; fix obvious ones. Write tool texts in English.") + (foundNow().isEmpty() ? "" : "\n" + foundText())),
-                ChatMessage.user(turn.userText)), tools, 0.2, config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false), d -> { }, turn.token);
-        trace.log("desktop.pick", "turnId", turn.id, "calls", pick.toolCalls().stream().map(c -> c.name() + " " + c.arguments()).toList());
-        if (pick.toolCalls().isEmpty() || turn.token.isCancelled()) return false;
+                        + "the right tool. Now it is " + now() + ". The speech transcript may contain errors; fix obvious ones. Write tool texts in English. "
+                                + "Call another tool only when the user really asks for exactly what it does; otherwise call just_talk, or cannot_do when it is a task for the computer that no tool does.") + (list.isEmpty() ? "" : told("\nV Poznámkovém bloku je teď seznam ", "\nThe list in Notepad now is ") + list
+                                + told(". Uživatel v něm může pokračovat, aniž ho pojmenuje: „a ještě…“ přidává, „ne, … ne“ maže. Věci jiného druhu (jídlo při balení na výlet) patří do vlastního seznamu, třeba nákupního.", ". The user may go on with it without naming it: \"also …\" adds, \"no, not …\" removes. Things of another kind (food while packing for a trip) go to a list of their own, such as shopping list.")) + (foundNow().isEmpty() ? "" : "\n" + foundText()) + context),
+                ChatMessage.user(turn.userText)), tools, 0.2, config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false), d -> {
+            if (prose.append(d.text()).length() > 800) enough.cancel();
+        }, enough);
+        trace.log("desktop.pick", "turnId", turn.id, "text", prose.toString(), "ms", (System.nanoTime() - pickStart) / 1_000_000, "calls", pick.toolCalls().stream().map(c -> c.name() + " " + c.arguments()).toList());
+        if (pick.toolCalls().isEmpty() || turn.token.isCancelled()) return Pick.NONE;
+        String listName = list.replaceFirst("(?s)^\"([^\"]*)\".*", "$1");
+        boolean onDraft = !draft.isEmpty() && (list.isEmpty() || draftIsNewer.getAsBoolean());
+        List<ToolCallRequest> real = pick.toolCalls().stream().map(c -> {
+            // Her own text or list is closed (and saved) by its own tool, not by a click into Notepad.
+            var a = c.arguments();
+            boolean unclear = Set.of("show_draft", "list_edit").contains(c.name()) && !a.has("text") && !a.has("add") && !a.has("remove") && (a.has("close") || a.has("save_to_desktop"))
+                    && !draft.isEmpty() && !list.isEmpty() && !Utterances.namesTextOrList(turn.userText); // both are open and he said only "it"
+            if (unclear) return new ToolCallRequest(onDraft ? "show_draft" : "list_edit", ((com.fasterxml.jackson.databind.node.ObjectNode) a.deepCopy()).put("list", listName));
+            if (!"app_close".equals(c.name()) || draft.isEmpty() && list.isEmpty() || !Utterances.isNotepad(a.path("app").asText())) return c;
+            var close = JSON.createObjectNode().put("close", true);
+            return onDraft ? new ToolCallRequest("show_draft", close) : new ToolCallRequest("list_edit", close.put("list", listName));
+        }).filter(c -> !JUST_TALK.name().equals(c.name()) && !CANNOT_DO.name().equals(c.name())).toList();
+        if (real.isEmpty()) return pick.toolCalls().stream().anyMatch(c -> CANNOT_DO.name().equals(c.name())) ? Pick.CANNOT : Pick.TALK;
+        // The model adds "save" and "new" on its own; only the user's words (or a short yes to her offer) count.
+        String asked = turn.userText.split("\\s+").length <= 3 ? turn.userText + " " + said : turn.userText;
+        for (ToolCallRequest c : real) if (c.arguments() instanceof com.fasterxml.jackson.databind.node.ObjectNode a && Set.of("list_edit", "show_draft").contains(c.name())) {
+            if (!Utterances.asksToSave(asked)) a.remove("save_to_desktop");
+            else if (Utterances.asksToSave(turn.userText)) a.put("save_to_desktop", true); // the user's wish: saving always means the desktop
+            if (!Utterances.asksForAnother(asked)) a.remove("new");
+        }
+        pick = new ChatResult("", real, false, 0, 0, 0);
         messages.add(ChatMessage.assistantToolCalls("", pick.toolCalls()));
         for (ToolCallRequest call : pick.toolCalls()) {
-            if (turn.token.isCancelled()) return true;
+            if (turn.token.isCancelled()) return Pick.DONE;
             messages.add(ChatMessage.toolResult(call.name(), runTool(turn, call)));
         }
         if (turn.tools.stream().anyMatch(t -> Boolean.FALSE.equals(t.get("ok")))) { // live: after a refused click she said "I clicked it"
             messages.add(ChatMessage.user(told("(Pokyn aplikace, uživatel ho nevidí: neprovedlo se to. Jednou větou řekni, že se to nestalo, a proč, podle výsledku. "
                     + "Netvrď, že jsi to udělala. O tomto pokynu nemluv.)", "(Note from the app, hidden from the user: it was NOT done. Say in one sentence, in English, that it did not happen "
                     + "and why, as in the result. Never say you did it. Do not mention this note.)")));
-            return true;
+            return Pick.DONE;
         }
         if (pick.toolCalls().stream().allMatch(c -> "app_look".equals(c.name()))) {
             messages.add(ChatMessage.user(told("(Pokyn aplikace, uživatel ho nevidí: řekni nejvýš čtyři nejužitečnější věci, na které se dá v okně kliknout, a zeptej se, "
                     + "kterou chce. O tomto pokynu nemluv.)", "(Note from the app, hidden from the user: name at most four of the most useful things to click in the window and ask "
                     + "which one the user wants, in English. Do not mention this note.)")));
-            return true;
+            return Pick.DONE;
+        }
+        if (pick.toolCalls().stream().anyMatch(c -> "list_edit".equals(c.name()) && (c.arguments().has("add") || c.arguments().has("remove") || c.arguments().has("clear") || c.arguments().has("save_to_desktop") || c.arguments().has("close")))) {
+            messages.add(ChatMessage.user(told("(Pokyn aplikace, uživatel ho nevidí: seznam už je upravený a uživatel ho vidí. Jednou nebo dvěma krátkými větami po svém řekni, co se v něm změnilo, a něco k tomu podotkni. "
+                    + "Celý seznam nečti. O tomto pokynu nemluv.)", "(Note from the app, hidden from the user: the list is already changed and the user sees it. In one or two short sentences say in your own way what "
+                    + "changed, exactly as in the result, and add a remark of your own about it, in English. Do not read out the whole list. Do not mention this note.)")));
+            return Pick.DONE;
         }
         messages.add(ChatMessage.user(told("(Pokyn aplikace, uživatel ho nevidí: nástroj už proběhl. Krátce ve své povaze řekni, jak to dopadlo, "
                 + "přesně podle výsledku. Když je výsledek seznam, všechny položky vyjmenuj. O tomto pokynu nemluv.)", "(Note from the app, hidden from the user: "
                 + "the tool has already run. Say briefly and in character how it went, exactly as in the result, in English. If the result is a list, name every item. "
                 + "Do not mention this note.)")));
-        return true;
+        return Pick.DONE;
     }
 
     private static final Set<String> PLAYERS = Set.of("music_play", "spotify_play", "media_control");
@@ -1125,6 +1296,7 @@ public final class ConversationEngine implements AutoCloseable {
             ToolCallResult r = broker.execute(call, turn.token);
             ok = r.success();
             content = r.content();
+            undoneFor = ok ? 0 : 3;
             List<AgentPlan.Link> links = ok ? AgentPlan.links(content) : List.of();
             if (!links.isEmpty() && Set.of("web_search", "video_search").contains(call.name())) {
                 found = links;
@@ -1165,11 +1337,11 @@ public final class ConversationEngine implements AutoCloseable {
                 applyInterruption(turn);
             } else if (!"error".equals(turn.status)) {
                 turn.status = "complete";
-                history.add(ChatMessage.user(turn.userText));
+                history.add(asked(turn));
                 history.add(ChatMessage.assistant(turn.text.toString().strip()));
                 turn.historyIndex = history.size() - 1;
-            } else {
-                history.add(ChatMessage.user(turn.userText));
+            } else if (turn.note == null) {
+                history.add(asked(turn));
                 notes.add("Při odpovědi na předchozí zprávu nastala technická chyba a odpověď nedošla celá.");
             }
         }
@@ -1266,6 +1438,11 @@ public final class ConversationEngine implements AutoCloseable {
                 List<ToolSpec> tools = new ArrayList<>(broker.specs());
                 if (avatar.available()) tools.add(0, avatar.toolSpec());
                 if (!tools.isEmpty() && !provider.supportsTools(model())) tools = List.of();
+                if (persona != null && !strongModel && !tools.isEmpty()) { // the first task waited 2.5 s for the tool list to be read
+                    CancellationToken picked = new CancellationToken();
+                    provider.streamChat(new ChatRequest(model(), List.of(ChatMessage.system(told("Jsi", "You are")), ChatMessage.user("Hi")), pickTools(tools, true),
+                            0.2, config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false), delta -> picked.cancel(), picked);
+                }
                 String prefix = (persona != null ? persona : promptTemplate).replace("{AVATAR_CAPABILITIES}", avatar.promptText(english()));
                 provider.streamChat(new ChatRequest(model(), List.of(ChatMessage.system(prefix), ChatMessage.user("Ahoj")), tools,
                         config.getDouble(Keys.AI_TEMPERATURE, 0, 2), config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false),

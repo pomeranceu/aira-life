@@ -486,6 +486,7 @@ export class CoreLink {
         this.onFlush(m);
         break;
       case 'avatar.command': this.onAvatarCommand(m); break;
+      case 'avatar.stop': this.stopBody(); break;
       case 'music.play': this.playMusic(m); break;
       case 'music.stop': this.stopMusic(m); break;
       case 'approval.request':

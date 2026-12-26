@@ -137,6 +137,48 @@ public final class Utterances {
                     + "|open|launch|start (the |up )?(steam|spotify|discord|chrome|obs|minecraft|youtube|calculator|counter|cs|notepad)\\w*|write (that |this |it )?down|add .*\\b(task|list|to ?do)\\w*"
                     + "|remind me|remember (that|my|i)|(what|which|show|read|tell).*\\b(tasks?|to ?do list|to ?dos)|(mark|cross|check|tick) .*\\b(done|off|finished)|switch .*\\bscene|write me an? (e ?mail|message|draft)|draft an?)\\b");
 
+    // Any wording of "do something for me" (English talk with the local model): only decides that the model is asked for a tool first.
+    private static final java.util.regex.Pattern TO_DO = java.util.regex.Pattern.compile("\\b(can|could|would|will) you\\b|\\bplease\\b|\\b(i|we) (need|want|have|ve got)\\b|\\bi d like\\b|\\b(shopping|packing|grocery|to ?do) list\\b|\\ba list\\b"
+            // The last work did not turn out: "It's still open", "There's still just brackets", "Nothing changed".
+            + "|\\bstill (open\\w*|there|on|the same|just|don ?t|not|missing)\\b|\\b(didn|doesn|don|can|haven) t (see|work|change|do it|close|save|write)\\b|\\bnothing (changed|happened)\\b"
+            + "|\\bdon ?t let me forget\\b|\\bin mind\\b"
+            + "|^((hey|hi|ok|okay|so|and|well|now|then|aira|just|also|oh|yes|yeah|no|alright) )*(let s|make|create|start|write|note|add|put|set|turn|pull|open|launch|run|play|skip|pause|resume|stop|remove|delete|erase|clear|cross|close|find|check|look|show|read|remind|remember|save|schedule|switch|change|go to|bring|mute|type|click)\\b");
+
+    public static boolean asksToDo(String text) {
+        return TO_DO.matcher(normalize(text).replaceAll("[^\\p{L}\\p{N}]+", " ").strip()).find();
+    }
+
+    private static final java.util.regex.Pattern MY_NAME = java.util.regex.Pattern.compile("(?iu)\\b(?:my name is|my name's|jmenuju se|jmenuji se)\\s+((?-i:\\p{Lu})[\\p{L}'-]+(?:\\s+(?-i:\\p{Lu})[\\p{L}'-]+)?)");
+
+    /** "My name is Tom Black." -> Tom Black, otherwise "". */
+    static String tellsName(String text) {
+        java.util.regex.Matcher m = MY_NAME.matcher(text);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /** "Write there my name" (not "what is my name", "say my name"). */
+    static boolean wantsOwnName(String text) { return normalize(text).matches(".*\\b(write|put|add|type|sign|insert|fill|napis|dopln|pridej|dopis)\\b.*\\b(my name|moje jmeno|me jmeno)\\b.*"); }
+
+    static boolean namesTextOrList(String text) { return normalize(text).matches(".*\\b(list|seznam\\w*|e ?mail\\w*|text\\w*|letter|message|note|draft|dopis\\w*|zprav\\w*)\\b.*"); }
+
+    static boolean isNotepad(String app) { return normalize(app).matches(".*(notepad|poznamkov|concept|koncept).*"); }
+
+    static boolean asksToSave(String text) { return !normalize(text).matches(".*\\b(don ?t|do not|without|neukladej|bez)\\b.*") && normalize(text).matches(".*\\b(sav(e|ed|ing)|desktop|keep|store|uloz\\w*|ploch\\w*)\\b.*"); }
+
+    static boolean asksForAnother(String text) { return normalize(text).matches(".*\\b(new|another|different|second|other|next|separate|nov\\w*|jin\\w*|dalsi|druh\\w*)\\b.*"); }
+
+    /** While she dances: "Can you stop?", "Just stop it. Stop it all." */
+    static boolean stopsDance(String text) { return normalize(text).matches(".*\\b(stop|enough|prestan|zastav|dost|skonci)\\b.*") && !normalize(text).matches(".*\\b(don ?t|never|can ?t|ne)\\b.*"); }
+
+    private static final java.util.regex.Pattern IF_DONE = java.util.regex.Pattern.compile("^((so|and|well|ok|okay|hey|aira|wait|but|tak|a|no|hele) )*((did|have) you (really |actually )?(do|done|make|made|save|saved|create|created|finish|finished|send|sent|click|clicked|close|closed|open|opened|write|written)"
+            + "|is (it|that|the file|the list) (really |already )?(done|saved|ready|finished|there|closed)|where is (it|that|the file|the list)|i (don t|can t|do not|cannot) (see|find) (it|that|the file|the list)"
+            + "|(uz )?(jsi|mas) (to|ho) |je to (uz )?(hotov|uloz)|kde (to|ten soubor) je|(ne)?vidim (to|ho))");
+
+    /** "Did you save it?", "I don't see it": a question about a task given before. */
+    public static boolean asksIfDone(String text) {
+        return IF_DONE.matcher(normalize(text).replaceAll("[^\\p{L}\\p{N}]+", " ").strip()).find();
+    }
+
     public static boolean asksForDesktop(String text) { return DESKTOP_REQUEST.matcher(normalize(text)).find(); }
 
     public static boolean asksForTool(String text) {
@@ -229,4 +271,17 @@ public final class Utterances {
         String n = Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD).replaceAll("\\p{M}", "");
         return n.replaceAll("[^a-z0-9 ]", " ").trim().replaceAll("\\s+", " ");
     }
+
+    private static final java.util.regex.Pattern RIVAL = java.util.regex.Pattern.compile("(?iu)\\b(?:another|other|new|second|different)\\s+(?:ai\\s+|anime\\s+)?(?:girl|girlfriend|woman|waifu|ai)\\b|\\bai girlfriend\\b"
+            + "|\\bdate with (?:her|another|someone|some|a)\\b|\\bcheat(?:ing|ed)? on you\\b|\\b(?:smarter|prettier|cuter|hotter|nicer|better|funnier) than you\\b"
+            + "|\\bjin(?:á|ou|é|ý|ého|ým)\\s+(?:ai|umělou|uměl[áé]|holk\\p{L}*|přítelkyn\\p{L}*|žen\\p{L}*|dívk\\p{L}*)|\\bai přítelkyn\\p{L}*|\\brande s (?!tebou)|\\bpodvád\\p{L}* tě"
+            + "|\\b(?:chytřejší|hezčí|krásnější|milejší|lepší|vtipnější) než ty\\b");
+    private static final java.util.regex.Pattern MAKES_UP = java.util.regex.Pattern.compile("(?iu)\\b(?:sorry|apologi[sz]e|only one|just (?:joking|kidding)|(?:was|am|'m) (?:joking|kidding)|love you|forgive me|only you"
+            + "|promiň|omlouvám|odpusť|jediná|dělám si srandu|dělal jsem si|to byl vtip|žertoval|miluju tě|mám rád tebe|jenom tebe)\\b");
+
+    /** The user talks about another girl or AI as a partner, or says that someone is better than her. */
+    static boolean mentionsRival(String text) { return RIVAL.matcher(text).find(); }
+
+    /** An apology or a declaration that ends her being cross. */
+    static boolean makesUp(String text) { return MAKES_UP.matcher(text).find(); }
 }

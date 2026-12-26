@@ -1,7 +1,7 @@
 // Text model as the brain (Gemini's or NVIDIA's free API, or the local Ollama), with speech on this computer: the core listens
 // (VAD + Whisper), asks the model, runs tools and speaks. All English, only Gemini speaks Czech. This panel only sets it up and shows the talk.
 import { LivePanel, $ } from './panel.js';
-import { PERSONAS, englishPrompt, systemPrompt } from './personas.js';
+import { PERSONAS, englishPrompt, rivalNote, systemPrompt } from './personas.js';
 import { LOCAL_VOICES, fillVoices } from './voices.js';
 
 const LOCAL = 'local'; // the model installed in Ollama on this computer
@@ -24,8 +24,9 @@ export class CloudBrain extends LivePanel {
     $('live-voice-row').hidden = false;
     this.showVoices();
     $('live-option').addEventListener('change', () => { if (!this.active) this.showVoices(); });
+    $('live-persona').addEventListener('change', () => this.chooseVoice());
     voice.onchange = () => {
-      localStorage.setItem(`live-voice-${this.voiceLang}`, voice.value);
+      localStorage.setItem(this.voiceKey(), voice.value);
       this.say('Připravuju hlas…');
       if (!this.sendVoice(true)) this.say('Jádro AIRY neběží, hlas se použije při hovoru.');
     };
@@ -34,14 +35,23 @@ export class CloudBrain extends LivePanel {
     core.onMicFrame = (pcm) => { $('live-level').value = new Int16Array(pcm).reduce((a, s) => Math.max(a, Math.abs(s)), 0) / 32768; };
   }
 
-  /** The voices for the language of the brain, with the one chosen last time in that language. */
+  /** Where the user's choice is saved: in English every personality has a voice of its own. */
+  voiceKey() { return this.voiceLang === 'en' ? `live-voice-en-${$('live-persona').value}` : `live-voice-${this.voiceLang}`; }
+
+  /** Selects the voice the user chose last time, else the one that belongs to the personality. */
+  chooseVoice() {
+    const voice = $('live-voice');
+    const has = (v) => [...voice.options].some((o) => o.value === v);
+    const wanted = [localStorage.getItem(this.voiceKey()), PERSONAS[$('live-persona').value].voice].find(has);
+    if (wanted) voice.value = wanted;
+  }
+
+  /** The voices for the language of the brain. */
   showVoices(lang = languageOf($('live-option').value)) {
     if (this.voiceLang === lang) return;
     this.voiceLang = lang;
-    const voice = $('live-voice');
-    fillVoices(voice, LOCAL_VOICES[lang]);
-    const saved = localStorage.getItem(`live-voice-${lang}`);
-    if ([...voice.options].some((o) => o.value === saved)) voice.value = saved;
+    fillVoices($('live-voice'), LOCAL_VOICES[lang]);
+    this.chooseVoice();
     this.core.send({ type: 'voices.list' });
   }
 
@@ -73,6 +83,11 @@ export class CloudBrain extends LivePanel {
     this.core.say(text);
   }
 
+  speakUp(note, call = false) { this.core.send({ type: 'chat.own', text: note, call }); }
+
+  /** The user is talking or being transcribed right now. */
+  hearing() { return this.userTalks; }
+
   async call() {
     const local = $('live-option').value === LOCAL;
     if (!local && !this.takeKey()) return;
@@ -93,6 +108,7 @@ export class CloudBrain extends LivePanel {
     } catch (err) {
       this.say(`Mikrofon nejde zapnout (${err.message}). Psát můžeš.`);
     }
+    if (this.active) this.welcome();
   }
 
   /** The status between sentences. */
@@ -127,7 +143,7 @@ export class CloudBrain extends LivePanel {
     const persona = $('live-persona').value;
     this.core.mood = PERSONAS[persona].mood;
     this.lang = languageOf(model);
-    this.core.send({ type: 'brain.set', model, lang: this.lang, key: model === LOCAL ? '' : $('live-key').value.trim(),
+    this.core.send({ type: 'brain.set', model, lang: this.lang, rival: rivalNote(persona, this.lang), key: model === LOCAL ? '' : $('live-key').value.trim(),
       prompt: this.lang === 'en' ? englishPrompt(persona, { memory, log: this.log, model: model === LOCAL ? 'Qwen, running right on this computer' : `${model} through ${this.service()}` })
         : systemPrompt(persona, { memory, log: this.log, tools: true, body: true, model: `${model} přes ${this.service()}` }) });
     this.showVoices(this.lang);
@@ -146,9 +162,10 @@ export class CloudBrain extends LivePanel {
     if (m.type === 'transcript') this.add('Ty', m.text, true);
     if (m.type === 'chat.done' && m.text.trim()) this.add('Aira', m.text.replace(/\[\[.*?\]\]/g, '').trim(), true);
     if (m.type !== 'turn.state' || !this.active) return;
+    this.userTalks = ['user_speaking', 'transcribing', 'waiting_for_more'].includes(m.state);
     if (m.state !== 'user_speaking' && m.state !== 'transcribing') this.thinking = m.state === 'thinking';
     // A noise too short to transcribe gets no further message from the core.
-    if (m.state === 'transcribing') this.stuck = setTimeout(() => this.calm(), 6000);
+    if (m.state === 'transcribing') this.stuck = setTimeout(() => { this.userTalks = false; this.calm(); }, 6000);
     if (m.state === 'error') this.say(m.message);
     else if (STATES[m.state]) this.say(STATES[m.state]);
     else if (m.state !== 'idle' || !/požadavek|vrátil|teď neodpovídá|nepřijala/.test($('live-status').textContent)) this.calm();

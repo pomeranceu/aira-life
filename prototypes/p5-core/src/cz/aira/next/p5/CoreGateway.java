@@ -79,6 +79,8 @@ public final class CoreGateway extends WebSocketServer {
     private final ConversationEngine engine;
     private final ToolBroker broker;
     private final DesktopTools.Lines memoryNotes;
+    private DesktopTools.Lists lists;
+    private DesktopTools.ShowDraft draft;
     /**
      * -Daira.p5.brain=window: the window chooses the brain. Either it talks to Gemini Live itself and the core only runs
      * tools, or it sends brain.set and the core talks to NVIDIA / the local model ({@link OpenAiProvider}).
@@ -153,12 +155,17 @@ public final class CoreGateway extends WebSocketServer {
         store = opened;
         engine = new ConversationEngine(config, bus, cues.provider(new ScriptOrModelProvider(windowBrain ? openAi : ollama)), broker, avatar, store,
                 Path.of(System.getProperty("aira.p5.prompt", "prompts/aira-system.cs.txt")), this::sendJson, trace);
+        if (lists != null) {
+            engine.setOpenList(lists::open);
+            engine.setOpenDraft(draft::open, () -> draft.usedAt() > lists.usedAt());
+            engine.setFacts(() -> { try { return memoryNotes.all(); } catch (java.io.IOException e) { return java.util.List.of(); } });
+        }
 
         // TTS exactly as AIRA wires it; each engine tagged so the window knows whose voice (lip-sync profile).
         Duration ttsTimeout = Duration.ofSeconds(config.getInt(Keys.TTS_TIMEOUT_S, 5, 600));
         String neuralEngine = config.get(Keys.TTS_NEURAL_ENGINE).trim().toLowerCase();
         var neural = AnnouncingTts.tagged(new QwenTtsProvider("neural-tts", "Neuronový hlas", () -> new QwenTtsProvider.Settings(
-                config.get("xtts".equals(neuralEngine) ? Keys.TTS_XTTS_BASE_URL : Keys.TTS_NEURAL_BASE_URL),
+                "xtts".equals(neuralEngine) ? config.get(Keys.TTS_XTTS_BASE_URL) : voiceUrl(config.get(Keys.TTS_NEURAL_VOICE)),
                 config.get(Keys.TTS_NEURAL_VOICE), config.get(Keys.PERSONA_LANGUAGE), ttsTimeout, Optional.empty())), neuralEngine);
         var qwen = AnnouncingTts.tagged(new QwenTtsProvider(() -> new QwenTtsProvider.Settings(config.get(Keys.TTS_BASE_URL),
                 config.get(Keys.TTS_VOICE), config.get(Keys.TTS_LANGUAGE), ttsTimeout, Optional.empty())), "qwen");
@@ -300,8 +307,13 @@ public final class CoreGateway extends WebSocketServer {
         broker.register(DesktopTools.openUrl());
         AppControl.tools(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1"))).forEach(broker::register);
         Files.createDirectories(paths.workspace());
-        broker.register(new DesktopTools.ShowDraft(paths.workspace()));
+        Path desktop = Path.of(System.getProperty("aira.p5.desktop", javax.swing.filechooser.FileSystemView.getFileSystemView().getHomeDirectory().getPath()));
+        Path notepad = Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")).resolveSibling("notepad.ps1");
+        draft = new DesktopTools.ShowDraft(paths.workspace(), desktop, DesktopTools.notepadDraft(notepad));
+        broker.register(draft);
         DesktopTools.tasks(new DesktopTools.Lines(home.resolve("ukoly.txt"))).forEach(broker::register);
+        lists = new DesktopTools.Lists(home.resolve("seznamy"), desktop, DesktopTools.notepad(notepad));
+        broker.register(lists);
         broker.register(DesktopTools.remember(memoryNotes));
         broker.register(new DesktopTools.ObsScene(Path.of(System.getenv("APPDATA"), "obs-studio", "plugin_config", "obs-websocket", "config.json")));
     }
@@ -324,6 +336,7 @@ public final class CoreGateway extends WebSocketServer {
         answer.whenComplete((v, e) -> approvals.remove(request.token()));
         sendJson(Map.of("type", "approval.request", "id", request.token(), "tool", request.toolName(),
                 "risk", request.risk().name(), "action", request.actionPreview()));
+        engine.askToConfirm(); // she waited 34 s in silence for a click the user did not know about
         return answer;
     }
 
@@ -359,11 +372,16 @@ public final class CoreGateway extends WebSocketServer {
 
     private volatile String wantedVoice = "";
 
+    /** The service that has this voice: the anime ones run on the graphics card in their own (services/tts, engine qwen). */
+    private String voiceUrl(String voice) {
+        return voice.startsWith("anime-") ? "http://127.0.0.1:8768" : config.get(Keys.TTS_NEURAL_BASE_URL).replaceAll("/+$", "");
+    }
+
     /** The voice chosen in the window, a name known to the Pocket server. */
     private void setVoice(String voice, String lang, boolean sample) {
         wantedVoice = voice;
         try {
-            var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(config.get(Keys.TTS_NEURAL_BASE_URL).replaceAll("/+$", "") + "/v1/audio/voices/prepare"))
+            var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(voiceUrl(voice) + "/v1/audio/voices/prepare"))
                     .timeout(Duration.ofSeconds(90)).POST(java.net.http.HttpRequest.BodyPublishers.ofString(
                             JSON.createObjectNode().put("voice", voice).put("language", lang).toString())).build();
             var res = java.net.http.HttpClient.newHttpClient().send(req, java.net.http.HttpResponse.BodyHandlers.ofString());
@@ -477,6 +495,10 @@ public final class CoreGateway extends WebSocketServer {
                             : "(Uživatel třikrát tleskl, tím tě volá. Ozvi se mu jednou krátkou větou.)", TurnSource.TEXT);
                 }
                 case "chat.send" -> engine.submit(m.path("text").asText(""), TurnSource.TEXT);
+                case "chat.own" -> { // she speaks up on her own; never while asleep
+                    if (m.path("call").asBoolean()) attention.wake(); // the call button works without a microphone too
+                    if (!windowBrain || attention.awake()) engine.speakUp(m.path("text").asText(""));
+                }
                 case "chat.new" -> engine.newConversation();
                 case "turn.stop" -> engine.interrupt();
                 case "speech.played" -> played.played(m.path("gen").asLong(), m.path("bytes").asLong());
@@ -504,6 +526,7 @@ public final class CoreGateway extends WebSocketServer {
                     openAi.setKey(m.path("key").asText(""));
                     config.set(Keys.OLLAMA_MODEL, m.path("model").asText());
                     speakLanguage("en".equals(m.path("lang").asText()) ? "en" : "cs");
+                    engine.setRivalNote(m.path("rival").asText(""));
                     engine.setPersona(m.path("prompt").asText(), !m.path("model").asText().equals(OpenAiProvider.LOCAL));
                     if (m.path("model").asText().equals(OpenAiProvider.LOCAL)) engine.warmUp(this::warmStt); // loading took 10 s in the first reply
                 }

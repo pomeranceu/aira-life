@@ -201,8 +201,16 @@ try {
             Answer ($w.Count + $b.Count -gt 0) "Okno '$($p.MainWindowTitle)'. Pole k psaní: $($w -join '; '). Dá se kliknout na: $($b -join '; ')"
         }
         # find = what a click or a text would hit (shown to the user for approval); the action itself takes the exact name
-        { $_ -in 'find', 'click', 'type' } {
+        { $_ -in 'find', 'click', 'type', 'close' } {
             $p = Find-Window $in.app
+            if ($in.do -eq 'close' -or $in.close) {
+                if ($in.do -eq 'find') { Answer $true $p.MainWindowTitle }
+                if ($p.MainWindowTitle -cne $in.control) { Answer $false 'Okno se mezitím změnilo, nic se nezavřelo.' }
+                $was = $p.MainWindowHandle
+                [void]$p.CloseMainWindow()
+                foreach ($i in 1..15) { Start-Sleep -Milliseconds 200; $p.Refresh(); if ($p.HasExited -or $p.MainWindowHandle -ne $was) { Answer $true "Okno '$($in.control)' je zavřené." } }
+                Answer $false "Okno '$($in.control)' je pořád otevřené, možná se ptá na uložení."
+            }
             $list = @(Settled $p | Where-Object { $_.on -and -not $_.secret })
             if ($in.text) {
                 $fields = @($list | Where-Object { $_.type -in $writable -and $_.el.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::IsReadOnlyProperty) -eq $false -and

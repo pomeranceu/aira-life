@@ -253,7 +253,7 @@ async function connectCore(port, token) {
     const TOOL_LABEL = { web_search: 'Hledám na internetu', web_read: 'Čtu stránku', avatar_action: 'Pohyb těla',
       list_allowed_directory: 'Prohlížím složku', search_files: 'Hledám soubory', read_text_file: 'Čtu soubor', create_text_file: 'Vytvářím soubor',
       open_application: 'Otevírám aplikaci', open_url: 'Otevírám stránku', show_draft: 'Píšu návrh', remember: 'Ukládám do paměti',
-      task_add: 'Zapisuji úkol', task_list: 'Čtu úkoly', task_done: 'Odškrtávám úkol', obs_scene: 'Přepínám scénu v OBS', spotify_play: 'Pouštím Spotify', video_search: 'Hledám videa', media_control: 'Ovládám přehrávač',
+      list_edit: 'Upravuji seznam', task_add: 'Zapisuji úkol', task_list: 'Čtu úkoly', task_done: 'Odškrtávám úkol', obs_scene: 'Přepínám scénu v OBS', spotify_play: 'Pouštím Spotify', video_search: 'Hledám videa', media_control: 'Ovládám přehrávač',
       app_look: 'Dívám se do okna aplikace', app_click: 'Klikám v aplikaci', app_type: 'Píšu do aplikace', music_play: 'Pouštím hudbu',
       music_stop: 'Vypínám hudbu', youtube_open: 'Otevírám YouTube' };
     core.onActivity = (m) => {
@@ -459,7 +459,7 @@ const perf = { frames: 0, cpu: 0, last: performance.now(), fps: 0, cpuMs: 0 };
 /** Moves the camera down to a pose near the floor and back to the user's own view afterwards. */
 function followPose(dt) {
   const spec = state.catalog?.byTag(`state:${state.director.state}`).find((e) => e.camera)?.camera ?? null;
-  if (spec !== state.lowCamera) {
+  if (spec !== (state.lowCamera ?? null)) {
     if (spec && !state.lowCamera) state.standingView = { position: camera.position.clone(), target: controls.target.clone() };
     state.lowCamera = spec;
     let to = state.standingView;

@@ -47,7 +47,9 @@ final class AppControl {
                 new Confirmed(script, "app_click", "Klikne v okně otevřené aplikace na tlačítko nebo položku podle názvu. Uživatel to potvrdí v okně.",
                         Map.of("app", "Název otevřené aplikace.", "control", "Název tlačítka nebo položky, jak je v okně."), "app", "control"),
                 new Confirmed(script, "app_type", "Napíše text do pole v okně otevřené aplikace, neodešle ho. Uživatel to potvrdí v okně.",
-                        Map.of("app", "Název otevřené aplikace.", "text", "Text k napsání.", "control", "Název pole, když jich je víc."), "app", "text"));
+                        Map.of("app", "Název otevřené aplikace.", "text", "Text k napsání.", "control", "Název pole, když jich je víc."), "app", "text"),
+                new Confirmed(script, "app_close", "Zavře okno otevřené aplikace. Uživatel to potvrdí v okně. Ne pro text nebo seznam, který jsi sama otevřela.",
+                        Map.of("app", "Název otevřené aplikace, např. Steam."), "app"));
     }
 
     private static ObjectNode ask(String what) { return JSON.createObjectNode().put("do", what); }
@@ -109,7 +111,7 @@ final class AppControl {
         }
 
         @Override ObjectNode request(JsonNode a) {
-            ObjectNode r = ask(name().equals("app_type") ? "type" : "click").put("app", a.path("app").asText()).put("control", a.path("control").asText(""));
+            ObjectNode r = ask(name().substring("app_".length())).put("app", a.path("app").asText()).put("control", a.path("control").asText(""));
             return name().equals("app_type") ? r.put("text", a.path("text").asText()) : r;
         }
 
@@ -117,12 +119,13 @@ final class AppControl {
             JsonNode args = checked(a);
             ToolResult found;
             try {
-                found = run(script, request(args).put("do", "find"), null);
+                found = run(script, request(args).put("close", name().equals("app_close")).put("do", "find"), null);
             } catch (IOException e) {
                 throw new ToolException("Okno se nepodařilo přečíst.");
             }
             if (!found.success()) throw new ToolException(found.content());
             shown.put(args, found.content());
+            if (name().equals("app_close")) return "Zavřít okno „" + found.content() + "“";
             String app = " (" + args.path("app").asText() + ")";
             return name().equals("app_type") ? "Napsat do pole „" + found.content() + "“" + app + ": " + args.path("text").asText()
                     : "Kliknout na „" + found.content() + "“" + app;
