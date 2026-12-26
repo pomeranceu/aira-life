@@ -159,6 +159,14 @@ public final class AvatarBridge {
     }
 
     /** Body block for the system prompt: what it can do and what it is doing now. */
+    public String promptText(boolean english) {
+        if (!english) return promptText();
+        if (!connected) return "- Your body is not on the screen now, so you cannot move.";
+        return "- Movements you can do (tool avatar_action): " + String.join(", ", actions.stream().map(Action::id).toList())
+                + ".\n- Gestures inside a sentence: [[action:" + String.join("]] [[action:", gestures) + "]]\n- Expressions: [[emotion:"
+                + String.join("]] [[emotion:", emotions) + "]]";
+    }
+
     public String promptText() {
         if (!connected) {
             return "- Tvoje tělo teď není na obrazovce (okno je zavřené), takže se teď hýbat nemůžeš. Když tě o pohyb někdo požádá, "

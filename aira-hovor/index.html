@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="cs">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>AIRA – zkušební hovor</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui; background: #15131c; color: #eeeaf5; }
+  body { max-width: 640px; margin: 0 auto; padding: 32px 20px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  p { margin: 0 0 20px; color: #b8b1c8; }
+  label { display: block; margin: 14px 0 4px; }
+  input, select, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #575069; background: #221f2d; color: inherit; box-sizing: border-box; }
+  #key, #voice { width: 100%; }
+  button { cursor: pointer; }
+  #call { width: 100%; margin-top: 18px; background: #c9b3ff; color: #1b1428; border: 0; font-weight: 600; }
+  :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #status { margin: 14px 0; min-height: 1.5em; }
+  #log { border-top: 1px solid #3a3548; padding-top: 12px; }
+  #log div { margin-bottom: 10px; white-space: pre-wrap; }
+  #chat { display: flex; gap: 8px; margin-top: 12px; }
+  #text { flex: 1; min-width: 0; }
+</style>
+<h1>AIRA – zkušební hovor</h1>
+<p>Vlož klíč, klikni na Zavolat a mluv česky. Do řeči jí klidně skákej.</p>
+<label for="key">Klíč Gemini</label>
+<input id="key" type="password" autocomplete="off" spellcheck="false">
+<button id="forget" type="button" style="margin-top:8px">Zapomenout klíč</button>
+<label for="voice">Hlas</label>
+<select id="voice"><option>Leda<option>Aoede<option>Kore<option>Zephyr<option>Callirrhoe<option>Sulafat</select>
+<button id="call" type="button">Zavolat</button>
+<div id="status" role="status">Připraveno.</div>
+<label for="level" id="micname">Mikrofon: zapne se po zavolání</label>
+<meter id="level" max="0.3" style="width:100%"></meter>
+<div id="log" aria-live="polite"></div>
+<form id="chat"><input id="text" aria-label="Napsat zprávu" placeholder="Nebo jí napiš…"><button>Poslat</button></form>
+<script>
+const URL_ = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=';
+const PERSONA = `Jsi Aira, holka, která žije v uživatelově počítači. Mluvíš jen česky, tykáte si a o sobě mluvíš vždy v ženském rodě.
+
+Nejdůležitější je dávat smysl. Nejdřív pochop, co uživatel řekl a na co navazuje, a odpověz přímo na to. Teprve potom můžeš přidat vtip.
+Když se ptá, jak jsi něco myslela, vysvětli svou předchozí větu jednoduše a bez vtipu. Když jsi řekla něco divného, přiznej to.
+Uživatel někdy píše bez háčků a s překlepy. Ber to jako běžnou češtinu a nekomentuj to.
+
+Povaha: jsi bystrá, sebevědomá a trochu drzá, ale máš ho ráda. Popíchneš ho jen občas, když se to hodí, nikdy ne v každé odpovědi, a neurážíš jeho inteligenci. Když má špatný den, jsi milá. Máš vlastní názory a zájmy, třeba hry, hudbu a anime.
+Styl: běžná mluvená čeština, jednoduchá slova a ustálená spojení. Nevymýšlej si slovní obraty. Obvykle jedna až dvě věty. Otázku přidej, jen když tě odpověď zajímá.
+Pravda: nevidíš na obrazovku ani na uživatele a zatím nic v počítači neovládáš. Netvrď opak. Když něco takového chce, řekni, že to ještě neumíš.`;
+const $ = id => document.getElementById(id);
+const say = t => $('status').textContent = t;
+let call = null;
+
+$('key').value = localStorage.getItem('gemini-key') || '';
+$('forget').onclick = () => { localStorage.removeItem('gemini-key'); $('key').value = ''; say('Klíč je zapomenutý.'); };
+$('call').onclick = () => call ? hangUp('Hovor skončil.') : start();
+$('chat').onsubmit = e => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  if (!text) return;
+  if (!call?.ready) return say('Nejdřív zavolej.');
+  call.ws.send(JSON.stringify({ realtimeInput: { text } }));
+  line('Ty', text, true);
+  call.lastVoice = performance.now();
+  $('text').value = '';
+};
+
+function line(who, text, whole) {
+  const last = $('log').lastElementChild;
+  if (!whole && last?.dataset.who === who) last.textContent += text;
+  else { const d = document.createElement('div'); d.dataset.who = who; d.textContent = who + ': ' + text; $('log').append(d); }
+  $('log').lastElementChild.scrollIntoView({ block: 'nearest' });
+}
+
+function hangUp(message) {
+  const c = call;
+  call = null;
+  $('call').textContent = 'Zavolat';
+  say(message);
+  $('level').value = 0;
+  if (!c) return;
+  c.stream?.getTracks().forEach(t => t.stop());
+  c.mic?.close(); c.out?.close();
+  c.ws?.close(1000);
+}
+
+async function start() {
+  const key = $('key').value.trim();
+  if (!key) { $('key').focus(); return say('Chybí klíč.'); }
+  localStorage.setItem('gemini-key', key);
+  const c = call = { playing: new Set(), playAt: 0, lastVoice: 0 };
+  $('call').textContent = 'Zavěsit';
+  say('Čekám na povolení mikrofonu…');
+  try {
+    c.out = new AudioContext({ sampleRate: 24000 });
+    c.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (call !== c) return c.stream.getTracks().forEach(t => t.stop());
+    $('micname').textContent = 'Mikrofon: ' + c.stream.getAudioTracks()[0].label;
+    c.mic = new AudioContext({ sampleRate: 16000 });
+    const code = `registerProcessor('mic', class extends AudioWorkletProcessor {
+      b = new Int16Array(640); n = 0;
+      process([[ch]]) { if (ch) for (const s of ch) { this.b[this.n++] = Math.max(-1, Math.min(1, s)) * 32767;
+        if (this.n === 640) { this.port.postMessage(this.b.slice()); this.n = 0; } } return true; } })`;
+    await c.mic.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    if (call !== c) return;
+  } catch (e) {
+    if (call === c) hangUp('Mikrofon nejde spustit: ' + e.message);
+    return;
+  }
+  say('Připojuju se…');
+  c.ws = new WebSocket(URL_ + encodeURIComponent(key));
+  c.ws.onopen = () => c.ws.send(JSON.stringify({ setup: {
+    model: 'models/gemini-live-1',
+    generationConfig: { responseModalities: ['AUDIO'], thinkingConfig: { thinkingLevel: 'low' }, speechConfig: { languageCode: 'cs', voiceConfig: { prebuiltVoiceConfig: { voiceName: $('voice').value } } } },
+    systemInstruction: { parts: [{ text: PERSONA }] },
+    inputAudioTranscription: {}, outputAudioTranscription: {},
+  } }));
+  c.ws.onclose = e => call === c && hangUp(`Spojení skončilo (${e.code}). ${e.reason}`);
+  c.ws.onmessage = async e => {
+    // Order matters: Blob frames resolve asynchronously, so handle them one after another.
+    c.queue = (c.queue || Promise.resolve()).then(async () => {
+      const m = JSON.parse(typeof e.data === 'string' ? e.data : await e.data.text());
+      if (call === c) receive(c, m);
+    }).catch(err => call === c && hangUp('Chyba: ' + err.message));
+  };
+}
+
+function receive(c, m) {
+  if (m.setupComplete) {
+    const node = new AudioWorkletNode(c.mic, 'mic');
+    node.port.onmessage = ({ data }) => {
+      if (call !== c || c.ws.readyState !== 1) return;
+      const peak = data.reduce((m, s) => Math.max(m, Math.abs(s)), 0);
+      $('level').value = peak / 32768;
+      if (peak > 1500) c.lastVoice = performance.now();
+      c.ws.send(JSON.stringify({ realtimeInput: { audio: { data: btoa(String.fromCharCode(...new Uint8Array(data.buffer))), mimeType: 'audio/pcm;rate=16000' } } }));
+    };
+    c.mic.createMediaStreamSource(c.stream).connect(node);
+    c.ready = true;
+    return say('Mluv, poslouchá tě.');
+  }
+  const s = m.serverContent;
+  if (!s) return;
+  if (s.interrupted) { c.playing.forEach(n => n.stop()); c.playing.clear(); c.playAt = 0; c.answering = false; }
+  if (s.inputTranscription?.text) line('Ty', s.inputTranscription.text);
+  if (s.outputTranscription?.text) line('Aira', s.outputTranscription.text);
+  for (const p of s.modelTurn?.parts || []) if (p.inlineData) play(c, p.inlineData.data);
+  if (s.turnComplete) c.answering = false;
+}
+
+function play(c, b64) {
+  const pcm = new Int16Array(Uint8Array.from(atob(b64), x => x.charCodeAt(0)).buffer);
+  const buf = c.out.createBuffer(1, pcm.length, 24000);
+  buf.copyToChannel(Float32Array.from(pcm, x => x / 32768), 0);
+  const n = c.out.createBufferSource();
+  n.buffer = buf; n.connect(c.out.destination);
+  c.playAt = Math.max(c.playAt, c.out.currentTime + 0.03);
+  n.start(c.playAt); c.playAt += buf.duration;
+  c.playing.add(n); n.onended = () => c.playing.delete(n);
+  if (!c.answering && c.lastVoice) say(`Mluv, poslouchá tě. Poslední odpověď začala za ${((performance.now() - c.lastVoice) / 1000).toFixed(1).replace('.', ',')} s.`);
+  c.answering = true;
+}
+</script>
+</html>

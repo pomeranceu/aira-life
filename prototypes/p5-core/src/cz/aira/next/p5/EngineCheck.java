@@ -66,6 +66,159 @@ public final class EngineCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        // ---- desktop tools: which app or task the spoken words mean
+        List<String> apps = List.of("Steam", "SteamVR", "Google Chrome", "Counter-Strike Global Offensive", "Poznámkový blok", "Rychlé poznámky");
+        check(DesktopTools.match(apps, "steam").equals(List.of("Steam")), "aplikace: přesný název má přednost");
+        check(DesktopTools.match(apps, "chrome").equals(List.of("Google Chrome")), "aplikace: část názvu");
+        check(DesktopTools.match(apps, "counter strike").size() == 1, "aplikace: pomlčka nevadí");
+        check(DesktopTools.match(apps, "pozn").size() == 2, "aplikace: víc možností se neotevírá naslepo");
+        check(DesktopTools.match(apps, "poznamkovy blok").size() == 1, "aplikace: bez diakritiky");
+        check(DesktopTools.match(apps, "?!").isEmpty() && DesktopTools.match(apps, "xyz").isEmpty(), "aplikace: neznámé nic nevrátí");
+        Path taskFile = Files.createTempFile("aira-ukoly", ".txt");
+        DesktopTools.Lines tasks = new DesktopTools.Lines(taskFile);
+        tasks.add("koupit\nmléko");
+        tasks.add("koupit chleba");
+        check(tasks.remove("koupit").size() == 2 && tasks.all().size() == 2, "úkoly: nejasný úkol se neodškrtne");
+        check(tasks.remove("mleko").size() == 1 && tasks.all().equals(List.of("koupit chleba")), "úkoly: odškrtne správný");
+        Files.delete(taskFile);
+
+        // ---- OBS: a stand-in server that accepts only the right password proof
+        List<String> switched = new CopyOnWriteArrayList<>();
+        var obsReady = new java.util.concurrent.CountDownLatch(1);
+        var obs = new org.java_websocket.server.WebSocketServer(new java.net.InetSocketAddress("127.0.0.1", 0)) {
+            @Override public void onOpen(org.java_websocket.WebSocket c, org.java_websocket.handshake.ClientHandshake h) {
+                c.send("{\"op\":0,\"d\":{\"rpcVersion\":1,\"authentication\":{\"challenge\":\"+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeYcTNS3PDaeY=\","
+                        + "\"salt\":\"lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI=\"}}}");
+            }
+            @Override public void onMessage(org.java_websocket.WebSocket c, String text) {
+                try {
+                    var m = new ObjectMapper().readTree(text);
+                    if (m.path("op").asInt() == 1) {
+                        if (m.at("/d/authentication").asText().equals("1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4=")) c.send("{\"op\":2,\"d\":{}}");
+                        else c.close(4009, "bad auth");
+                        return;
+                    }
+                    if (m.at("/d/requestType").asText().equals("SetCurrentProgramScene")) switched.add(m.at("/d/requestData/sceneName").asText());
+                    c.send("{\"op\":7,\"d\":{\"requestStatus\":{\"result\":true},\"responseData\":{\"scenes\":[{\"sceneName\":\"Scéna\"},{\"sceneName\":\"Scéna 2\"}]}}}");
+                } catch (Exception e) {
+                    c.close();
+                }
+            }
+            @Override public void onClose(org.java_websocket.WebSocket c, int code, String reason, boolean remote) { }
+            @Override public void onError(org.java_websocket.WebSocket c, Exception e) { }
+            @Override public void onStart() { obsReady.countDown(); }
+        };
+        obs.start();
+        obsReady.await();
+        Path obsConfig = Files.createTempFile("aira-obs", ".json");
+        var scene2 = new ObjectMapper().readTree("{\"scene\":\"scena 2\"}");
+        String obsSettings = "{\"server_enabled\":%s,\"server_port\":" + obs.getPort() + ",\"server_password\":\"%s\"}";
+        Files.writeString(obsConfig, String.format(obsSettings, "true", "supersecretpassword"));
+        var obsTool = new DesktopTools.ObsScene(obsConfig);
+        check(obsTool.execute(scene2, new CancellationToken()).success() && switched.equals(List.of("Scéna 2")), "OBS: přepne správnou scénu");
+        check(!obsTool.execute(new ObjectMapper().readTree("{\"scene\":\"hra\"}"), new CancellationToken()).success() && switched.size() == 1,
+                "OBS: neznámá scéna nic nepřepne");
+        for (String[] bad : new String[][] {{"true", "spatne"}, {"false", "supersecretpassword"}}) {
+            Files.writeString(obsConfig, String.format(obsSettings, bad[0], bad[1]));
+            boolean refused = false;
+            try { obsTool.execute(scene2, new CancellationToken()); } catch (cz.aira.agent.api.Tool.ToolException e) { refused = true; }
+            check(refused && switched.size() == 1, "OBS: odmítnuto (zapnuto=" + bad[0] + ", heslo=" + bad[1].startsWith("super") + ")");
+        }
+        obs.stop(500);
+        Files.delete(obsConfig);
+
+        // ---- NVIDIA: streamed text and tool call from a stand-in server; results carry the id of their call
+        List<String> bodies = new CopyOnWriteArrayList<>();
+        var api = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        api.createContext("/chat/completions", x -> {
+            bodies.add(new String(x.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            if (bodies.get(bodies.size() - 1).contains("pomaly")) {
+                try { Thread.sleep(1500); } catch (InterruptedException e) { return; }
+            }
+            boolean ok = "Bearer dobry".equals(x.getRequestHeaders().getFirst("Authorization"));
+            byte[] out = ("data: {\"choices\":[{\"delta\":{\"content\":\"Jo\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\", hned.\",\"tool_calls\":[{\"index\":0,"
+                    + "\"function\":{\"name\":\"open_application\",\"arguments\":\"{\\\"name\\\":\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+                    + "\"function\":{\"arguments\":\"\\\"Discord\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            x.sendResponseHeaders(ok ? 200 : 401, ok ? out.length : -1);
+            if (ok) x.getResponseBody().write(out);
+            x.close();
+        });
+        api.setExecutor(java.util.concurrent.Executors.newCachedThreadPool(r -> { Thread t = new Thread(r); t.setDaemon(true); return t; }));
+        api.start();
+        OpenAiProvider nvidia = new OpenAiProvider("http://127.0.0.1:" + api.getAddress().getPort(), "http://127.0.0.1:" + api.getAddress().getPort() + "/google", new Script());
+        var discord = new ToolCallRequest("open_application", new ObjectMapper().readTree("{\"name\":\"Discord\"}"));
+        ChatRequest talk = new ChatRequest("m", List.of(ChatMessage.user("Otevři Discord"), ChatMessage.assistantToolCalls("", List.of(discord, discord)),
+                ChatMessage.toolResult("open_application", "a"), ChatMessage.toolResult("open_application", "b")), List.of(), 0.7, 0, false);
+        nvidia.setKey("spatny");
+        String refusal = "";
+        try { nvidia.streamChat(talk, d -> { }, new CancellationToken()); } catch (cz.aira.ai.api.AiProviderException e) { refusal = e.getMessage(); }
+        check(refusal.contains("nepřijala klíč"), "NVIDIA: špatný klíč srozumitelně");
+        nvidia.setKey("dobry");
+        ChatResult got = nvidia.streamChat(talk, d -> { }, new CancellationToken());
+        check(got.text().equals("Jo, hned.") && got.toolCalls().equals(List.of(discord)), "NVIDIA: text i nástroj složené ze streamu");
+        var wire = new ObjectMapper().readTree(bodies.get(1)).path("messages");
+        check(!wire.at("/2/tool_call_id").asText().isEmpty() && wire.at("/2/tool_call_id").equals(wire.at("/1/tool_calls/0/id"))
+                && wire.at("/3/tool_call_id").equals(wire.at("/1/tool_calls/1/id")), "NVIDIA: výsledek patří ke svému volání");
+        check("rychly".equals(nvidia.pick(List.of("pomaly", "rychly"), List.of()).model()), "NVIDIA: vybere model, který odpoví první");
+        nvidia.setKey("spatny");
+        check(nvidia.pick(List.of("rychly"), List.of()).refused(), "NVIDIA: výběr pozná špatný klíč");
+        // ---- Gemini: signed tool calls go back signed, unsigned ones with the documented stand-in, bad key is a 400
+        List<String> google = new CopyOnWriteArrayList<>();
+        api.createContext("/google/chat/completions", x -> {
+            google.add(new String(x.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            boolean ok = "Bearer dobry".equals(x.getRequestHeaders().getFirst("Authorization"));
+            byte[] out = (ok ? "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"extra_content\":{\"google\":{\"thought_signature\":\"podpis\"}},"
+                    + "\"function\":{\"name\":\"open_application\",\"arguments\":\"{\\\"name\\\":\\\"Steam\\\"}\"}},{\"index\":0,\"id\":\"b\","
+                    + "\"function\":{\"name\":\"open_application\",\"arguments\":\"{\\\"name\\\":\\\"Discord\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                    : "[{\"error\":{\"code\":400,\"message\":\"Please pass a valid API key\"}}]").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            x.sendResponseHeaders(ok ? 200 : 400, out.length);
+            x.getResponseBody().write(out);
+            x.close();
+        });
+        check(nvidia.pick(List.of("gemini-x"), List.of()).refused(), "Gemini: výběr pozná špatný klíč");
+        nvidia.setKey("dobry");
+        var two = nvidia.streamChat(new ChatRequest("gemini-x", List.of(ChatMessage.user("a")), List.of(), 0.7, 0, false), d -> { }, new CancellationToken()).toolCalls();
+        check(two.size() == 2 && two.get(1).equals(discord), "Gemini: dvě volání se stejným číslem se neslijí");
+        nvidia.streamChat(new ChatRequest("gemini-x", List.of(ChatMessage.user("a"), ChatMessage.assistantToolCalls("", two), ChatMessage.toolResult("open_application", "a"),
+                ChatMessage.toolResult("open_application", "b"), ChatMessage.assistantToolCalls("", List.of(discord))), List.of(), 0.7, 0, false), d -> { }, new CancellationToken());
+        var signed = new ObjectMapper().readTree(google.get(google.size() - 1));
+        String at = "/extra_content/google/thought_signature";
+        check(signed.at("/messages/1/tool_calls/0" + at).asText().equals("podpis") && signed.at("/messages/1/tool_calls/1" + at).isMissingNode()
+                && signed.at("/messages/4/tool_calls/0" + at).asText().startsWith("skip_") && !signed.has("chat_template_kwargs"), "Gemini: podpisy volání se vracejí");
+        api.stop(0);
+        var none = nvidia.pick(List.of("rychly"), List.of());
+        check(none.model() == null && !none.refused(), "NVIDIA: výběr pozná, že nikdo neodpovídá");
+
+        for (String s : List.of("Otevři mi Discord.", "Zapiš mi úkol, zítra zavolat mámě.", "Co mám dneska v úkolech?", "Přepni v OBS na scénu dvě.")) {
+            check(Utterances.asksForDesktop(s), "úkon v počítači: " + s);
+        }
+        check(!Utterances.asksForDesktop("Dneska jsem měl otevřený den a hodně úkolů."), "není úkon: vyprávění");
+
+        // ---- attention: her name wakes her, then no name is needed until it has been quiet
+        long[] now = {0};
+        List<Boolean> changes = new CopyOnWriteArrayList<>();
+        Attention attention = new Attention(() -> now[0], changes::add);
+        check(!attention.accepts("Ten koš je hrozně drahý.") && changes.isEmpty(), "pozornost: cizí řeč pustí mimo");
+        check(!attention.accepts("Pustíš to na Eiru v pátek?") && !attention.accepts("Jirko, pojď sem."), "pozornost: podobná slova ji nevzbudí");
+        for (String s : List.of("Airo!", "Hej, Airo, kolik je hodin?", "Co myslíš, Ajro?", "Ahoj, Jero, jsem doma.")) {
+            attention.sleep();
+            check(attention.accepts(s) && attention.awake(), "pozornost: vzbudí ji " + s);
+        }
+        check(Attention.named("Ahoj Airo, jsi tu?") && !Attention.named("Je dost přesnej."), "pozornost: jméno samo pro Gemini Live");
+        now[0] += Attention.AWAKE_MS - 10_000;
+        check(attention.accepts("A jaké bude zítra počasí?"), "pozornost: pak bez oslovení");
+        now[0] += Attention.AWAKE_MS - 5_000;
+        attention.tick(true);
+        now[0] += Attention.AWAKE_MS - 5_000;
+        attention.tick(false);
+        check(attention.awake(), "pozornost: ticho se počítá od konce její řeči");
+        attention.userStarts();
+        now[0] += 6_000;
+        attention.tick(false);
+        check(!attention.awake() && attention.accepts("Dlouhá věta začatá včas."), "pozornost: rozmluvenou větu nezahodí");
+        check(attention.accepts("Díky, to je všechno.") && !attention.awake(), "pozornost: rozloučení ji uspí");
+        check(!attention.accepts("Pojď na oběd."), "pozornost: po rozloučení zase čeká na jméno");
+
         // ---- utterances
         for (String s : List.of("Přestaň mluvit.", "Ticho!", "stop", "AIRO, buď zticha prosím", "Už dost.", "Počkej.")) {
             check(Utterances.isStopCommand(s), "povel k zastavení: " + s);
@@ -194,6 +347,8 @@ public final class EngineCheck {
         check(java.util.stream.Stream.of("Zatanči.", "Začni tančit.", "Pojď si zatancovat.", "Zatancuj mi.", "Rozjeď nějaký tanec.",
                 "Ahoj, a můžeš mi zatancovat?", "Abych tam zkusil toho haďáka.", "Rozjet nějaký tanec.").allMatch(t -> Utterances.commandedActions(t).contains("dance"))
                 && Utterances.commandedActions("Neumíš tančit, že?").isEmpty() && Utterances.danceVariant("zkus toho haďáka").equals("dance_snake")
+                && Utterances.commandedActions("Přestaň tancovat.").isEmpty() && Utterances.commandedActions("Zkus sambu.").equals(List.of("dance")) && Utterances.danceVariant("Zkus sambu.").equals("dance_samba")
+                && Utterances.commandedActions("Ukaž mi bláznivý tanec.").equals(List.of("dance")) && Utterances.asksForAction("Ukaž mi bláznivý tanec.", "dance_silly")
                 && Utterances.danceVariant("Zatanči.").equals("dance"), "přirozené pokyny k tanci a výběr tance");
         check("dance".equals(AvatarBridge.claimedAction("Takže teď už tančím!")) && "dance".equals(AvatarBridge.claimedAction("Teď ti ukážu ten hadí tanec!"))
                 && "dance".equals(AvatarBridge.claimedAction("Tak, teď začnu tančit."))
@@ -366,6 +521,27 @@ public final class EngineCheck {
         check(!store.search("fotosynteza", 5).isEmpty(), "hledání bez diakritiky");
         store.insert(conv, null, "user", "text", "moje heslo je password=tajne123 a token sk-abcdefghijklmnopqrstuvwxyz123456", null, "x");
         check(!store.export(conv, "txt").contains("tajne123"), "hesla a klíče se do historie nezapíšou");
+
+        // ---- English for the local model
+        check(Attention.named("Hey Aira, open Spotify.") && Attention.named("Aira, are you there?") && !Attention.named("There are a few errors in my area."),
+                "anglicky: jméno");
+        check(Utterances.asksForDesktop("Open Steam please.") && Utterances.asksForDesktop("Add buy milk to my to-do list.")
+                && Utterances.asksForDesktop("What are my tasks?") && !Utterances.asksForDesktop("How are you today?"), "anglicky: příkazy počítači");
+        check(Utterances.commandedActions("Dance for me.").equals(List.of("dance")) && Utterances.commandedActions("Can you dance?").equals(List.of("dance"))
+                && Utterances.commandedActions("I like dance music.").isEmpty() && Utterances.commandedActions("Sit down.").equals(List.of("sit_down")),
+                "anglicky: pohyby " + Utterances.commandedActions("Dance for me.") + Utterances.commandedActions("Sit down."));
+        check(Utterances.asksForMusic("Play some lofi music.") && Utterances.asksForMusicStop("Stop the music.") && Utterances.isStopCommand("Okay, stop it."),
+                "anglicky: hudba a ztichnutí");
+        check(Utterances.asksForSearch("What is the weather in Brno today?") && !Utterances.asksForSearch("How are you?"), "anglicky: hledání");
+        for (String t : List.of("Play some lofi music.", "What's in the news today?", "Find me something interesting about space.", "How are you?", "I am tired.")) {
+            AgentPlan.Plan p = AgentPlan.forUtterance(t, java.util.Set.of("web_search", "web_read", "music_play", "music_stop"), new java.util.Random(1), true);
+            System.out.println("     plán: " + t + " -> " + (p == null ? "nic" : p.calls() + " | " + p.hint(true)));
+            check(p == null || !p.calls().toString().matches(".*(zpráv|zajím).*"), "anglicky dotaz: " + t);
+            check((p == null) == (t.startsWith("How") || t.startsWith("I am")), "anglicky plán: " + t);
+        }
+
+        check(AgentPlan.query("Najdi mi sirup na kašel.").equals("sirup na kašel") && AgentPlan.query("Search for Miami weather.").equals("Miami weather"),
+                "dotaz: slovo se neořízne: " + AgentPlan.query("Najdi mi sirup na kašel."));
 
         // ---- web guard and text
         for (String bad : List.of("http://127.0.0.1:5280/", "http://localhost/", "http://192.168.1.1/", "http://10.0.0.5/",

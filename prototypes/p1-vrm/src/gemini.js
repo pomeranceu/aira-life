@@ -1,0 +1,232 @@
+// Gemini Live as AIRA's brain, ears and voice (?brain=gemini). The window talks to Google directly over one
+// WebSocket; the core (CoreLink) only runs tools. Speech goes through CoreLink.schedule, so the mouth, state and
+// sentence gestures follow the audio clock exactly as with the local voice.
+import { LivePanel, $ } from './panel.js';
+import { PERSONAS, systemPrompt } from './personas.js';
+import { GEMINI_VOICES } from './voices.js';
+
+const URL_ = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=';
+// The first model is the better one, free for 20 connections a day (up to an hour each); the second has no daily limit
+// listed for free keys (ai.google.dev/gemini-api/docs/rate-limits, 2026-12-26).
+const MODELS = ['gemini-live-1', 'gemini-4-live'];
+const AWAKE_MS = 180000; // the same as Attention.AWAKE_MS in the core
+const TOOL_TIMEOUT_MS = 60000; // longer than the core's own limits, includes waiting for the approval click
+const FEELINGS = [['angry', /(?<!\p{L})(naštva|drz[ýá]|nech toho|žárl)/iu], ['sad', /(?<!\p{L})(mrzí|smut|škoda|bohužel)/iu],
+  ['surprised', /(?<!\p{L})(n-ne|páni|cože|ty jo)/iu], ['happy', /(?<!\p{L})(super|skvěl|ráda|haha|hihi|jupí|bezva)/iu]];
+
+export class GeminiLive extends LivePanel {
+  static voices = GEMINI_VOICES;
+  static optionLabel = 'Hlas';
+  static optionId = 'live-voice';
+  static keyLabel = 'Klíč Gemini';
+  static keyName = 'gemini-key';
+
+  constructor(core) {
+    super(core);
+    this.waiting = new Map(); // tool call id -> resolve
+    this.model = 0;
+    core.onTalk = (m) => { if (m.type === 'wake' && this.active && !this.awake) this.wake(m.text); };
+    core.onTool = (m) => (m.type === 'tools.specs' ? this.onSpecs?.(m) : this.waiting.get(m.id)?.(m));
+    core.scheduleAhead = 0.2; // measured: chunks over the internet left ~20 ms gaps with the local 0.08 s
+  }
+
+  sendText(text) {
+    this.add('Ty', text, true);
+    this.ws.send(JSON.stringify({ realtimeInput: { text } }));
+    this.core.setState('thinking', 'text sent');
+  }
+
+  /** Awake: the microphone goes to Google. Asleep: Google gets silence and only the core listens, for her name. */
+  wake(text) {
+    this.awake = true;
+    this.quietSince = performance.now();
+    this.core.stopMic();
+    this.calm();
+    if (text) this.ws.send(JSON.stringify({ realtimeInput: { text } }));
+  }
+
+  sleep() {
+    this.awake = false;
+    this.calm();
+    if (!this.core.connected) return;
+    this.core.startMic({ mode: 'wake' }).then(() => { if (this.awake || !this.active) this.core.stopMic(); }).catch((err) => this.say(`Na jméno teď neslyším (${err.message}). Zatleskej.`));
+  }
+
+  calm() { this.say(this.awake ? this.greeting : 'Řekni „Airo“ nebo třikrát tleskni.'); }
+
+  async call() {
+    if (!this.takeKey()) return;
+    this.active = true;
+    this.awake = true;
+    this.quietSince = performance.now();
+    $('live-call').textContent = 'Zavěsit';
+    this.say('Čekám na povolení mikrofonu…');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (!this.active) { stream.getTracks().forEach((t) => t.stop()); return; }
+      this.stream = stream;
+      $('live-mic').textContent = stream.getAudioTracks()[0].label;
+      this.mic = new AudioContext({ sampleRate: 16000 });
+      const code = `registerProcessor('mic', class extends AudioWorkletProcessor {
+        b = new Int16Array(640); n = 0;
+        process([[ch]]) { if (ch) for (const s of ch) { this.b[this.n++] = Math.max(-1, Math.min(1, s)) * 32767;
+          if (this.n === 640) { this.port.postMessage(this.b.slice()); this.n = 0; } } return true; } })`;
+      await this.mic.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      if (!this.active) return;
+      const node = new AudioWorkletNode(this.mic, 'mic');
+      node.port.onmessage = ({ data }) => {
+        const level = data.reduce((m, s) => Math.max(m, Math.abs(s)), 0) / 32768;
+        $('live-level').value = level;
+        const now = performance.now();
+        if (level > 0.03) this.lastLoud = now;
+        if (this.core.speakingSince) this.quietSince = now;
+        if (this.ready && this.awake && now - this.quietSince > AWAKE_MS) this.sleep();
+        if (!this.awake) data.fill(0);
+        if (this.ready && this.ws.readyState === 1) {
+          this.ws.send(JSON.stringify({ realtimeInput: { audio: { data: btoa(String.fromCharCode(...new Uint8Array(data.buffer))), mimeType: 'audio/pcm;rate=16000' } } }));
+        }
+      };
+      this.mic.createMediaStreamSource(stream).connect(node);
+      await this.connect();
+      await this.startClaps(stream, () => {
+        if (this.ready && !this.awake) this.wake('(Uživatel třikrát tleskl, tím tě volá. Ozvi se mu jednou krátkou větou.)');
+      });
+    } catch (err) {
+      if (this.active) this.hangUp(`Hovor nejde spustit: ${err.message}`);
+    }
+  }
+
+  /** Opens a session; during a call (new personality, voice, server restart) it replaces the running one. */
+  async connect() {
+    const attempt = this.attempt = Symbol('session');
+    this.ready = false;
+    this.ws?.close(1000);
+    this.core.onFlush({ gen: null });
+    this.sentence = null;
+    this.say('Připojuju se…');
+    const { tools, memory } = await this.specs();
+    if (this.attempt !== attempt || !this.active) return;
+    const body = this.core.capabilities().actions;
+    const functions = [{ name: 'avatar_action', description: `Pohne tvým tělem na obrazovce: ${body.map((a) => `${a.id} = ${a.description}`).join('; ')}.`,
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: body.map((a) => a.id) } }, required: ['action'] } },
+    // Google's own search is built in and better than the core's scraper.
+    ...tools.filter((t) => t.name !== 'web_search').map((t) => ({ name: t.name, description: t.description, parameters: t.parametersSchema }))];
+    const ws = this.ws = new WebSocket(URL_ + encodeURIComponent(localStorage.getItem('gemini-key') ?? ''));
+    ws.onopen = () => ws.send(JSON.stringify({ setup: {
+      model: `models/${MODELS[this.model]}`,
+      generationConfig: { responseModalities: ['AUDIO'], // no thinkingLevel: the fast mode
+        speechConfig: { languageCode: 'cs', voiceConfig: { prebuiltVoiceConfig: { voiceName: $('live-option').value } } } },
+      systemInstruction: { parts: [{ text: systemPrompt($('live-persona').value, { memory, log: this.log, tools: tools.length > 0, model: 'Gemini Live od Googlu' }) }] },
+      tools: [{ functionDeclarations: functions }, { googleSearch: {} }],
+      realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 500 } }, // default 800, below 500 it splits sentences
+      contextWindowCompression: { slidingWindow: {} },
+      inputAudioTranscription: {}, outputAudioTranscription: {},
+    } }));
+    ws.onclose = (e) => {
+      if (this.ws !== ws || !this.active) return;
+      if (/quota/i.test(e.reason) && this.model < MODELS.length - 1) { this.model++; this.connect(); return; }
+      this.hangUp(/quota/i.test(e.reason) ? 'Google: vyčerpaný limit klíče. Zkus to za chvíli, případně až zítra.' : `Spojení skončilo (${e.code}). ${e.reason}`);
+    };
+    let queue = Promise.resolve(); // Blob frames resolve asynchronously; audio must stay in order
+    ws.onmessage = (e) => {
+      queue = queue.then(async () => {
+        const m = JSON.parse(typeof e.data === 'string' ? e.data : await e.data.text());
+        if (this.ws === ws && this.active) this.receive(m, tools.length > 0);
+      }).catch((err) => { if (this.ws === ws && this.active) this.hangUp(`Chyba: ${err.message}`); });
+    };
+  }
+
+  receive(m, hasTools) {
+    if (m.setupComplete) {
+      this.ready = true;
+      this.greeting = hasTools ? 'Mluv, poslouchá tě.' : 'Mluv, poslouchá tě. Počítač ale neovládá, jádro AIRY neběží.';
+      this.calm();
+    }
+    if (m.goAway) { this.connect(); return; }
+    for (const call of m.toolCall?.functionCalls ?? []) this.runTool(call);
+    const s = m.serverContent;
+    if (!s) return;
+    if (s.interrupted) { this.core.onFlush({ gen: null }); this.sentence = null; }
+    if (s.inputTranscription?.text) {
+      this.add('Ty', s.inputTranscription.text);
+      this.quietSince = performance.now();
+      if (!this.core.speakingSince) this.answered = false;
+      if (!this.core.speakingSince) this.core.setState('listening', 'user speaks');
+    }
+    if (s.outputTranscription?.text) {
+      this.add('Aira', s.outputTranscription.text);
+      // A finished sentence: the next audio starts a new one, which brings its own gesture and emotion.
+      if (this.sentence?.done) this.sentence = null;
+      this.sentence ??= this.newSentence();
+      this.sentence.text += s.outputTranscription.text;
+      if (/[.!?…]\s*$/.test(this.sentence.text) && this.sentence.started) this.sentence.done = true;
+    }
+    for (const p of s.modelTurn?.parts ?? []) if (p.inlineData) this.play(p.inlineData.data);
+    if (s.turnComplete) {
+      this.sentence = null;
+      if (!this.core.nextTime || this.core.ctx.currentTime > this.core.nextTime) this.core.setState('idle', 'turn complete');
+    }
+  }
+
+  newSentence() {
+    this.seq = (this.seq ?? 0) - 1; // negative: never a sentence number of the core
+    const s = { seq: this.seq, text: '', engine: 'gemini', lang: 'cs', rate: 24000, lips: null, bytes: null, started: false,
+      get cues() {
+        const f = FEELINGS.find(([, re]) => re.test(this.text));
+        const [value, strength] = f ? [f[0], 0.6] : PERSONAS[$('live-persona').value].mood;
+        return [{ kind: 'emotion', value, strength, at: 0 }];
+      } };
+    return s;
+  }
+
+  play(b64) {
+    const pcm = new Int16Array(Uint8Array.from(atob(b64), (x) => x.charCodeAt(0)).buffer);
+    if (this.answered === false) { // how long the user waited; the core only writes it to the trace
+      this.answered = true;
+      this.core.send({ type: 'live.latency', ms: Math.round(performance.now() - this.lastLoud), model: MODELS[this.model] });
+    }
+    // After a pause in the audio (a tool ran) the body has left "speaking": start again as a new sentence.
+    if (this.sentence?.started && this.core.ctx.currentTime > this.core.nextTime + 0.5) this.sentence = null;
+    this.sentence ??= this.newSentence();
+    this.core.schedule(this.sentence, pcm);
+    this.core.byteMarks.length = 0; // acknowledgements are for the core's own speech only
+  }
+
+  async runTool({ id, name, args = {} }) {
+    const ws = this.ws;
+    this.core.onActivity?.({ tool: name, phase: 'start' });
+    const r = await new Promise((resolve) => {
+      if (name === 'avatar_action') {
+        this.core.onAvatarCommand({ id, action: args.action, now: true,
+          reply: ({ ok, message }) => resolve({ ok, content: message || (ok ? 'Pohyb začal.' : 'Pohyb nejde provést.') }) });
+        return;
+      }
+      this.waiting.set(id, resolve);
+      setTimeout(() => resolve({ ok: false, content: 'Nástroj neodpověděl.' }), TOOL_TIMEOUT_MS);
+      if (!this.core.send({ type: 'tool.call', id, name, args })) resolve({ ok: false, content: 'Jádro AIRY neběží, akce se neprovedla.' });
+    });
+    this.waiting.delete(id);
+    this.core.mark('live.tool', { name, args, ok: r.ok, content: r.content });
+    this.core.onActivity?.({ tool: name, phase: r.ok ? 'success' : 'error' });
+    if (this.ws === ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ toolResponse: { functionResponses: [{ id, name, response: { ok: r.ok, result: r.content } }] } }));
+    }
+  }
+
+  hangUp(message) {
+    this.active = false;
+    this.ready = false;
+    $('live-call').textContent = 'Zavolat';
+    $('live-level').value = 0;
+    $('live-mic').textContent = '';
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.mic?.close();
+    this.stopClaps?.();
+    if (this.core.micStream) this.core.stopMic();
+    this.ws?.close(1000);
+    this.ws = this.mic = this.stream = null;
+    this.core.onFlush({ gen: null });
+    this.core.setState('idle', 'call ended');
+    this.say(message);
+  }
+}

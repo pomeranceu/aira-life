@@ -4,8 +4,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { buildClips, completeClip, upperBodyClip } from './clips.js';
-import { loadMixamoClip } from './mixamo.js';
+import { buildClips, completeClip, repeatClip, upperBodyClip } from './clips.js';
+import { asVrm1, borrowClips, characterMenu, faceForward } from './avatar.js';
+import { loadBvhClip, loadMixamoClip } from './mixamo.js';
 import { startHarness } from './harness.js';
 import { Life, VISEMES, relaxedClip } from './life.js';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
@@ -17,7 +18,10 @@ import { GestureLayer } from './gestures.js';
 import { parseCues } from './cues.js';
 
 const PARAMS = new URLSearchParams(location.search);
-const MODEL_URL = PARAMS.get('model') ?? './models/esper-zero/esper-zero.vrm';
+const OWN_MODEL = './models/esper-zero/esper-zero.vrm';
+// The character chosen in the call window; the test pages keep AIRA's own body.
+const chosen = PARAMS.get('brain') === 'window' ? localStorage.getItem('live-character') : null;
+const MODEL_URL = PARAMS.get('model') ?? (chosen && /^[\w-]+$/.test(chosen) ? `./models/${chosen}/${chosen}.vrm` : OWN_MODEL);
 const OVERLAY = PARAMS.get('overlay') === '1'; // P4: inside the transparent Electron window
 const FPS_CAP = Number(PARAMS.get('fps')) || 0; // P4: 30 or 60 frames/s limit (0 = display rate)
 if (OVERLAY) document.documentElement.classList.add('overlay'); // transparent from the first frame
@@ -82,7 +86,7 @@ function setShading(mode) {
     if (!obj.isMesh) return;
     const original = state.materials.get(obj) ?? obj.material;
     state.materials.set(obj, original);
-    if (mode === 'pbr') {
+    if (mode === 'pbr' || [original].flat()[0].isMToonMaterial) { // other characters bring their own anime shading
       obj.material = original;
       return;
     }
@@ -102,7 +106,7 @@ function setShading(mode) {
 
 function frame(kind) {
   if (kind === 'chest' || kind === 'chestSide') {
-    const c = state.vrm.humanoid.getRawBoneNode('upperChest').getWorldPosition(new THREE.Vector3());
+    const c = state.vrm.humanoid.getRawBoneNode(state.vrm.humanoid.getRawBoneNode('upperChest') ? 'upperChest' : 'chest').getWorldPosition(new THREE.Vector3());
     controls.target.set(c.x, c.y + 0.05, c.z + 0.08);
     if (kind === 'chest') camera.position.set(c.x, c.y + 0.07, c.z + 0.65);
     else camera.position.set(c.x + 0.5, c.y + 0.07, c.z + 0.4);
@@ -125,6 +129,14 @@ function frame(kind) {
     side: [0.9, -0.2, 1], legs: [2.0, -0.85, 0], legsSide: [2.0, -0.85, 1] };
   const [dist, dy, side] = presets[kind];
   const s = state.vrm.scene.scale.x;
+  if (kind === 'full') {
+    // Floor to hair for any character height (the head bone sits about 0.35 m below the top of the hair).
+    const top = h.y + 0.35 * s;
+    controls.target.set(0, top / 2, 0);
+    camera.position.set(0, top / 2 + 0.02, (top * 0.55) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    controls.update();
+    return;
+  }
   controls.target.set(0, h.y + dy * s, side ? 0.06 : 0);
   // Three-quarter side view (60 deg from the front): the jacket sleeve hides the tie in a pure profile.
   if (side) camera.position.set(dist * s * 0.87, h.y + dy * s, 0.06 + dist * s * 0.5);
@@ -192,10 +204,16 @@ async function resolveCatalog(catalog, vrm) {
     else if (kind === 'pose') e.clip = ref === 'neutral' ? state.relaxed : relaxedClip(vrm, e.id, catalog.data.poses[ref]);
     else if (kind === 'vrm') e.clip = findClip(ref);
     else if (kind === 'mixamo') e.clip = findClip(`Mixamo: ${ref}`);
-    else if (kind === 'vrma') {
+    else if (kind === 'bvh') {
+      try {
+        e.clip = await loadBvhClip(`${catalog.data.folders.bvh}${ref}.bvh`, vrm, `BVH: ${ref}`, e.lower);
+      } catch (err) {
+        console.warn(`[p2] BVH ${ref} failed`, err);
+      }
+    } else if (kind === 'vrma') {
       try {
         const gltf = await vrmaLoader.loadAsync(`${catalog.data.folders.vrma}${encodeURIComponent(ref)}`);
-        e.clip = createVRMAnimationClip(gltf.userData.vrmAnimations[0], vrm);
+        e.clip = createVRMAnimationClip(gltf.userData.vrmAnimations[0], asVrm1(vrm));
         e.clip.name = `VRMA: ${ref}`;
       } catch (err) {
         console.warn(`[p2] VRMA ${ref} failed`, err);
@@ -203,6 +221,7 @@ async function resolveCatalog(catalog, vrm) {
     }
     // Upper-body derivative of a full-body clip (legs from the neutral stance, listed bones calmed).
     if (e.clip && e.upperBody) e.clip = upperBodyClip(e.clip, vrm, `${e.clip.name} (upper body)`, e.upperBody, state.relaxed);
+    if (e.clip && e.seconds) e.clip = repeatClip(e.clip, e.seconds);
     if (e.clip && !state.clips.includes(e.clip) && e.clip !== state.relaxed) {
       e.clip.userData.humanBones ??= new Set();
       if (e.layer !== 'gesture') completeClip(e.clip, state.relaxed, vrm);
@@ -232,7 +251,10 @@ async function connectCore(port, token) {
     $('core-send').onclick = () => { core.say($('core-text').value); $('core-text').value = ''; };
     $('core-stop').onclick = () => core.stop();
     const TOOL_LABEL = { web_search: 'Hledám na internetu', web_read: 'Čtu stránku', avatar_action: 'Pohyb těla',
-      list_allowed_directory: 'Prohlížím složku', search_files: 'Hledám soubory', read_text_file: 'Čtu soubor', create_text_file: 'Vytvářím soubor' };
+      list_allowed_directory: 'Prohlížím složku', search_files: 'Hledám soubory', read_text_file: 'Čtu soubor', create_text_file: 'Vytvářím soubor',
+      open_application: 'Otevírám aplikaci', open_url: 'Otevírám stránku', show_draft: 'Píšu návrh', remember: 'Ukládám do paměti',
+      task_add: 'Zapisuji úkol', task_list: 'Čtu úkoly', task_done: 'Odškrtávám úkol', obs_scene: 'Přepínám scénu v OBS', music_play: 'Pouštím hudbu',
+      music_stop: 'Vypínám hudbu', youtube_open: 'Otevírám YouTube' };
     core.onActivity = (m) => {
       const label = TOOL_LABEL[m.tool] ?? m.tool;
       $('core-activity').textContent = m.phase === 'start' ? `${label}…` : `${label}: ${m.phase === 'success' ? 'hotovo' : 'nepovedlo se'}`;
@@ -278,6 +300,15 @@ async function connectCore(port, token) {
       else core.stopMic();
     };
     core.start();
+    if (new URLSearchParams(location.search).get('brain') === 'window') {
+      const brain = $('live-brain');
+      characterMenu($('live-character'), (text) => { $('live-status').textContent = text; }).catch((err) => console.warn('[p1] characters', err));
+      if (localStorage.getItem('live-brain') === 'cloud') brain.value = 'cloud';
+      brain.onchange = () => { localStorage.setItem('live-brain', brain.value); location.reload(); };
+      if (brain.value === 'gemini') new (await import('./gemini.js')).GeminiLive(core);
+      else new (await import('./cloud.js')).CloudBrain(core);
+      document.querySelector('[data-frame=bust]').click();
+    }
   } catch (err) {
     console.warn('[p5] core link failed', err);
     line.textContent = `Spojení s jádrem nelze vytvořit: ${err.message}`;
@@ -289,8 +320,13 @@ async function load() {
   const t0 = performance.now();
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMLoaderPlugin(parser));
-  const gltf = await loader.loadAsync(MODEL_URL, (e) => {
-    if (e.total) status(`Načítám model… ${Math.round((e.loaded / e.total) * 100)} %`);
+  const progress = (e) => { if (e.total) status(`Načítám model… ${Math.round((e.loaded / e.total) * 100)} %`); };
+  let own = MODEL_URL === OWN_MODEL;
+  const gltf = await loader.loadAsync(MODEL_URL, progress).catch((err) => {
+    if (own) throw err;
+    console.warn('[p1] character failed, using the own one', err); // deleted or broken file
+    own = true;
+    return loader.loadAsync(OWN_MODEL, progress);
   });
   const vrm = gltf.userData.vrm;
   VRMUtils.removeUnnecessaryVertices(gltf.scene);
@@ -298,7 +334,14 @@ async function load() {
   scene.add(vrm.scene);
   state.vrm = vrm;
   state.springs = vrm.springBoneManager;
-  state.clips = buildClips(vrm, gltf.animations);
+  state.facing = faceForward(vrm);
+  vrm.scene.updateMatrixWorld(true);
+  if (own) state.clips = buildClips(vrm, gltf.animations);
+  else {
+    const mine = await loader.loadAsync(OWN_MODEL);
+    state.clips = borrowClips(mine.userData.vrm, mine.animations, vrm);
+    VRMUtils.deepDispose(mine.scene);
+  }
   state.relaxed = relaxedClip(vrm);
   // Mixamo clips: real progress, a time limit per file, and a failed file never blocks the rest.
   state.loadFailures = [];
@@ -375,7 +418,7 @@ async function load() {
   $('look').onchange = (e) => { state.life.lookMode = e.target.value; };
   document.querySelectorAll('[data-frame]').forEach((b) => { b.onclick = () => frame(b.dataset.frame); });
   $('scale').oninput = (e) => vrm.scene.scale.setScalar(Number(e.target.value));
-  $('turn').oninput = (e) => { vrm.scene.rotation.y = THREE.MathUtils.degToRad(Number(e.target.value)); };
+  $('turn').oninput = (e) => { vrm.scene.rotation.y = state.facing + THREE.MathUtils.degToRad(Number(e.target.value)); };
   $('skeleton').onchange = (e) => {
     if (e.target.checked) {
       state.skeleton = new THREE.SkeletonHelper(vrm.scene);

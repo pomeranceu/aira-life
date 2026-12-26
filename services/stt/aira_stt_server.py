@@ -19,6 +19,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import re
+import unicodedata
 import os
 import sys
 import threading
@@ -46,9 +48,20 @@ MAX_BODY_BYTES = 32 * 1024 * 1024  # ~16 minutes of 16 kHz mono PCM; far above a
 # Whisper always encodes a 30 s window, so latency hardly depends on utterance length.
 # Measured on a Ryzen 7 5800X (int8, 8 threads): small ~2 s, large-v3-turbo ~7 s per utterance.
 # On the RTX 4070 turbo takes ~0.3 s but costs graphics memory the chat model needs.
+# Names Whisper otherwise misspells. Measured 2026-12-25 on 16 Czech commands, turbo: word errors in noise (5 dB) 0.31 -> 0.16.
+# The two greetings: without them "Hej Airo." came out as "Aira, Airo.", "Ahoj Airo." as "Ahojera."
+HOTWORDS = "Hej Airo! Ahoj Airo. Aira, Discord, Spotify, Steam, YouTube, OBS, Minecraft, Counter-Strike, Chrome, lofi, kalkulačka, e-mail."
+HOTWORDS_EN = "Hey Aira! Hi Aira. Aira, Discord, Spotify, Steam, YouTube, OBS, Minecraft, Counter-Strike, Chrome, lofi, calculator, e-mail."
+# Mean log-probability under which a transcript is thrown away. Measured 2026-12-25 with turbo: 32 real commands (clean and
+# 5 dB noise) -0.54 or better; several voices at once, reversed speech and cut-off words mostly below -0.65.
+MIN_LOGPROB = -0.65
+# A short call ("Airo!", "Hej Airo.") gives Whisper little to go by: measured -0.61 and -0.77.
+MIN_LOGPROB_CALL = -1.0
+CALL = re.compile(r"((?!a[ij]r)\w+\W+)?(a[ij]r[aou]|jero)\W*", re.IGNORECASE)
 DEFAULT_MODELS = {
     "cpu": ("Systran/faster-whisper-small", "mobiuslabsgmbh/faster-whisper-large-v3-turbo"),
-    "cuda": ("mobiuslabsgmbh/faster-whisper-large-v3-turbo", "Systran/faster-whisper-small"),
+    # 2026-12-26: large-v3 makes fewer errors in noise than turbo (3 dB: 2 % vs 6 % of words), 0.67 s vs 0.27 s per sentence.
+    "cuda": ("Systran/faster-whisper-large-v3", "mobiuslabsgmbh/faster-whisper-large-v3-turbo", "Systran/faster-whisper-small"),
 }
 
 
@@ -122,6 +135,27 @@ def _decode_audio(body: bytes, content_type: str):
     return samples
 
 
+def echoes_hotwords(text, hotwords=HOTWORDS):
+    """From a scrap of sound Whisper sometimes returns the word list itself ("Aira, Airo, Discord, ...")."""
+    words = lambda s: re.findall(r"\w+", s.lower())
+    return not CALL.fullmatch(text) and re.search(r"[,.!]\s", text) and set(words(text)) <= set(words(hotwords))
+
+
+NAME = re.compile(r"\b(h?a[ij]+r[aou]\w*|jero)\b", re.IGNORECASE)
+
+
+def sounds_like_name_en(plain):
+    """The same for English, whole words only ("are", "here" and "there are" are everywhere): Era, Ira, Ayra, R.O., Aragorn."""
+    return re.search(r"\b(?!(are|ere)\b)(h?[aei][iy]?r[aeo]h?|ara\w*|r\.? ?o)\b", plain.lower()) is not None
+
+
+def sounds_like_name(plain):
+    """`plain` was written without the word list, so her name comes out as Era, Ereboj, Ahojera, R.O., Karaboo ..."""
+    text = unicodedata.normalize("NFD", plain.lower())
+    text = re.sub(r"\b(kter\w*|vcera\w*)", " ", re.sub(r"[\u0300-\u036f]", "", text))
+    return re.search(r"[aei]j?r[aeo]|jr[aeo]|^ro", re.sub(r"[^a-z]", "", text)) is not None
+
+
 class SttServer:
     def __init__(self, model, model_name, device, compute_type):
         self.model = model
@@ -130,21 +164,48 @@ class SttServer:
         self.compute_type = compute_type
         self.lock = threading.Lock()
 
+    def _run(self, samples, language, hotwords):
+        segments, info = self.model.transcribe(samples, language=language or None, beam_size=5, vad_filter=True,
+                                               condition_on_previous_text=False, hotwords=hotwords)
+        segments = list(segments)
+        spoken = sum(s.end - s.start for s in segments)
+        confidence = sum(s.avg_logprob * (s.end - s.start) for s in segments) / spoken if spoken else 0.0
+        return " ".join(s.text.strip() for s in segments).strip(), confidence, info
+
+    def warm(self):
+        """Loading the chat model pushes Whisper out of the graphics memory; the next transcript then took 6-10 s (2026-12-26)."""
+        import numpy as np
+
+        started = time.monotonic()
+        noise = np.random.default_rng(0).normal(0, 0.01, 16000).astype(np.float32)
+        with self.lock:
+            list(self.model.transcribe(noise, language="en", beam_size=5, vad_filter=False, max_new_tokens=8)[0])
+        return {"seconds": round(time.monotonic() - started, 3)}
+
     def transcribe(self, samples, language):
         started = time.monotonic()
+        hotwords = {"cs": HOTWORDS, "en": HOTWORDS_EN}.get(language)
+        like_name = sounds_like_name_en if language == "en" else sounds_like_name
         with self.lock:
-            segments, info = self.model.transcribe(
-                samples,
-                language=language or None,
-                beam_size=5,
-                vad_filter=True,
-                condition_on_previous_text=False,
-            )
-            text = " ".join(segment.text.strip() for segment in segments).strip()
+            text, confidence, info = self._run(samples, language, hotwords)
+            heard_twice = False
+            # The word list makes Whisper hear her name in scraps of other words (24 of 87, 2026-12-26). Such a text
+            # is written again without the list and the name counts only if something like it is there too.
+            if hotwords and (NAME.search(text) or echoes_hotwords(text, hotwords)):
+                plain, plain_confidence, _ = self._run(samples, language, None)
+                if echoes_hotwords(text, hotwords) or not like_name(plain):
+                    text, confidence = plain, plain_confidence
+                else:
+                    heard_twice = True
+        # A short call confirmed by the second pass is kept whatever its confidence: "Hej Airo" was dropped in a test call.
+        unsure = confidence < (MIN_LOGPROB_CALL if CALL.fullmatch(text) else MIN_LOGPROB)
+        if unsure and not (heard_twice and len(text.split()) <= 4) or "titulky vytvořil" in text.lower():
+            text = ""
         return {
             "text": text,
             "language": info.language,
             "language_probability": round(float(info.language_probability), 4),
+            "confidence": round(confidence, 3),
             "audio_seconds": round(len(samples) / 16000.0, 3),
             "processing_seconds": round(time.monotonic() - started, 3),
         }
@@ -174,6 +235,9 @@ def make_handler(stt: SttServer):
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/v1/warm":
+                self._json(200, stt.warm())
+                return
             if parsed.path != "/v1/transcribe":
                 self._json(404, {"error": "not found"})
                 return

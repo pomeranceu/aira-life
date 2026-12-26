@@ -46,3 +46,25 @@ Okno postavy funguje i bez jádra (samostatný avatar); stav spojení a výzva k
 ```bash
 powershell -ExecutionPolicy Bypass -File D:\AI\AIRA-Next\prototypes\p5-core\p5_live.ps1
 ```
+
+## Hovor s AIROU (`AIRA.cmd`)
+
+`start_aira.ps1` spustí Whisper, Pocket TTS, SearXNG, Ollamu, jádro s `-Daira.p5.brain=window` a okno `?brain=window`. Mozek se volí v okně:
+
+- **Textový model** (`p1-vrm/src/cloud.js`): řeč zůstává v jádru (VAD, Whisper, Pocket TTS), odpovídá textový Gemini nebo model z NVIDIA API (`OpenAiProvider`,
+  klíč z aistudio.google.com nebo build.nvidia.com se zadává v okně) nebo model nainstalovaný v Ollamě (bez klíče a bez limitu). Místnímu modelu jádro u povelů
+  nejdřív vybere nástroj bez povahy (`ConversationEngine.runDesktop`), s povahou nástroje nevolal.
+  Při zavolání jádro vybraný model vyzkouší (u „NVIDIA · nejrychlejší“ vezme první, který odpoví, `OpenAiProvider.pick`); když žádný do 6 s, použije místní.
+  **Jazyk se řídí mozkem** (`brain.set`, pole `lang`): Gemini a NVIDIA česky, místní model celý anglicky (přepis, pokyny, odpovědi i hlas), i když na něj
+  hovor spadne sám. Hlasy jsou v `p1-vrm/src/voices.js`: textové modely Anna, Azelma, Eve a Jane
+  (Pocket TTS, česky i anglicky, hotový hlas se stáhne při prvním výběru), česky navíc a jako výchozí původní hlas AIRY; Gemini Live má 30 vlastních. Výběr pošle `voice.set` a zazní ukázka. Když anglicky
+  Pocket neběží, zaskočí Zira. Po změně jazyka začíná rozhovor znovu, paměť zůstává.
+  AIRA čeká na jméno nebo tři tlesknutí (`Attention`, `p1-vrm/src/claps.js`), pak 3 minuty poslouchá bez oslovení; „to je všechno“ ji uspí hned.
+  Přepis řeči, která není pro ni, se zahodí: nezobrazí se, neuloží ani neodešle.
+- **Gemini Live** (`p1-vrm/src/gemini.js`, výchozí): poslech, myšlení i hlas přímo z okna, jádro jen provádí nástroje. Po vyčerpání denního
+  limitu `gemini-live-1` přejde na `gemini-4-live`. Po 3 minutách ticha usne: Googlu jde jen ticho a jádro čeká na jméno (`mic.start` s `mode: wake`).
+  Prodlevu odpovědi zapisuje do trace jako `live.latency`.
+
+Nástroje v počítači jsou v `DesktopTools`, povahy v `p1-vrm/src/personas.js`, společný panel v `p1-vrm/src/panel.js`.
+Klíč se zadává v panelu a zůstává v prohlížeči. Bezplatný klíč má 20 požadavků denně (reset o půlnoci pacifického času);
+připojením je i změna povahy nebo hlasu během hovoru. Paměť a úkoly: `p5-home/pamet.txt`, `p5-home/ukoly.txt`.

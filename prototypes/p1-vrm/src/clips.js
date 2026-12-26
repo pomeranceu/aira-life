@@ -65,6 +65,40 @@ export function completeClip(clip, fill, vrm) {
   return clip;
 }
 
+/**
+ * The clip repeated whole until it lasts at least `seconds`. The end of every round eases into the first frame
+ * (SEAM seconds), so a clip that does not loop exactly does not jerk.
+ */
+export function repeatClip(clip, seconds) {
+  const SEAM = 0.35;
+  const n = Math.max(1, Math.ceil(seconds / clip.duration));
+  const a = new THREE.Quaternion();
+  const b = new THREE.Quaternion();
+  const tracks = clip.tracks.map((t) => {
+    const size = t.getValueSize();
+    const round = Float32Array.from(t.values);
+    t.times.forEach((time, k) => {
+      const w = Math.max(0, (time - (clip.duration - SEAM)) / SEAM);
+      if (!w) return;
+      if (size === 4) a.fromArray(round, k * 4).slerp(b.fromArray(round, 0), w).toArray(round, k * 4);
+      else for (let i = 0; i < size; i += 1) round[k * size + i] += (round[i] - round[k * size + i]) * w;
+    });
+    const times = [];
+    const values = [];
+    for (let r = 0; r < n; r += 1) {
+      t.times.forEach((time, k) => {
+        if (r && time <= 0) return; // the same moment as the last frame of the previous round
+        times.push(r * clip.duration + time);
+        values.push(...round.subarray(k * size, (k + 1) * size));
+      });
+    }
+    return new t.constructor(t.name, times, values);
+  });
+  const out = new THREE.AnimationClip(`${clip.name} (${n}x)`, n * clip.duration, tracks);
+  out.userData = { humanBones: new Set(clip.userData.humanBones), derivedFrom: clip.name };
+  return out;
+}
+
 export function buildClips(vrm, animations) {
   const humanoid = vrm.humanoid;
   vrm.scene.updateMatrixWorld(true);

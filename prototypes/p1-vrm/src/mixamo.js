@@ -4,6 +4,7 @@
 //   q' = parentRestWorld(mixamo) * q * inverse(restWorld(mixamo))
 // and the hips translation is scaled by the ratio of hip heights. Mixamo rigs rest in a T-pose, like VRM.
 import * as THREE from 'three';
+import { BVHLoader } from 'three/addons/loaders/BVHLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
 const MIXAMO_TO_VRM = {
@@ -73,6 +74,37 @@ function tPoseWorldRotations(asset) {
   };
   visit(asset, null);
   return result;
+}
+
+/**
+ * Mixamo motion exported by XR Animator as BVH: joints carry VRM 0.x bone names and rest in a world-aligned
+ * T-pose, so the rotations are already those of the normalized rig. Only the thumb names and the height differ.
+ * `lower` (metres) sets down a motion recorded floating above the floor.
+ */
+export async function loadBvhClip(url, vrm, name, lower = 0) {
+  const { clip: source, skeleton } = await new BVHLoader().loadAsync(url);
+  const THUMB = { ThumbProximal: 'ThumbMetacarpal', ThumbIntermediate: 'ThumbProximal' };
+  const vrmHips = vrm.humanoid.getNormalizedBoneNode('hips');
+  const restY = skeleton.bones[0].position.y;
+  const scale = vrmHips.getWorldPosition(new THREE.Vector3()).y / restY;
+  const tracks = [];
+  const humanBones = new Set();
+  for (const track of source.tracks) {
+    const [joint, property] = track.name.split('.');
+    const bone = joint.replace(/Thumb(Proximal|Intermediate)$/, (m) => THUMB[m]);
+    const node = /Eye$/.test(bone) ? null : vrm.humanoid.getNormalizedBoneNode(bone); // the eyes belong to Life
+    if (!node) continue;
+    if (property === 'quaternion') {
+      tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.quaternion`, track.times, track.values));
+      humanBones.add(bone);
+    } else if (bone === 'hips') { // in place, like the FBX clips
+      tracks.push(new THREE.VectorKeyframeTrack(`${node.name}.position`, track.times,
+        track.values.map((v, i) => (i % 3 === 1 ? (v - restY) * scale - lower : 0)))); // BVHLoader adds the joint offset
+    }
+  }
+  const clip = new THREE.AnimationClip(name, source.duration, tracks);
+  clip.userData = { humanBones, source: 'bvh' };
+  return clip;
 }
 
 export async function loadMixamoClip(url, vrm, name) {

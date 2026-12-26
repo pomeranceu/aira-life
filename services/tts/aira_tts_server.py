@@ -1,17 +1,19 @@
-"""AIRA local neural TTS bridge (Czech).
+"""AIRA local neural TTS bridge (Czech, with Pocket also English).
 
 A loopback-only HTTP server that speaks the same protocol as the RealtimeTTS Qwen server, so
 AIRA's existing streaming client can use it unchanged:
 
   GET  /health, GET /ready             -> {"status": ...}
-  GET  /v1/audio/voices                -> {"voices": [{"name": ...}, ...]}
+  GET  /v1/audio/voices                -> {"voices": [{"name": ..., "downloaded": ...}, ...]}
+  POST /v1/audio/voices/prepare  JSON {voice, language}  -> ready to speak (downloads a ready voice)
   POST /v1/audio/speech  JSON {input, voice, response_format:"pcm", language}
                                        -> chunked audio/pcm (s16le mono) + X-Audio-* headers
   errors                               -> {"error": {"message": ..., "type": ...}}
 
 Engines:
   pocket  Kyutai Pocket TTS with the Czech checkpoint vvolhejn/pocket-tts-czech (CC-BY 4.0).
-          Runs on the CPU, so it uses no graphics memory.
+          Runs on the CPU, so it uses no graphics memory. English: Kyutai's own model with its
+          ready voices (PRESETS). They speak Czech too: the Czech model clones a sentence they say.
   xtts    Coqui XTTS-v2 via the maintained `coqui-tts` package. Runs on the GPU (~2-3 GB).
           Its weights are under the non-commercial Coqui Public Model License.
 
@@ -52,6 +54,17 @@ MAX_TEXT_CHARS = 1000
 POCKET_CONFIG = "hf://vvolhejn/pocket-tts-czech/czech.yaml@7c1fbd0acba765617749dd17f3dbddc2be791cc7"
 
 
+ENGLISH_REPO = "kyutai/pocket-tts-without-voice-cloning"
+ENGLISH_REVISION = "a7056f505a4a8ca72d8b5fb1440071d6f1a35739"
+ENGLISH_VOICE = "anna"  # for the recorded voices: the English model here cannot clone a recording
+# Ready voices of the English model; each is downloaded (4-8 MB) when it is first chosen.
+# The model has 27 (kyutai/pocket-tts-without-voice-cloning, languages/english/embeddings); the user kept these.
+PRESETS = ("anna", "azelma", "eve", "jane")
+# Read by a ready voice in English to make the recording the Czech model clones.
+REFERENCE_TEXT = ("Hello there, I am really happy that you came back today. "
+                  "I made some tea, so sit down and tell me how your day was.")
+
+
 class SpeechError(Exception):
     def __init__(self, status, message, kind="invalid_request_error"):
         super().__init__(message)
@@ -84,25 +97,50 @@ def read_wav_mono(path):
 
 class PocketEngine:
     languages = ("cs",)
+    presets = ()
 
     def __init__(self, threads):
         import torch
         from pocket_tts import TTSModel
 
         torch.set_num_threads(threads)
+        self.torch = torch
         self.model = TTSModel.load_model(config=POCKET_CONFIG, temp=0.3)
         assert self.model.sample_rate == SAMPLE_RATE, self.model.sample_rate
+        try:
+            self.english = TTSModel.load_model(language="english")
+            assert self.english.sample_rate == SAMPLE_RATE, self.english.sample_rate
+            self.english.get_state_for_audio_prompt(ENGLISH_VOICE)  # already downloaded?
+            self.languages = ("cs", "en")
+            self.presets = PRESETS
+        except Exception as exc:  # noqa: BLE001 - Czech must work without it
+            print(f"[tts] no English: {type(exc).__name__}: {exc}", file=sys.stderr)
 
-    def prepare(self, wav_path):
-        return self.model.get_state_for_audio_prompt(str(wav_path))
+    def prepare(self, name, wav_path, language):
+        if language == "en":
+            return self.english.get_state_for_audio_prompt(ENGLISH_VOICE if wav_path else name)
+        if wav_path:
+            return self.model.get_state_for_audio_prompt(str(wav_path))
+        voice = self.english.get_state_for_audio_prompt(name)
+        self.torch.manual_seed(0)  # the same Czech voice every time
+        recording = self.torch.cat(list(self.english.generate_audio_stream(voice, REFERENCE_TEXT)))
+        return self.model.get_state_for_audio_prompt(recording.reshape(1, -1))
+
+    def downloaded(self, name):
+        from huggingface_hub import try_to_load_from_cache
+
+        return isinstance(try_to_load_from_cache(ENGLISH_REPO, f"languages/english/embeddings/{name}.safetensors",
+                                                 revision=ENGLISH_REVISION), str)
 
     def stream(self, state, text, language, stop):
-        for chunk in self.model.generate_audio_stream(state, text, stop=stop):
+        model = self.english if language == "en" else self.model
+        for chunk in model.generate_audio_stream(state, text, stop=stop):
             yield to_pcm16(chunk)
 
 
 class XttsEngine:
     languages = ("cs", "en", "de", "fr", "es", "it", "pl", "pt", "ru", "nl", "tr", "hu", "ar", "zh-cn", "ja", "ko", "hi")
+    presets = ()
 
     def __init__(self, device):
         import torch
@@ -113,7 +151,7 @@ class XttsEngine:
         self.model.to(device)
         self.model.eval()
 
-    def prepare(self, wav_path):
+    def prepare(self, name, wav_path, language):
         # Same steps as Xtts.get_conditioning_latents, but the WAV is read with the standard
         # library: coqui's loader needs torchcodec, which needs FFmpeg DLLs on Windows.
         import torchaudio.functional as F
@@ -139,20 +177,30 @@ class XttsEngine:
 
 
 class Voices:
-    def __init__(self, engine, voice_dir: Path):
-        self.engine, self.voice_dir = engine, voice_dir
+    def __init__(self, engine, voice_dir: Path, synth_lock):
+        self.engine, self.voice_dir, self.synth_lock = engine, voice_dir, synth_lock
         self.cache, self.lock = {}, threading.Lock()
 
-    def names(self):
+    def recorded(self):
         return sorted(p.stem for p in self.voice_dir.glob("*.wav")) if self.voice_dir.is_dir() else []
 
-    def state(self, name):
+    def names(self):
+        return self.recorded() + list(self.engine.presets)
+
+    def listing(self):
+        return [{"name": n, "downloaded": True} for n in self.recorded()] + [
+            {"name": n, "downloaded": self.engine.downloaded(n)} for n in self.engine.presets]
+
+    def state(self, name, language):
         if name not in self.names():  # also rejects path tricks: only listed file stems are accepted
             raise SpeechError(404, f"Unknown voice '{name}'. Available: {', '.join(self.names()) or 'none'}")
         with self.lock:
-            if name not in self.cache:
-                self.cache[name] = self.engine.prepare(self.voice_dir / f"{name}.wav")
-            return self.cache[name]
+            key = (name, language)
+            if key not in self.cache:
+                wav = self.voice_dir / f"{name}.wav" if name in self.recorded() else None
+                with self.synth_lock:
+                    self.cache[key] = self.engine.prepare(name, wav, language)
+            return self.cache[key]
 
 
 def make_handler(engine, voices, engine_name, synth_lock):
@@ -179,11 +227,11 @@ def make_handler(engine, voices, engine_name, synth_lock):
             if path in ("/health", "/ready"):
                 self._json(200, {"status": "ok", "engine": engine_name, "languages": list(engine.languages)})
             elif path == "/v1/audio/voices":
-                self._json(200, {"voices": [{"name": n} for n in voices.names()]})
+                self._json(200, {"voices": voices.listing()})
             else:
                 self._error(SpeechError(404, "not found", "not_found"))
 
-        def _request(self):
+        def _body(self):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
@@ -194,6 +242,11 @@ def make_handler(engine, voices, engine_name, synth_lock):
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 raise SpeechError(400, "body must be JSON")
+            if not isinstance(body, dict):
+                raise SpeechError(400, "body must be a JSON object")
+            return body
+
+        def _request(self, body):
             text = str(body.get("input") or "").strip()
             if not text:
                 raise SpeechError(400, "input is empty")
@@ -201,18 +254,27 @@ def make_handler(engine, voices, engine_name, synth_lock):
                 raise SpeechError(400, f"input longer than {MAX_TEXT_CHARS} characters")
             if (body.get("response_format") or "pcm") != "pcm":
                 raise SpeechError(400, "only response_format 'pcm' is supported")
+            return text
+
+        def _voice(self, body):
             language = str(body.get("language") or engine.languages[0]).strip().lower()
             if language not in engine.languages:
                 raise SpeechError(400, f"language '{language}' not supported by {engine_name}")
-            return text, str(body.get("voice") or "").strip(), language
+            return voices.state(str(body.get("voice") or "").strip(), language), language
 
         def do_POST(self):
-            if urlparse(self.path).path != "/v1/audio/speech":
+            path = urlparse(self.path).path
+            if path not in ("/v1/audio/speech", "/v1/audio/voices/prepare"):
                 self._error(SpeechError(404, "not found", "not_found"))
                 return
             try:
-                text, voice, language = self._request()
-                state = voices.state(voice)
+                body = self._body()
+                if path == "/v1/audio/voices/prepare":  # downloads the voice if needed, so its first sentence is not late
+                    self._voice(body)
+                    self._json(200, {"status": "ok"})
+                    return
+                text = self._request(body)
+                state, language = self._voice(body)
             except SpeechError as err:
                 self._error(err)
                 return
@@ -261,15 +323,17 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"[tts] FATAL: cannot load {args.engine}: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
-    voices = Voices(engine, args.voice_dir)
-    for name in voices.names():  # warm the cache so the first sentence is not delayed
+    synth_lock = threading.Lock()
+    voices = Voices(engine, args.voice_dir, synth_lock)
+    for name in voices.recorded():  # warm the cache so the first sentence is not delayed
         try:
-            voices.state(name)
+            for language in engine.languages[:2]:
+                voices.state(name, language)
         except Exception as exc:  # noqa: BLE001
             print(f"[tts] voice '{name}' unusable: {type(exc).__name__}", file=sys.stderr)
     # Loopback only, by design: the bridge must never be reachable from the network.
-    server = QuietServer(("127.0.0.1", args.port), make_handler(engine, voices, args.engine, threading.Lock()))
-    print(f"[tts] ready on http://127.0.0.1:{args.port} engine={args.engine} voices={voices.names()} "
+    server = QuietServer(("127.0.0.1", args.port), make_handler(engine, voices, args.engine, synth_lock))
+    print(f"[tts] ready on http://127.0.0.1:{args.port} engine={args.engine} voices={len(voices.names())} "
           f"load={time.monotonic() - started:.1f}s", flush=True)
     try:
         server.serve_forever()

@@ -127,6 +127,10 @@ public final class ConversationEngine implements AutoCloseable {
     private final String promptVersion;
     private final String promptTemplate;
     private volatile SpeechSink speech = SpeechSink.NONE;
+    private volatile String persona; // whole prompt from the window (switchable personality); null = the prompt file
+    private volatile boolean strongModel;
+    private boolean personaEnglish;
+    private static final int FORGOTTEN = -2;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> daemon(r, "aira-conversation"));
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "aira-fragments"));
@@ -177,6 +181,31 @@ public final class ConversationEngine implements AutoCloseable {
     }
 
     public void setSpeechSink(SpeechSink sink) { speech = sink == null ? SpeechSink.NONE : sink; }
+
+    /**
+     * The window's prompt replaces the prompt file. For a strong model the core's crutches for the local 9B one (plans,
+     * searches on its own) are off. After a change the context keeps only what the user said: with her
+     * old replies in it the model copied the previous personality.
+     */
+    public void setPersona(String prompt, boolean strong) {
+        synchronized (lock) {
+            strongModel = strong;
+            if (prompt.equals(persona)) return;
+            persona = prompt;
+            for (Turn turn : recent.values()) if (turn.historyIndex >= 0) turn.historyIndex = FORGOTTEN; // the history is rebuilt below
+            if (english() != personaEnglish) { // the old talk is in the other language
+                personaEnglish = english();
+                history.clear();
+                notes.clear();
+                return;
+            }
+            List<String> said = history.stream().filter(m -> m.role() == cz.aira.ai.api.AiTypes.Role.USER).map(ChatMessage::content).toList();
+            history.clear();
+            if (said.isEmpty()) return;
+            history.add(ChatMessage.user(told("Dřív jsem ti řekl: ", "Earlier I told you: ") + String.join(" / ", said.subList(Math.max(0, said.size() - 15), said.size()))));
+            history.add(ChatMessage.assistant(told("Pamatuju si.", "I remember.")));
+        }
+    }
 
     public String promptVersion() { return promptVersion; }
 
@@ -262,8 +291,8 @@ public final class ConversationEngine implements AutoCloseable {
         }
         interrupt();
         synchronized (lock) {
-            notes.add("Uživatel tě pak zastavil povelem „" + text + "“ a ty jsi ztichla. Nevracej se k nedořečené odpovědi, "
-                    + "pokud o ni sám nepožádá.");
+            notes.add(told("Uživatel tě pak zastavil povelem „" + text + "“ a ty jsi ztichla. Nevracej se k nedořečené odpovědi, "
+                    + "pokud o ni sám nepožádá.", "The user then told you to stop and you went quiet. Do not return to that reply unless asked."));
         }
         ui.accept(Map.of("type", "turn.state", "state", "idle", "stopped", true, "command", text));
         try {
@@ -380,6 +409,7 @@ public final class ConversationEngine implements AutoCloseable {
     private void applyInterruption(Turn turn) {
         String heard = heardText(turn);
         turn.status = "interrupted";
+        if (turn.historyIndex == FORGOTTEN) return;
         if (turn.historyIndex < 0) {
             history.add(ChatMessage.user(turn.userText));
             if (!heard.isEmpty()) {
@@ -393,11 +423,13 @@ public final class ConversationEngine implements AutoCloseable {
             history.set(turn.historyIndex, ChatMessage.assistant(heard + " …"));
         }
         if (heard.isEmpty()) {
-            notes.add("Na předchozí zprávu uživatele („" + Redactor.preview(turn.userText, 120) + "“) jsi nestihla nic říct, "
-                    + "protože pokračoval. Ber jeho zprávy dohromady a odpověz na to, co teď chce.");
+            notes.add(told("Na předchozí zprávu uživatele („" + Redactor.preview(turn.userText, 120) + "“) jsi nestihla nic říct, "
+                    + "protože pokračoval. Ber jeho zprávy dohromady a odpověz na to, co teď chce.",
+                    "You had no time to answer the previous message (\"" + Redactor.preview(turn.userText, 120) + "\"). Take both messages together."));
         } else {
-            notes.add("Uživatel tě přerušil, když jsi říkala: „" + lastSentence(heard) + "“. Zbytek té odpovědi nezazněl. "
-                    + "Nezdrav, nezačínej znovu, neopakuj co už zaznělo a reaguj na to, co říká teď.");
+            notes.add(told("Uživatel tě přerušil, když jsi říkala: „" + lastSentence(heard) + "“. Zbytek té odpovědi nezazněl. "
+                    + "Nezdrav, nezačínej znovu, neopakuj co už zaznělo a reaguj na to, co říká teď.",
+                    "The user interrupted you while you were saying: \"" + lastSentence(heard) + "\". Do not repeat it; react to what is said now."));
         }
     }
 
@@ -448,7 +480,8 @@ public final class ConversationEngine implements AutoCloseable {
                 notes.clear();
             }
             messages.add(ChatMessage.user(turn.userText));
-            boolean planned = runPlan(turn, tools, messages);
+            boolean desktop = persona != null && Utterances.asksForDesktop(turn.userText);
+            boolean planned = !strongModel && (desktop ? runDesktop(turn, tools, messages) : runPlan(turn, tools, messages));
 
             SentenceSegmenter segmenter = new SentenceSegmenter();
             // Thinking only where it decides whether a tool is used: the first round of a request for an action.
@@ -478,7 +511,7 @@ public final class ConversationEngine implements AutoCloseable {
                 // Held until the round ends: the first round of a task, and every round after a tool ran. If the round
                 // calls a tool, its text is chatter before the result ("Otevřu si stránku…", once even a wrong station
                 // name, 2026-11-27) and is not spoken; only the answer from the results is.
-                StringBuilder held = (round == 0 && promiseRetries == 0 && (thinkFirst || Utterances.asksForTool(turn.userText)))
+                StringBuilder held = (round == 0 && promiseRetries == 0 && !planned && (thinkFirst || desktop || Utterances.asksForTool(turn.userText)))
                         || round > 0 ? new StringBuilder() : null;
                 ChatResult result = provider.streamChat(request, delta -> {
                     if (delta.text().isEmpty() || turn.token.isCancelled()) return;
@@ -514,14 +547,14 @@ public final class ConversationEngine implements AutoCloseable {
                 // answers from the results in the next round. (qwen3.5:9b without thinking did this in 2 of 10 turns.)
                 // The user gave an address to read and the model did not open it even after the retry: the core does.
                 java.util.regex.Matcher url = java.util.regex.Pattern.compile("https?://\\S+").matcher(turn.userText);
-                if (calls.isEmpty() && !lastRound && promiseRetries > 0 && !turn.read && url.find() && !turn.token.isCancelled()) {
+                if (!strongModel && calls.isEmpty() && !lastRound && promiseRetries > 0 && !turn.read && url.find() && !turn.token.isCancelled()) {
                     String address = url.group().replaceAll("[.,!?)]+$", "");
                     calls = List.of(new ToolCallRequest("web_read", JSON.createObjectNode().put("url", address)));
                     trace.log("read.kept", "turnId", turn.id, "url", address);
                 }
                 // Same for music: "Najdi mi nějakou hudbu" must end with music playing, not with questions about genre.
                 // She says she is playing music ("Pustila jsem ti chillout.") without the tool: the core plays it, so it is true.
-                if (calls.isEmpty() && !lastRound && !turn.musicTried && !turn.token.isCancelled()
+                if (!strongModel && calls.isEmpty() && !lastRound && !turn.musicTried && !turn.token.isCancelled()
                         && tools.stream().anyMatch(t -> t.name().equals("music_play"))) {
                     String said = held != null ? held.toString() : parser.visibleText();
                     for (String sentence : SpeechChunker.sentences(said)) {
@@ -533,7 +566,7 @@ public final class ConversationEngine implements AutoCloseable {
                         }
                     }
                 }
-                if (calls.isEmpty() && !lastRound && promiseRetries > 0 && !turn.musicTried && Utterances.asksForMusic(turn.userText)
+                if (!strongModel && calls.isEmpty() && !lastRound && promiseRetries > 0 && !turn.musicTried && Utterances.asksForMusic(turn.userText)
                         && tools.stream().anyMatch(t -> t.name().equals("music_play")) && !turn.token.isCancelled()) {
                     String style = Utterances.musicStyle(turn.userText);
                     calls = List.of(new ToolCallRequest("music_play", JSON.createObjectNode().put("style", style)));
@@ -541,7 +574,7 @@ public final class ConversationEngine implements AutoCloseable {
                 }
                 // Not after a page was read or music started: live 2026-11-28 the extra search replaced the read answer
                 // (Olomouc → ZOO) and searched for her own sentence about the radio.
-                if (calls.isEmpty() && !lastRound && !tools.isEmpty() && turn.searches < 2 && !turn.read && !turn.musicTried
+                if (!strongModel && calls.isEmpty() && !lastRound && !tools.isEmpty() && turn.searches < 2 && !turn.read && !turn.musicTried
                         && !turn.token.isCancelled()
                         && (held == null || promiseRetries > 0 || turn.searched)) {
                     String said = held != null ? held.toString() : parser.visibleText();
@@ -557,19 +590,25 @@ public final class ConversationEngine implements AutoCloseable {
                 if (held != null && !turn.token.isCancelled()) {
                     // No tool call although the user plainly asked for one, or a promise of an action that did not happen.
                     if (calls.isEmpty() && !lastRound && promiseRetries == 0 && !planned && !turn.searched && !turn.musicTried
-                            && (Utterances.asksForTool(turn.userText) || PROMISE.matcher(held).find())) {
+                            && turn.tools.isEmpty() && (desktop || Utterances.asksForTool(turn.userText) || PROMISE.matcher(held).find())) {
                         // (the first time: the model is asked to call the tool itself; see search.kept above)
                         // "Dobrá, tvořím ti nákupní seznam!" and no tool call: not said; the model is asked to act.
                         promiseRetries++;
                         trace.log("promise.withheld", "turnId", turn.id, "text", held.toString());
                         LOG.info("turn=" + turn.id + " slib bez nástroje zadržen: " + Redactor.preview(held.toString(), 80));
                         messages.add(ChatMessage.assistant(held.toString()));
-                        messages.add(ChatMessage.user("(Pokyn aplikace, uživatel ho nevidí: nejdřív zavolej správný nástroj (web_search, music_play, "
-                                + "web_read nebo nástroj pro soubory) a odpověz až podle výsledku. O tomto pokynu nemluv a neomlouvej se. "
-                                + "Pokud žádný nástroj nepasuje, odpověz normálně.)"));
+                        messages.add(ChatMessage.user(told("(Pokyn aplikace, uživatel ho nevidí: nejdřív zavolej správný nástroj (web_search, music_play, "
+                                + "web_read, open_application, open_url, task_add nebo jiný) a odpověz až podle výsledku. O tomto pokynu nemluv a neomlouvej se. "
+                                + "Pokud žádný nástroj nepasuje, odpověz normálně.)", "(Note from the app, hidden from the user: first call the right tool, "
+                                + "then answer from its result. Do not mention this note. If no tool fits, answer normally.)")));
                         continue;
                     }
-                    if (calls.isEmpty()) emit(turn, held.toString(), segmenter, sink, speak);
+                    if (calls.isEmpty() && desktop && !strongModel && turn.tools.isEmpty()) {
+                        // The local 9B model said "úkol jsem ti přidala" without the tool (2026-12-25): never spoken.
+                        trace.log("claim.replaced", "turnId", turn.id, "text", held.toString());
+                        emit(turn, told("Tohle se mi teď nepovedlo udělat. Zkus mi to říct ještě jednou, trochu jinak.",
+                                "I couldn't do that just now. Try telling me once more, a little differently."), segmenter, sink, speak);
+                    } else if (calls.isEmpty()) emit(turn, held.toString(), segmenter, sink, speak);
                     else if (!held.toString().isBlank()) trace.log("pretool.text", "turnId", turn.id, "text", held.toString());
                 }
                 if (result.cancelled() || turn.token.isCancelled() || calls.isEmpty()) break;
@@ -637,9 +676,9 @@ public final class ConversationEngine implements AutoCloseable {
 
 
     // A tool call the model wrote as text ("[[web_search query="…"]]", "[[avatar_action: dance]]") instead of calling it.
-    static final Pattern MUSIC_PROMISE = Pattern.compile("(?iuU)\\b(pustila jsem|pouštím|pustím ti|pustím)\\b.{0,40}\\b(hudb\\w*|písn\\w*|písničk\\w*|skladb\\w*|rádi\\w*|stanic\\w*|playlist\\w*|chillout|jazz|lofi)");
+    static final Pattern MUSIC_PROMISE = Pattern.compile("(?iuU)\\b(pustila jsem|pouštím|pustím ti|pustím)\\b.{0,40}\\b(hudb\\w*|písn\\w*|písničk\\w*|skladb\\w*|rádi\\w*|stanic\\w*|playlist\\w*|chillout|jazz|lofi)|\\b(i'm playing|now playing|i put on|i'll play)\\b.{0,40}\\b(music|song|radio|station|chillout|jazz|lofi)");
     static final Pattern SEARCH_PROMISE = Pattern.compile("(?iuU)\\b(hledám|vyhledám|vyhledávám|podívám se|dohledám|zjistím|zjišťuju|zjišťuji|najdu"
-            + "|zkusím (?:vy|do)?hledat|zkusím najít|zkusím zjistit)\\b");
+            + "|zkusím (?:vy|do)?hledat|zkusím najít|zkusím zjistit|i'll (?:search|look (?:it|that) up)|let me (?:search|look (?:it|that) up)|searching for)\\b");
 
     /** What to search for: what she said she is looking for ("Hledám něco divného v přírodě."), else the user's words. */
     static String searchQuery(String said, String userText) {
@@ -655,7 +694,7 @@ public final class ConversationEngine implements AutoCloseable {
     }
 
     // "I am doing it" without a tool call: words that may not be said unless the tool really ran.
-    static final Pattern PROMISE = Pattern.compile("(?iu)\\b(tvořím|vytvořím|vytvářím|zapíšu|zapisuju|zapisuji|uložím|ukládám|hledám|"
+    static final Pattern PROMISE = Pattern.compile("(?iu)\\b(tvořím|vytvořím|vytvářím|zapíšu|zapisuju|zapisuji|uložím|ukládám|hledám|i'll (search|look|check|find|open|write|save|add)|let me (search|look|check|find)|"
             + "vyhledám|vyhledávám|podívám se|dívám se na to|zjistím|zjišťuju|zjišťuji|najdu|přečtu|otevřu|načtu|připravím ti soubor)\\b");
     static final Pattern PSEUDO_TOOL = Pattern.compile("\\[\\[\\s*(web_search|web_read|avatar_action)\\b[^\\]]*\\]\\]");
     private static final Pattern PSEUDO_ARG = Pattern.compile("(query|url|action)\\s*[=:]\\s*\"?([^\"\\]]+)\"?");
@@ -906,7 +945,7 @@ public final class ConversationEngine implements AutoCloseable {
     private boolean runPlan(Turn turn, List<ToolSpec> tools, List<ChatMessage> messages) {
         Set<String> names = new java.util.HashSet<>();
         for (ToolSpec t : tools) names.add(t.name());
-        AgentPlan.Plan plan = AgentPlan.forUtterance(turn.userText, names, java.util.concurrent.ThreadLocalRandom.current());
+        AgentPlan.Plan plan = AgentPlan.forUtterance(turn.userText, names, java.util.concurrent.ThreadLocalRandom.current(), english());
         if (plan == null || turn.token.isCancelled()) return false;
         trace.log("plan", "turnId", turn.id, "why", plan.why(), "calls", plan.calls().stream().map(c -> c.name() + " " + c.arguments()).toList());
         LOG.info("turn=" + turn.id + " plán jádra: " + plan.why());
@@ -922,7 +961,32 @@ public final class ConversationEngine implements AutoCloseable {
                 messages.add(ChatMessage.toolResult("web_read", runTool(turn, read)));
             }
         }
-        messages.add(ChatMessage.user("(Pokyn aplikace, uživatel ho nevidí: " + plan.hint() + " O tomto pokynu nemluv.)"));
+        messages.add(ChatMessage.user(told("(Pokyn aplikace, uživatel ho nevidí: " + plan.hint() + " O tomto pokynu nemluv.)",
+                "(Note from the app, hidden from the user: " + plan.hint(true) + " Do not mention this note.)")));
+        return true;
+    }
+
+    /**
+     * The local 9B model called no tool in 4 of 4 commands with the personality prompt, and the right one every time with
+     * a plain prompt (2026-12-25). So it first picks the tool without the personality; the reply then words the result.
+     */
+    private boolean runDesktop(Turn turn, List<ToolSpec> tools, List<ChatMessage> messages) throws AiProviderException {
+        ChatResult pick = provider.streamChat(new ChatRequest(model(), List.of(
+                ChatMessage.system(told("Jsi asistentka v počítači uživatele. Jeho požadavek splň zavoláním správného nástroje. Teď je "
+                        + now() + ". Přepis řeči může mít chyby, oprav zjevné překlepy.", "You are an assistant on the user's computer. Carry out the request by calling "
+                        + "the right tool. Now it is " + now() + ". The speech transcript may contain errors; fix obvious ones. Write tool texts in English.")),
+                ChatMessage.user(turn.userText)), tools, 0.2, config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false), d -> { }, turn.token);
+        trace.log("desktop.pick", "turnId", turn.id, "calls", pick.toolCalls().stream().map(c -> c.name() + " " + c.arguments()).toList());
+        if (pick.toolCalls().isEmpty() || turn.token.isCancelled()) return false;
+        messages.add(ChatMessage.assistantToolCalls("", pick.toolCalls()));
+        for (ToolCallRequest call : pick.toolCalls()) {
+            if (turn.token.isCancelled()) return true;
+            messages.add(ChatMessage.toolResult(call.name(), runTool(turn, call)));
+        }
+        messages.add(ChatMessage.user(told("(Pokyn aplikace, uživatel ho nevidí: nástroj už proběhl. Krátce ve své povaze řekni, jak to dopadlo, "
+                + "přesně podle výsledku. Když je výsledek seznam, všechny položky vyjmenuj. O tomto pokynu nemluv.)", "(Note from the app, hidden from the user: "
+                + "the tool has already run. Say briefly and in character how it went, exactly as in the result, in English. If the result is a list, name every item. "
+                + "Do not mention this note.)")));
         return true;
     }
 
@@ -967,7 +1031,8 @@ public final class ConversationEngine implements AutoCloseable {
                 "ms", ms));
         LOG.info("turn=" + turn.id + " tool=" + call.name() + " ok=" + ok + " ms=" + ms);
         // Results go back as data; a failure is stated explicitly so the model reports it truthfully.
-        return (ok ? "VÝSLEDEK (úspěch): " : "VÝSLEDEK (NEÚSPĚCH – akce se neprovedla): ") + content;
+        return (ok ? told("VÝSLEDEK (úspěch): ", "RESULT (success): ")
+                : told("VÝSLEDEK (NEÚSPĚCH – akce se neprovedla): ", "RESULT (FAILED, nothing was done): ")) + content;
     }
 
     private void finish(Turn turn) {
@@ -1033,9 +1098,25 @@ public final class ConversationEngine implements AutoCloseable {
 
     private String model() { return config.get(Keys.OLLAMA_MODEL); }
 
+    private boolean english() { return config.get(Keys.PERSONA_LANGUAGE).startsWith("en"); }
+
+    /** What the model is told, in the language it answers in: Czech instructions pulled its English replies into Czech. */
+    private String told(String czech, String english) { return english() ? english : czech; }
+
+    private String now() {
+        LocalDateTime t = LocalDateTime.now();
+        return english() ? t.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy, H:mm", Locale.ENGLISH)) : t.format(DATE);
+    }
+
     /** Template + body capabilities + the current situation and one-shot notes. Caller holds the lock. */
     private String systemPrompt(Turn turn, boolean toolsUsable) {
-        StringBuilder out = new StringBuilder(promptTemplate.replace("{AVATAR_CAPABILITIES}", avatar.promptText()));
+        StringBuilder out = new StringBuilder((persona != null ? persona : promptTemplate).replace("{AVATAR_CAPABILITIES}", avatar.promptText(english())));
+        if (english()) return out + "\n\nSITUATION\n- Now it is " + now() + ".\n- "
+                + (history.isEmpty() ? "The talk is just starting." : "The talk is under way, do not greet again.")
+                + (turn.source == TurnSource.VOICE ? "\n- The user is speaking; the transcript may contain errors, work out what was meant." : "")
+                + (toolsUsable ? "" : "\n- Tools are not available now; say so if one is needed.")
+                + java.util.stream.Stream.of(notes, avatar.takeNotes(), turn.bodyNotes).flatMap(List::stream).map(n -> "\n- " + n).collect(java.util.stream.Collectors.joining())
+                + "\n- Some notes and tool results are in Czech. You always answer in English.";
         // Everything that changes from turn to turn comes after the fixed template (the model server reuses the prefix).
         out.append("\n\nAktuální situace\n- Teď je ").append(LocalDateTime.now().format(DATE)).append('.');
         String body = avatar.stateText();
@@ -1059,7 +1140,10 @@ public final class ConversationEngine implements AutoCloseable {
      * turn: the first reply took 6.1 s to its first token with only the model loaded, 0.1-0.4 s once the prompt
      * was known. Runs on the conversation thread, stops at the first token.
      */
-    public void warmUp() {
+    public void warmUp() { warmUp(() -> { }); }
+
+    /** {@code after} runs once the model is loaded. */
+    public void warmUp(Runnable after) {
         worker.execute(() -> {
             long t0 = System.nanoTime();
             CancellationToken token = new CancellationToken();
@@ -1067,7 +1151,7 @@ public final class ConversationEngine implements AutoCloseable {
                 List<ToolSpec> tools = new ArrayList<>(broker.specs());
                 if (avatar.available()) tools.add(0, avatar.toolSpec());
                 if (!tools.isEmpty() && !provider.supportsTools(model())) tools = List.of();
-                String prefix = promptTemplate.replace("{AVATAR_CAPABILITIES}", avatar.promptText());
+                String prefix = (persona != null ? persona : promptTemplate).replace("{AVATAR_CAPABILITIES}", avatar.promptText(english()));
                 provider.streamChat(new ChatRequest(model(), List.of(ChatMessage.system(prefix), ChatMessage.user("Ahoj")), tools,
                         config.getDouble(Keys.AI_TEMPERATURE, 0, 2), config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false),
                         delta -> token.cancel(), token);
@@ -1075,6 +1159,7 @@ public final class ConversationEngine implements AutoCloseable {
             } catch (Exception e) {
                 LOG.warning("Předběžné načtení promptu selhalo: " + e.getMessage());
             }
+            after.run();
         });
     }
 

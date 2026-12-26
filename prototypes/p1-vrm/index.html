@@ -25,7 +25,36 @@
       <p id="status">Načítám model…</p>
     </header>
 
-    <section id="core-panel" hidden>
+    <section id="live-panel" class="live-keep" hidden>
+      <button id="live-call">Zavolat</button>
+      <p id="live-status" role="status">Připraveno.</p>
+      <meter id="live-level" max="0.3" aria-label="Hlasitost mikrofonu"></meter>
+      <p id="live-mic"></p>
+      <label>Postava <select id="live-character"></select></label>
+      <label>Osobnost <select id="live-persona"></select></label>
+      <p id="live-persona-note"></p>
+      <label>Mozek <select id="live-brain">
+        <option value="gemini">Gemini Live (okamžitý)</option>
+        <option value="cloud">Textový model (pomalejší)</option>
+      </select></label>
+      <label><span id="live-option-label">Model</span> <select id="live-option"></select></label>
+      <label id="live-voice-row" hidden>Hlas <select id="live-voice"></select></label>
+      <div id="live-log" aria-live="polite"></div>
+      <form id="live-chat">
+        <input id="live-text" aria-label="Napsat zprávu" placeholder="Nebo jí napiš…">
+        <button>Poslat</button>
+      </form>
+      <details>
+        <summary>Klíč a historie</summary>
+        <label><span id="live-key-label">Klíč</span> <input id="live-key" type="password" autocomplete="off"></label>
+        <div class="chips">
+          <button id="live-forget-key" type="button">Zapomenout klíč</button>
+          <button id="live-forget-log" type="button">Smazat rozhovor</button>
+        </div>
+      </details>
+    </section>
+
+    <section id="core-panel" class="live-keep" hidden>
       <h2>Rozhovor s jádrem (P5)</h2>
       <p id="core-status" data-kind="info">Připojuji k jádru…</p>
       <textarea id="core-text" rows="2" placeholder="Napiš AIŘE…"></textarea>
@@ -78,7 +107,7 @@
       <div class="chips" id="visemes"></div>
     </section>
 
-    <section>
+    <section class="live-keep">
       <h2>Kamera a postava</h2>
       <div class="chips">
         <button data-frame="face">Obličej</button>

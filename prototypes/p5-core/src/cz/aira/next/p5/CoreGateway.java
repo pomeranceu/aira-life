@@ -77,6 +77,19 @@ public final class CoreGateway extends WebSocketServer {
     private SpeechTrace trace;
     private final ConversationStore store;
     private final ConversationEngine engine;
+    private final ToolBroker broker;
+    private final DesktopTools.Lines memoryNotes;
+    /**
+     * -Daira.p5.brain=window: the window chooses the brain. Either it talks to Gemini Live itself and the core only runs
+     * tools, or it sends brain.set and the core talks to NVIDIA / the local model ({@link OpenAiProvider}).
+     */
+    private final boolean windowBrain = "window".equals(System.getProperty("aira.p5.brain"));
+    private final OpenAiProvider openAi;
+    private final java.util.concurrent.ExecutorService toolCalls = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "aira-tool-call");
+        t.setDaemon(true);
+        return t;
+    });
     private final SpeechOutputController speech;
     private final VoiceSessionController voice;
     private final Map<String, CompletableFuture<Boolean>> approvals = new ConcurrentHashMap<>();
@@ -87,6 +100,12 @@ public final class CoreGateway extends WebSocketServer {
     });
     private final UiPcmLine.Counter played = new UiPcmLine.Counter();
     private volatile AudioInputService.FrameListener micListener;
+    /** Only in the call window; elsewhere every utterance is for her. */
+    private final Attention attention = new Attention(() -> System.nanoTime() / 1_000_000,
+            awake -> sendJson(Map.of("type", "attention", "awake", awake)));
+    /** Gemini Live is asleep in the window: the core only waits for her name and does not answer. */
+    private volatile boolean wakeOnly;
+    private volatile long sttMs;
 
     CoreGateway(int port, String token, Path home) throws Exception {
         super(new InetSocketAddress("127.0.0.1", port));
@@ -115,12 +134,16 @@ public final class CoreGateway extends WebSocketServer {
         ApprovalService approvalService = new ApprovalService();
         approvalService.setHandler(this::askApproval);
         boolean toolsOn = Boolean.parseBoolean(System.getProperty("aira.p5.tools", "true"));
-        ToolBroker broker = new ToolBroker(approvalService, memory.audit(), () -> toolsOn);
+        broker = new ToolBroker(approvalService, memory.audit(), () -> toolsOn);
+        memoryNotes = new DesktopTools.Lines(home.resolve("pamet.txt"));
         registerTools(broker, paths);
+        if (windowBrain) registerDesktopTools(home, paths);
         OllamaProvider ollama = new OllamaProvider(() -> new OllamaProvider.Settings(config.get(Keys.OLLAMA_BASE_URL),
                 Duration.ofSeconds(config.getInt(Keys.AI_CONNECT_TIMEOUT_S, 1, 60)),
                 Duration.ofSeconds(config.getInt(Keys.AI_REQUEST_TIMEOUT_S, 5, 3600)),
                 Duration.ofSeconds(config.getInt(Keys.AI_STALL_TIMEOUT_S, 5, 3600))));
+        openAi = new OpenAiProvider(System.getProperty("aira.p5.brainUrl", "https://integrate.api.nvidia.com/v1"),
+                System.getProperty("aira.p5.geminiUrl", "https://generativelanguage.googleapis.com/v1beta/openai"), ollama);
         ConversationStore opened = null;
         try {
             opened = new ConversationStore(home.resolve("conversations.db"));
@@ -128,7 +151,7 @@ public final class CoreGateway extends WebSocketServer {
             LOG.warning("Historie konverzací se neotevřela, běžím bez ní: " + e.getMessage());
         }
         store = opened;
-        engine = new ConversationEngine(config, bus, cues.provider(new ScriptOrModelProvider(ollama)), broker, avatar, store,
+        engine = new ConversationEngine(config, bus, cues.provider(new ScriptOrModelProvider(windowBrain ? openAi : ollama)), broker, avatar, store,
                 Path.of(System.getProperty("aira.p5.prompt", "prompts/aira-system.cs.txt")), this::sendJson, trace);
 
         // TTS exactly as AIRA wires it; each engine tagged so the window knows whose voice (lip-sync profile).
@@ -144,10 +167,11 @@ public final class CoreGateway extends WebSocketServer {
         // the failure is reported (window + log). -Daira.p5.windowsVoice=true restores the fallback.
         var sapi = new WindowsSapiTtsProvider(() -> new WindowsSapiTtsProvider.Settings(
                 config.get(Keys.TTS_WINDOWS_VOICE), config.get(Keys.PERSONA_LANGUAGE), config.getInt(Keys.TTS_WINDOWS_RATE, -10, 10)));
-        var windows = AnnouncingTts.tagged(Boolean.getBoolean("aira.p5.windowsVoice") ? sapi : noWindowsVoice(sapi), "sapi");
+        // English (the local model): Pocket too, and unlike Czech the Windows voice may stand in for it.
+        var windows = AnnouncingTts.tagged(Boolean.getBoolean("aira.p5.windowsVoice") ? sapi : noWindowsVoice(sapi, this::english), "sapi");
         var router = new RoutingTtsProvider(() -> new RoutingTtsProvider.Settings(
                 RoutingTtsProvider.parseMode(config.get(Keys.TTS_PROVIDER)), config.get(Keys.PERSONA_LANGUAGE),
-                RoutingTtsProvider.neuralLanguages(neuralEngine)), neural, qwen, windows);
+                neuralEngine.equals("pocket") ? java.util.Set.of("cs", "en") : RoutingTtsProvider.neuralLanguages(neuralEngine)), neural, qwen, windows);
         // Czech replies go to the Czech voice (router: persona language); that voice gets numbers as words etc.
         java.util.function.UnaryOperator<String> voiceText = text ->
                 config.get(Keys.PERSONA_LANGUAGE).toLowerCase().startsWith("cs") ? TtsText.forCzechVoice(text) : text;
@@ -172,9 +196,17 @@ public final class CoreGateway extends WebSocketServer {
             @Override public void stop() { micListener = null; }
             @Override public String activeDevice() { return "okno postavy (WebAudio, potlačení ozvěny)"; }
         }, speakingGate(new EnergyVad(() -> config.getDouble(Keys.VAD_SENSITIVITY, 0, 1))), stt, speech,
-                engine::onTranscript, engine::interrupt);
+                this::onTranscript, engine::interrupt);
         forwardEvents();
-        engine.warmUp();
+        if (windowBrain) {
+            var clock = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "aira-attention");
+                t.setDaemon(true);
+                return t;
+            });
+            clock.scheduleWithFixedDelay(() -> attention.tick(speech.isSpeaking()), 1, 1, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        if (!windowBrain) engine.warmUp();
     }
 
     private final java.util.concurrent.ExecutorService verifyWorker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -201,7 +233,7 @@ public final class CoreGateway extends WebSocketServer {
                 javax.sound.sampled.AudioSystem.write(new javax.sound.sampled.AudioInputStream(new java.io.ByteArrayInputStream(padded),
                         format, padded.length / 2), javax.sound.sampled.AudioFileFormat.Type.WAVE, wav);
                 var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(config.get(Keys.STT_BASE_URL).replaceAll("/+$", "")
-                        + "/v1/transcribe?language=cs")).header("Content-Type", "audio/wav")
+                        + "/v1/transcribe?language=" + config.get(Keys.PERSONA_LANGUAGE))).header("Content-Type", "audio/wav")
                         .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(wav.toByteArray())).build();
                 String heard = JSON.readTree(http.send(req, java.net.http.HttpResponse.BodyHandlers.ofString()).body()).path("text").asText("");
                 java.util.List<String> missing = SpeechTrace.missing(voiceText, heard);
@@ -214,14 +246,17 @@ public final class CoreGateway extends WebSocketServer {
     }
 
     /** Stands in for the Windows voice: never speaks, so the neural voice's own error is what gets reported. */
-    static cz.aira.voice.tts.TtsProvider noWindowsVoice(cz.aira.voice.tts.TtsProvider sapi) {
+    static cz.aira.voice.tts.TtsProvider noWindowsVoice(cz.aira.voice.tts.TtsProvider sapi) { return noWindowsVoice(sapi, () -> false); }
+
+    static cz.aira.voice.tts.TtsProvider noWindowsVoice(cz.aira.voice.tts.TtsProvider sapi, java.util.function.BooleanSupplier allowed) {
         return new cz.aira.voice.tts.TtsProvider() {
-            @Override public String id() { return "windows-off"; }
-            @Override public TtsHealth health() { return new TtsHealth(false, "hlas Windows je v AIRA Next vypnutý", 0); }
+            @Override public String id() { return allowed.getAsBoolean() ? sapi.id() : "windows-off"; }
+            @Override public TtsHealth health() { return allowed.getAsBoolean() ? sapi.health() : new TtsHealth(false, "hlas Windows je v AIRA Next vypnutý", 0); }
             @Override public java.util.List<String> listVoices() { return java.util.List.of(); }
             @Override public boolean streamsAudio() { return false; }
             @Override public TtsResult synthesize(String text, PcmSink sink, cz.aira.core.cancellation.CancellationToken token)
                     throws TtsException {
+                if (allowed.getAsBoolean()) return sapi.synthesize(text, sink, token);
                 throw new TtsException("hlas Windows je vypnutý", false, null);
             }
         };
@@ -259,6 +294,23 @@ public final class CoreGateway extends WebSocketServer {
         LOG.info("Nástroje: web_search, web_read, music_play, music_stop, youtube_open, soubory v " + allowed.get());
     }
 
+    private void registerDesktopTools(Path home, AiraPaths paths) throws java.io.IOException {
+        broker.register(new DesktopTools.OpenApp());
+        broker.register(DesktopTools.openUrl());
+        Files.createDirectories(paths.workspace());
+        broker.register(new DesktopTools.ShowDraft(paths.workspace()));
+        DesktopTools.tasks(new DesktopTools.Lines(home.resolve("ukoly.txt"))).forEach(broker::register);
+        broker.register(DesktopTools.remember(memoryNotes));
+        broker.register(new DesktopTools.ObsScene(Path.of(System.getenv("APPDATA"), "obs-studio", "plugin_config", "obs-websocket", "config.json")));
+    }
+
+    /** Runs a tool the window's model asked for, through the same broker (checks, approval, audit). */
+    private void toolCall(JsonNode m) {
+        var result = broker.execute(new cz.aira.ai.api.AiTypes.ToolCallRequest(m.path("name").asText(), m.path("args")),
+                new cz.aira.core.cancellation.CancellationToken());
+        sendJson(Map.of("type", "tool.result", "id", m.path("id").asText(), "ok", result.success(), "content", result.content()));
+    }
+
     /** MEDIUM/HIGH tool call: the window shows the exact action and the user confirms or refuses it. */
     private CompletableFuture<Boolean> askApproval(ApprovalService.ApprovalRequest request) {
         CompletableFuture<Boolean> answer = new CompletableFuture<>();
@@ -289,6 +341,77 @@ public final class CoreGateway extends WebSocketServer {
         };
     }
 
+    /** Talk that is not for her is dropped here: not shown, not written to the trace, not sent to any model. */
+    private void onTranscript(String text) {
+        if (wakeOnly) {
+            if (Attention.named(text)) sendJson(Map.of("type", "wake", "text", text));
+            return;
+        }
+        if (windowBrain && !attention.accepts(text)) return;
+        trace.log("transcript", "text", text, "sttMs", sttMs);
+        sendJson(Map.of("type", "transcript", "text", text, "sttMs", sttMs));
+        engine.onTranscript(text);
+    }
+
+    private boolean english() { return config.get(Keys.PERSONA_LANGUAGE).startsWith("en"); }
+
+    private volatile String wantedVoice = "";
+
+    /** The voice chosen in the window, a name known to the Pocket server. */
+    private void setVoice(String voice, String lang, boolean sample) {
+        wantedVoice = voice;
+        try {
+            var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(config.get(Keys.TTS_NEURAL_BASE_URL).replaceAll("/+$", "") + "/v1/audio/voices/prepare"))
+                    .timeout(Duration.ofSeconds(90)).POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                            JSON.createObjectNode().put("voice", voice).put("language", lang).toString())).build();
+            var res = java.net.http.HttpClient.newHttpClient().send(req, java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() != 200) throw new java.io.IOException(res.body());
+        } catch (Exception e) {
+            LOG.warning("Hlas " + voice + " se nepodařilo připravit: " + e.getMessage());
+            sendJson(Map.of("type", "voice.error", "voice", voice));
+            return;
+        }
+        if (!voice.equals(wantedVoice)) return; // another one was chosen meanwhile
+        config.set(Keys.TTS_NEURAL_VOICE, voice);
+        sendJson(Map.of("type", "voice.ready", "voice", voice));
+        if (!sample || !engine.idle() || speech.isSpeaking()) return;
+        speakLanguage(lang);
+        speech.speak("voice-sample", english() ? "Hi, this is how I sound now. Do you like it?" : "Ahoj, takhle teď zním, líbí se ti to?");
+        speech.endTurn("voice-sample");
+    }
+
+    private void listVoices() {
+        try {
+            var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(config.get(Keys.TTS_NEURAL_BASE_URL).replaceAll("/+$", "") + "/v1/audio/voices"))
+                    .timeout(Duration.ofSeconds(5)).build();
+            sendJson(Map.of("type", "voices", "voices", JSON.readTree(
+                    java.net.http.HttpClient.newHttpClient().send(req, java.net.http.HttpResponse.BodyHandlers.ofString()).body()).path("voices")));
+        } catch (Exception e) {
+            LOG.warning("Seznam hlasů nejde načíst: " + e.getMessage());
+        }
+    }
+
+    /** The chat model pushed Whisper out of the graphics memory: bring it back before the user speaks. */
+    private void warmStt() {
+        Thread.ofVirtual().start(() -> {
+            try {
+                var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(config.get(Keys.STT_BASE_URL).replaceAll("/+$", "") + "/v1/warm"))
+                        .timeout(Duration.ofSeconds(60)).POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build();
+                LOG.info("Přepis řeči zahřátý: " + java.net.http.HttpClient.newHttpClient().send(req, java.net.http.HttpResponse.BodyHandlers.ofString()).body());
+            } catch (Exception e) {
+                LOG.info("Přepis řeči se nepodařilo zahřát: " + e.getMessage());
+            }
+        });
+    }
+
+    /** Listening, replies and voice in one language: Czech, or English for the local model. */
+    private void speakLanguage(String lang) {
+        config.set(Keys.STT_LANGUAGE, lang);
+        config.set(Keys.PERSONA_LANGUAGE, lang);
+    }
+
+    private boolean ignoring() { return windowBrain && !attention.awake(); }
+
     /** Core events -> protocol messages for the character window (architecture 4.3). */
     private void forwardEvents() {
         bus.subscribe(AiraEvent.TurnStarted.class, e -> {
@@ -306,20 +429,21 @@ public final class CoreGateway extends WebSocketServer {
         bus.subscribe(AiraEvent.SpeechFinished.class, e -> sendJson(Map.of("type", "turn.state", "state", "idle",
                 "turnId", e.turnId(), "interrupted", e.interrupted())));
         bus.subscribe(AiraEvent.ListeningChanged.class, e -> {
+            if (e.listening()) attention.userStarts();
             engine.onListening(e.listening());
-            sendJson(Map.of("type", "turn.state", "state", e.listening() ? "user_speaking" : "transcribing"));
+            if (!ignoring()) sendJson(Map.of("type", "turn.state", "state", e.listening() ? "user_speaking" : "transcribing"));
         });
-        bus.subscribe(AiraEvent.TranscriptReady.class, e -> {
-            trace.log("transcript", "text", e.text(), "sttMs", e.sttMillis());
-            sendJson(Map.of("type", "transcript", "text", e.text(), "sttMs", e.sttMillis()));
-        });
+        bus.subscribe(AiraEvent.TranscriptReady.class, e -> sttMs = e.sttMillis());
         bus.subscribe(AiraEvent.BargeIn.class, e -> sendJson(Map.of("type", "barge", "stopMs", e.stopMillis())));
         bus.subscribe(AiraEvent.MicrophoneStateChanged.class, e -> sendJson(Map.of("type", "mic.state", "open", e.capturing())));
         bus.subscribe(AiraEvent.SpeechMetrics.class, e -> sendJson(Map.of("type", "metrics", "firstAudioMs", e.firstAudioMillis(),
                 "ttsFirstByteMs", e.ttsFirstByteMillis())));
         bus.subscribe(AiraEvent.TurnMetrics.class, e -> sendJson(Map.of("type", "metrics", "firstTokenMs", e.firstTokenMillis(),
                 "totalMs", e.totalMillis())));
-        bus.subscribe(AiraEvent.VoiceError.class, e -> sendJson(Map.of("type", "error", "message", e.userMessage())));
+        bus.subscribe(AiraEvent.VoiceError.class, e -> {
+            trace.log("voice.error", "message", e.userMessage());
+            if (!ignoring() || !e.userMessage().startsWith("Nerozuměla")) sendJson(Map.of("type", "error", "message", e.userMessage()));
+        });
         bus.subscribe(AiraEvent.SpeechFailed.class, e -> sendJson(Map.of("type", "error", "message", e.userMessage())));
     }
 
@@ -344,6 +468,12 @@ public final class CoreGateway extends WebSocketServer {
         try {
             JsonNode m = JSON.readTree(text);
             switch (m.path("type").asText()) {
+                case "attention.claps" -> {
+                    if (!windowBrain || attention.awake()) return;
+                    attention.wake();
+                    engine.submit(english() ? "(The user clapped three times to call you. Answer with one short sentence.)"
+                            : "(Uživatel třikrát tleskl, tím tě volá. Ozvi se mu jednou krátkou větou.)", TurnSource.TEXT);
+                }
                 case "chat.send" -> engine.submit(m.path("text").asText(""), TurnSource.TEXT);
                 case "chat.new" -> engine.newConversation();
                 case "turn.stop" -> engine.interrupt();
@@ -355,9 +485,30 @@ public final class CoreGateway extends WebSocketServer {
                 case "avatar.capabilities" -> {
                     avatar.capabilities(m);
                     music.windowOpen(true);
-                    engine.warmUp(); // the body is part of the fixed prompt: let the model process it now
+                    if (!windowBrain) engine.warmUp(); // the body is part of the fixed prompt: let the model process it now
                     LOG.info("Tělo: " + avatar.promptText().replace('\n', ' '));
                 }
+                case "brain.pick" -> {
+                    openAi.setKey(m.path("key").asText(""));
+                    var models = new java.util.ArrayList<String>();
+                    m.path("models").forEach(x -> models.add(x.asText()));
+                    toolCalls.execute(() -> {
+                        var pick = openAi.pick(models, broker.specs());
+                        trace.log("brain.pick", "model", String.valueOf(pick.model()), "ms", pick.millis(), "refused", pick.refused(), "answers", pick.answers());
+                        sendJson(Map.of("type", "brain.picked", "model", pick.model() == null ? "" : pick.model(), "refused", pick.refused()));
+                    });
+                }
+                case "brain.set" -> {
+                    openAi.setKey(m.path("key").asText(""));
+                    config.set(Keys.OLLAMA_MODEL, m.path("model").asText());
+                    speakLanguage("en".equals(m.path("lang").asText()) ? "en" : "cs");
+                    engine.setPersona(m.path("prompt").asText(), !m.path("model").asText().equals(OpenAiProvider.LOCAL));
+                    if (m.path("model").asText().equals(OpenAiProvider.LOCAL)) engine.warmUp(this::warmStt); // loading took 10 s in the first reply
+                }
+                case "voices.list" -> toolCalls.execute(this::listVoices);
+                case "voice.set" -> toolCalls.execute(() -> setVoice(m.path("voice").asText(), "en".equals(m.path("lang").asText()) ? "en" : "cs", m.path("sample").asBoolean()));
+                case "tools.list" -> sendJson(Map.of("type", "tools.specs", "tools", broker.specs(), "memory", memoryNotes.all()));
+                case "tool.call" -> toolCalls.execute(() -> toolCall(m));
                 case "avatar.result" -> avatar.result(m);
                 case "music.state" -> music.state(m);
                 case "avatar.state" -> avatar.state(m);
@@ -368,10 +519,17 @@ public final class CoreGateway extends WebSocketServer {
                 }
                 case "history.list", "history.search", "history.export", "history.messages" -> history(m);
                 case "mic.start" -> {
+                    wakeOnly = "wake".equals(m.path("mode").asText());
+                    if (wakeOnly) speakLanguage("cs"); // Gemini Live
+                    if (windowBrain && !wakeOnly) attention.wake(); // the call button is an address too
                     config.set(Keys.VOICE_MODE, "hands_free");
                     voice.startHandsFree();
                 }
-                case "mic.stop" -> voice.stopMicrophone();
+                case "mic.stop" -> {
+                    voice.stopMicrophone();
+                    attention.sleep();
+                }
+                case "live.latency" -> trace.log("live.latency", "ms", m.path("ms").asLong(), "model", m.path("model").asText());
                 case "ptt.down" -> voice.pushToTalkPressed();
                 case "ptt.up" -> voice.pushToTalkReleased();
                 default -> LOG.fine("Neznámá zpráva: " + m.path("type").asText());

@@ -7,6 +7,7 @@ assets/**/*.bin
 *.vrm
 *.vrma
 *.fbx
+*.bvh
 
 # Downloaded libraries (pinned and verified by tools/fetch_vendor.ps1)
 prototypes/*/vendor/

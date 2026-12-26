@@ -150,6 +150,11 @@ export class Director {
     this.enterBase(this.state, fadeOut);
   }
 
+  /** Ends a running full-body one-shot (dance) now, back to the base of the current state. */
+  stopOneShot() {
+    if (this.oneShot) this.onFinished(this.oneShot.action);
+  }
+
   /** Advances the weight fades; call before mixer.update. */
   updateWeights(dt) {
     for (const [action, f] of this.fades) {

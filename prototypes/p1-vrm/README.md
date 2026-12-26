@@ -7,6 +7,7 @@ Výsledky: `docs/P1_REPORT.md`.
 
 `D:\AI\AIRA-Next-data` (nebo proměnná `AIRA_NEXT_DATA`):
 - `models/esper-zero/esper-zero.vrm` – výstup převodníku (osobní použití, neredistribuovat)
+- `animations/bvh/dance_*.bvh` – další tance z Mixamo převedené XR Animatorem (kopie z `D:\AI\_research\open-vrm-companion\assets\animations`; osobní použití, neredistribuovat)
 - `animations/mixamo/*.fbx` + `index.json` – kopie animací z `AIRA-Desktop-v0.8.3/assets/animations/fbx`
 
 ## Spuštění
@@ -70,7 +71,8 @@ D:\AI\voice-envs\xtts\Scripts\python.exe test_converted_vrm.py
 | `tools/contact_sheet.py` | skládá snímky z testů do přehledů |
 | `tools/make_speech_demo.py` | ukázkové věty hlasem AIRY (Pocket TTS) do `AIRA-Next-data/speech` |
 | `tools/analyze_tie.py` | kosti kravaty a přední plocha hrudníku |
-| `serve.py` | statický server jen na 127.0.0.1; `POST /p1-log/…` ukládá výsledky testů |
+| `characters.json`, `src/avatar.js` | další postavy k výběru v okně hovoru (zdroj, velikost, otisk, licence) a převod pohybů AIRY na cizí tělo; vlastní VRM stačí dát do `<data>/models/<jméno>/<jméno>.vrm` |
+| `serve.py` | statický server jen na 127.0.0.1; `/models/index.json` = seznam postav, `POST /models/<id>/download` stáhne postavu z `characters.json`; `POST /p1-log/…` ukládá výsledky testů |
 
 Živý test (příklad):
 

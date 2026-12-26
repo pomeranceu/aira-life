@@ -24,12 +24,16 @@ const BODY_ACTIONS = {
   dance_rumba: { entry: 'dance-rumba', description: 'tanec rumba' },
   dance_snake: { entry: 'dance-snake', description: 'hadí tanec' },
   dance_uprock: { entry: 'dance-uprock', description: 'hip-hopový tanec uprock' },
+  dance_samba: { entry: 'dance-samba', description: 'samba' },
+  dance_anime: { entry: 'dance-anime', description: 'anime tanec' },
+  dance_silly: { entry: 'dance-silly', description: 'bláznivý tanec' },
+  dance_soul: { entry: 'dance-soul', description: 'soulový tanec s otočkou' },
   stretch: { tag: 'action:stretch', description: 'protáhne se' },
   bow: { entry: 'thanks-bow', description: 'ukloní se' },
   greet_bow: { entry: 'greeting-wave-bow', description: 'zamává a ukloní se na pozdrav' },
   celebrate: { tag: 'action:celebrate', description: 'zajásá s rukama nahoře' },
   sit_down: { posture: 'sitting', description: 'sedne si a zůstane sedět' },
-  stand_up: { posture: null, description: 'vstane, vrátí se do běžného postoje' },
+  stand_up: { posture: null, description: 'vstane nebo přestane tančit, vrátí se do běžného postoje' },
   relax: { posture: 'relaxed', description: 'uvolněný postoj s rukou v bok' },
 };
 const ACTION_FALLBACK_MS = 1200; // an action waits for the next heard sentence at most this long
@@ -57,6 +61,7 @@ export class CoreLink {
     this.sources = [];
     this.timers = new Set();
     this.timeline = []; // [graphTime, energy] of scheduled audio, for the RMS fallback and measurements
+    this.scheduleAhead = SCHEDULE_AHEAD;
     this.nextTime = 0;
     this.scheduledBytes = 0;
     this.byteMarks = []; // [heardEndTime, cumulativeBytes]
@@ -237,7 +242,8 @@ export class CoreLink {
   /** avatar.command from the core: answer at once (started? how long?), run with the next heard sentence. */
   onAvatarCommand(m) {
     const answer = (ok, durationS, message = '') => {
-      this.send({ type: 'avatar.result', id: m.id, ok, durationS: +durationS.toFixed(1), message });
+      if (m.reply) m.reply({ ok, durationS: +durationS.toFixed(1), message }); // asked by the window's own model (gemini.js)
+      else this.send({ type: 'avatar.result', id: m.id, ok, durationS: +durationS.toFixed(1), message });
       this.mark('avatar.command', { action: m.action, ok, durationS: +durationS.toFixed(1), message });
     };
     const spec = BODY_ACTIONS[m.action];
@@ -246,6 +252,10 @@ export class CoreLink {
     let duration;
     let verify; // checks right after starting that the animation system really plays it
     if ('posture' in spec) {
+      if (spec.posture === null && this.bodyBusy) {
+        this.stopBody();
+        return answer(true, 0, 'pohyb jsi ukončila');
+      }
       if (spec.posture === (this.posture ?? null) && (spec.posture || this.director.state !== 'sitting')) {
         return answer(true, 0, spec.posture === 'sitting' ? 'už sedíš' : 'už v té pozici jsi');
       }
@@ -391,6 +401,8 @@ export class CoreLink {
 
   setPosture(posture) {
     this.posture = posture;
+    clearTimeout(this.bodyTimer); // a dance cut by "sit down" must not stand her up when it would have ended
+    this.deferredState = null;
     this.bodyUntil = 0;
     this.director.setState(posture ?? 'idle');
     this.mark('posture', { posture });
@@ -436,6 +448,7 @@ export class CoreLink {
     clearTimeout(this.bodyTimer);
     if (this.bodyBusy) {
       this.bodyUntil = 0;
+      this.director.stopOneShot(); // setState alone does nothing when the state already is idle
       this.director.setState(this.posture ?? 'idle');
       this.mark('avatar.stop');
       this.runningAction = null;
@@ -443,6 +456,7 @@ export class CoreLink {
     }
   }
   onJson(m) {
+    this.onTalk?.(m);
     switch (m.type) {
       case 'hello': this.mark('hello'); break;
       case 'turn.state': this.onTurnState(m); break;
@@ -468,6 +482,8 @@ export class CoreLink {
         break;
       case 'tool.activity': this.mark('tool', { tool: m.tool, phase: m.phase, ms: m.ms }); this.onActivity?.(m); break;
       case 'history.result': this.onHistory?.(m); break;
+      case 'tools.specs':
+      case 'tool.result': this.onTool?.(m); break;
       case 'barge': this.mark('barge', { stopMs: m.stopMs }); break;
       case 'transcript': this.mark('transcript', { text: m.text, sttMs: m.sttMs }); break;
       case 'metrics': this.mark('metrics', m); break;
@@ -551,7 +567,7 @@ export class CoreLink {
     const src = ctx.createBufferSource();
     src.buffer = audio;
     this.speech.connect(src, s.lips);
-    const when = Math.max(this.nextTime, ctx.currentTime + SCHEDULE_AHEAD);
+    const when = this.nextTime > ctx.currentTime ? this.nextTime : ctx.currentTime + this.scheduleAhead;
     if (!s.started) {
       // Diagnostics: how early the sentence's audio arrived relative to the end of what was queued.
       this.mark('pcm.first', { seq: s.seq, aheadMs: Math.round((this.nextTime - ctx.currentTime) * 1000), chunkMs: Math.round(pcm.length / s.rate * 1000) });
@@ -596,9 +612,10 @@ export class CoreLink {
     const duration = s.bytes ? s.bytes / 2 / s.rate : Math.max(1, s.text.length / CHARS_PER_SECOND);
     // Explicit directives from the reply at their position in the sentence; emotions via react().
     const cues = [];
+    if (this.mood && !s.cues.some((c) => c.kind === 'emotion')) this.director.react(...this.mood); // her personality's usual face
     for (const c of s.cues) {
       if (c.kind === 'emotion') {
-        const id = setTimeout(() => { this.timers.delete(id); this.director.react(c.value, 0.8); this.mark('emotion', { value: c.value, seq: s.seq }); },
+        const id = setTimeout(() => { this.timers.delete(id); this.director.react(c.value, c.strength ?? 0.8); this.mark('emotion', { value: c.value, seq: s.seq }); },
           c.at * duration * 1000);
         this.timers.add(id);
       } else if (ACTION_TAG[c.value]) {
@@ -724,6 +741,7 @@ export class CoreLink {
       await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
       this.micNode = new AudioWorkletNode(ctx, 'mic-16k');
       this.micNode.port.onmessage = (e) => {
+        this.onMicFrame?.(e.data);
         if (this.ws?.readyState !== 1) return;
         const frame = new Uint8Array(641);
         frame[0] = 2;
@@ -740,13 +758,16 @@ export class CoreLink {
       this.micSource = ctx.createMediaStreamSource(stream);
     }
     this.micSource.connect(this.micNode);
-    this.send({ type: mode === 'ptt' ? 'ptt.down' : 'mic.start' });
+    this.micStream = source ? null : this.micSource.mediaStream;
+    this.send(mode === 'ptt' ? { type: 'ptt.down' } : { type: 'mic.start', mode });
     this.mark('mic.start', { test: Boolean(source) });
   }
 
   stopMic() {
     this.micSource?.disconnect();
     this.micSource = null;
+    this.micStream?.getTracks().forEach((t) => t.stop());
+    this.micStream = null;
     this.send({ type: 'mic.stop' });
   }
 }

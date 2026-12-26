@@ -12,11 +12,11 @@ public final class Utterances {
 
     // Whole utterance (after removing the name, politeness and punctuation) must be one of these.
     private static final Set<String> STOP = Set.of(
-            "stop", "stuj", "stop stop", "prestan", "prestan mluvit", "prestan uz", "prestan uz mluvit", "uz prestan",
+            "stop", "stuj", "stop stop", "prestan", "prestan tancit", "prestan tancovat", "uz netancuj", "stop dancing", "prestan mluvit", "prestan uz", "prestan uz mluvit", "uz prestan",
             "ticho", "bud ticho", "bud zticha", "zticha", "zmlkni", "mlc", "dost", "uz dost", "to staci", "staci",
             "dobre staci", "uz staci", "pockej", "pockej chvili", "moment", "pauza", "nemluv", "dost uz", "konec",
-            "quiet", "stop talking", "shut up", "enough", "be quiet");
-    private static final Set<String> FILLER = Set.of("aira", "airo", "airu", "prosim", "uz", "hele", "no", "tak", "jo", "please");
+            "quiet", "stop talking", "shut up", "enough", "be quiet", "stop it", "that s enough", "hold on", "wait", "never mind");
+    private static final Set<String> FILLER = Set.of("aira", "airo", "airu", "prosim", "uz", "hele", "no", "tak", "jo", "please", "ok", "okay", "hey");
 
     /** True for a short command that only means "be quiet now" (no new question). */
     public static boolean isStopCommand(String text) {
@@ -30,7 +30,7 @@ public final class Utterances {
 
     private static final Set<String> OPEN_ENDINGS = Set.of("a", "ale", "ani", "nebo", "že", "protože", "když", "aby", "který",
             "která", "které", "jestli", "takže", "pokud", "než", "s", "se", "v", "ve", "na", "do", "pro", "o", "k", "ke", "z",
-            "ze", "u", "po", "za", "od", "jako", "prostě", "vlastně", "bych", "and", "the", "of", "but", "because");
+            "ze", "u", "po", "za", "od", "jako", "prostě", "vlastně", "bych", "and", "the", "of", "but", "because", "or", "with", "if", "my", "an", "for");
 
     /**
      * True when a voice transcript ends like an unfinished thought (the user only paused): a trailing comma or
@@ -75,24 +75,26 @@ public final class Utterances {
             // "Zkus toho haďáka." (live 2026-11-19: three of these were not recognised and nothing danced)
             "dance", java.util.regex.Pattern.compile("\\b(zatanc\\w*|tancuj\\w*|zacni (s )?tan\\w*|pojd(me)? si (za)?tanc\\w*|rozje[dt]\\w* (\\w+ )?tan\\w*"
                     + "|predved\\w* (\\w+ )?tan\\w*|(muzes|mohla bys|zkus|chci videt|ukaz)( mi| si| se| nejak\\w*| ten| toho| ty)* (za)?tan\\w*"
-                    + "|(zkus|udelej|predved|ukaz|dej|zahraj)\\w*( mi| si| ten| toho| ty| nejak\\w*)* (hadi\\w*|hadak\\w*|rumb\\w*|uprock\\w*|breakdanc\\w*))\\b"),
-            "sit_down", java.util.regex.Pattern.compile("\\b(sedni|sednete|sednte|posad se|posadte se|sedej)\\b"),
-            "stand_up", java.util.regex.Pattern.compile("\\b(vstan|vstante|postav se|stoupni si|stan)\\b"),
-            "stretch", java.util.regex.Pattern.compile("\\b(protahni|protahnete)\\b"),
-            "bow", java.util.regex.Pattern.compile("\\b(uklon|poklon)( se)?\\b"),
-            "celebrate", java.util.regex.Pattern.compile("\\b(zajasej|oslavuj)\\b"));
+                    + "|(zkus|udelej|predved|ukaz|dej|zahraj)\\w*( mi| si| ten| toho| ty| nejak\\w*)* (hadi\\w*|hadak\\w*|rumb\\w*|uprock\\w*|breakdanc\\w*|samb\\w*|(anime|blazniv\\w*|soul\\w*) tan\\w*))\\b"
+                    + "|^((hey |ok |okay |please |aira |now |come on )*|.*\\b(can|could|will|would) you (please )?|.*\\bi want you to )(dance|do (a|the|some) (\\w+ )?danc\\w*|show me (a|some|your) (\\w+ )?danc\\w*)\\b"),
+            "sit_down", java.util.regex.Pattern.compile("\\b(sedni|sednete|sednte|posad se|posadte se|sedej|sit down|take a seat)\\b"),
+            "stand_up", java.util.regex.Pattern.compile("\\b(vstan|vstante|postav se|stoupni si|stan|stand up|get up)\\b"),
+            "stretch", java.util.regex.Pattern.compile("\\b(protahni|protahnete|stretch yourself|do a stretch)\\b|^(please |now )?stretch\\b"),
+            "bow", java.util.regex.Pattern.compile("\\b((uklon|poklon)( se)?|take a bow|bow (to|for) me)\\b"),
+            "celebrate", java.util.regex.Pattern.compile("\\b(zajasej|oslavuj|celebrate with me|let s celebrate)\\b"));
 
     // A clear request for a tool: search / current facts, a file, a web page (no accents).
     private static final java.util.regex.Pattern TOOL_REQUEST = java.util.regex.Pattern.compile(
             "\\b(najdi|vyhledej|hledej|dohledej|zjisti|aktualn\\w*|zprav[ay]|novink\\w*|pocasi|prset|predpoved\\w*|kurz|kolik\\w*( \\w+){0,3} stoj\\w*"
-            + "|cen[ay] |http|www|stranku|webu)|\\b(vytvor|zapis|uloz|precti|otevri|najdi)\\w*\\b.*\\b(soubor\\w*|slozk\\w*)");
+            + "|cen[ay] |http|www|stranku|webu|search|look up|google|find( me| out)|weather|forecast|news|exchange rate|how much (does|do|is|are)|price of)\\b|\\b(vytvor|zapis|uloz|precti|otevri|najdi)\\w*\\b.*\\b(soubor\\w*|slozk\\w*)");
 
     private static final java.util.regex.Pattern MUSIC_REQUEST = java.util.regex.Pattern.compile(
-            "\\b(hudb\\w*|pisn\\w*|pisnick\\w*|skladb\\w*|playlist\\w*|radi[oa]\\w*|muzik\\w*)\\b|\\bpust\\w*( mi)? (neco|nejak\\w*)");
+            "\\b(hudb\\w*|pisn\\w*|pisnick\\w*|skladb\\w*|playlist\\w*|radi[oa]\\w*|muzik\\w*)\\b|\\bpust\\w*( mi)? (neco|nejak\\w*)|\\bmusic\\b|\\bplay( me)? (something|some|a song|songs|the radio|radio|lofi|jazz|rock|pop)\\b");
 
     // "Vypni hudbu.", "Zastav to.", "Ztlum tu muziku." — never a request to play (live test: "Vypni hudbu" started it again).
     private static final java.util.regex.Pattern MUSIC_STOP = java.util.regex.Pattern.compile(
-            "\\b(vypni|vypnout|zastav|zastavit|ztlum|stopni|utlum)\\w*( mi| prosim| uz)*( tu| tu tu| tuhle)? (hudb\\w*|muzik\\w*|radi\\w*|pisn\\w*|pisnick\\w*|to)\\b");
+            "\\b(vypni|vypnout|zastav|zastavit|ztlum|stopni|utlum)\\w*( mi| prosim| uz)*( tu| tu tu| tuhle)? (hudb\\w*|muzik\\w*|radi\\w*|pisn\\w*|pisnick\\w*|to)\\b"
+                    + "|\\b(stop|turn off|switch off|pause|mute)( playing)?( the| that| this)? (music|song|radio)\\b|\\bturn (the|that) (music|radio) off\\b");
 
     public static boolean asksForMusicStop(String text) {
         return MUSIC_STOP.matcher(normalize(text)).find();
@@ -123,16 +125,29 @@ public final class Utterances {
     }
 
     /** True when the message plainly asks for a tool, so an answer without any tool call is not accepted at once. */
+    // Something to be done on the computer: open, write down, remember, switch a scene, draft.
+    private static final java.util.regex.Pattern DESKTOP_REQUEST = java.util.regex.Pattern.compile(
+            "\\b(otevri|otevres|spust|spustis|zapis|zapises|pridej|odskrtni|zapamatuj|prepni|prepnes|napis mi (navrh|e ?mail|zpravu)"
+                    + "|co mam\\b.*\\bukol\\w*|ukaz mi ukoly|jake mam ukoly"
+                    + "|open|launch|start (the |up )?(steam|spotify|discord|chrome|obs|minecraft|youtube|calculator|counter|cs|notepad)\\w*|write (that |this |it )?down|add .*\\b(task|list|to ?do)\\w*"
+                    + "|remind me|remember (that|my|i)|(what|which|show|read|tell).*\\b(tasks?|to ?do list|to ?dos)|(mark|cross|check|tick) .*\\b(done|off|finished)|switch .*\\bscene|write me an? (e ?mail|message|draft)|draft an?)\\b");
+
+    public static boolean asksForDesktop(String text) { return DESKTOP_REQUEST.matcher(normalize(text)).find(); }
+
     public static boolean asksForTool(String text) {
         return TOOL_REQUEST.matcher(normalize(text)).find() || asksForMusic(text);
     }
 
-    /** Which dance the words ask for: dance_snake / dance_rumba / dance_uprock, else dance (her choice). */
+    /** Which dance the words ask for (dance_snake, dance_samba…), else dance (her choice). */
     public static String danceVariant(String text) {
         String n = normalize(text);
         if (n.matches(".*\\b(hadi|hadak|had|snake)\\w*.*")) return "dance_snake";
         if (n.matches(".*\\brumb\\w*.*")) return "dance_rumba";
         if (n.matches(".*\\b(uprock|breakdanc|hip ?hop)\\w*.*")) return "dance_uprock";
+        if (n.matches(".*\\bsamb\\w*.*")) return "dance_samba";
+        if (n.matches(".*\\banime (za)?(tan|danc)\\w*.*")) return "dance_anime";
+        if (n.matches(".*\\b(blazniv|silly)\\w* (za)?(tan|danc)\\w*.*")) return "dance_silly";
+        if (n.matches(".*\\bsoul\\w* (za)?(tan|danc)\\w*.*")) return "dance_soul";
         return "dance";
     }
 
@@ -149,12 +164,13 @@ public final class Utterances {
 
     // Body action id -> word stems (no accents) a request for it contains.
     private static final Map<String, String> ACTION_WORDS = Map.of(
-            "dance", "tanc|tanec|zatanc", "dance_rumba", "rumb", "dance_snake", "had", "dance_uprock", "uprock|hip",
-            "sit_down", "sedn|posad", "stand_up", "vstan|vstat|postav", "stretch", "protahn|protah",
-            "bow", "uklon|poklon", "greet_bow", "uklon|poklon", "celebrate", "zajasej|oslav|jasej");
+            "dance", "tanc|tanec|zatanc|danc",
+            "sit_down", "sedn|posad|sit", "stand_up", "vstan|vstat|postav|stand|get up", "stretch", "protahn|protah|stretch",
+            "bow", "uklon|poklon|bow", "greet_bow", "uklon|poklon|bow", "celebrate", "zajasej|oslav|jasej|celebrat");
 
     /** True when the user's message itself asks for this body action (not just the model offering it). */
     public static boolean asksForAction(String userText, String actionId) {
+        if (actionId.startsWith("dance_")) return danceVariant(userText).equals(actionId);
         String stems = ACTION_WORDS.get(actionId);
         if (actionId.equals("relax")) stems = "odpocin|uvoln|relax";
         return stems != null && java.util.regex.Pattern.compile("\\b(" + stems + ")").matcher(normalize(userText)).find();

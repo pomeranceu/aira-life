@@ -12,6 +12,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 html, body {
   margin: 0;
@@ -76,3 +77,15 @@ html.overlay #panel { display: none; }
 @media (max-width: 700px) {
   #panel { top: auto; left: 12px; width: auto; height: 45%; }
 }
+
+/* Call window (?brain=window): only the call, tool activity and the camera stay visible. */
+body.live #panel > section:not(.live-keep), body.live #core-panel h2, body.live #core-text, body.live #core-text + .chips,
+body.live #core-reply, body.live #core-history { display: none; }
+#live-call { width: 100%; padding: 10px; margin-top: 12px; background: var(--accent); color: #111; font-weight: 600; }
+#live-level { width: 100%; }
+#live-mic, #live-persona-note { margin: 2px 0 8px; color: var(--muted); font-size: 12px; }
+#live-log { max-height: 38vh; overflow-y: auto; margin-top: 10px; }
+#live-log p { margin: 0 0 8px; overflow-wrap: anywhere; }
+#live-chat { display: flex; gap: 6px; }
+#live-chat input, #live-key { flex: 1; min-width: 0; background: #262a3d; color: var(--text); border: 1px solid #3a3f58; border-radius: 6px; padding: 6px 8px; font: inherit; }
+#live-panel details { margin-top: 12px; }

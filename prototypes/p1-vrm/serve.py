@@ -3,17 +3,22 @@
 /                -> this prototype folder (viewer code, vendor libraries)
 /models/...      -> <data>/models      (character models, outside git)
 /animations/...  -> <data>/animations  (motion files, outside git)
+/models/index.json: the characters on disk and the ones characters.json can download; POST /models/<id>/download
+                    fetches one of those (nothing else can be asked for).
 <data> = D:\\AI\\AIRA-Next-data, or the AIRA_NEXT_DATA environment variable.
 """
 import base64
 import functools
+import hashlib
 import http.server
 import json
 import os
 import posixpath
 import re
 import sys
+import threading
 import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("AIRA_NEXT_DATA", r"D:\AI\AIRA-Next-data")
@@ -21,6 +26,42 @@ MAX_UPLOAD = 8 * 1024 * 1024
 MAX_VIDEO = 300 * 1024 * 1024  # 2-minute screen recordings of the test runs
 MOUNTS = {"models": os.path.join(DATA, "models"), "animations": os.path.join(DATA, "animations"),
           "speech": os.path.join(DATA, "speech"), "test-runs": os.path.join(DATA, "test-runs")}
+
+
+DOWNLOAD_LOCK = threading.Lock()
+
+
+def characters():
+    """AIRA's own body, the known free models and any other models/<id>/<id>.vrm the user puts there."""
+    with open(os.path.join(HERE, "characters.json"), encoding="utf-8") as f:
+        known = json.load(f)
+    folder = MOUNTS["models"]
+    on_disk = {d for d in os.listdir(folder) if os.path.isfile(os.path.join(folder, d, d + ".vrm"))}
+    listed = [{"id": c["id"], "label": c["label"], "size": c["size"], "downloaded": c["id"] in on_disk} for c in known]
+    own = on_disk - {c["id"] for c in known} - {"esper-zero"}
+    return [{"id": "esper-zero", "label": "AIRA (Esper Zero)", "downloaded": True}] + listed + [
+        {"id": d, "label": d, "downloaded": True} for d in sorted(own)]
+
+
+def download_character(wanted):
+    """False when `wanted` is not in characters.json. The file must have exactly the size and hash listed there."""
+    with open(os.path.join(HERE, "characters.json"), encoding="utf-8") as f:
+        c = next((c for c in json.load(f) if c["id"] == wanted), None)
+    if c is None:
+        return False
+    target = os.path.join(MOUNTS["models"], c["id"], c["id"] + ".vrm")
+    with DOWNLOAD_LOCK:
+        if os.path.isfile(target):
+            return True
+        with urllib.request.urlopen(c["url"], timeout=60) as res:
+            data = res.read(c["size"] + 1)
+        if len(data) != c["size"] or hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() != c["gitBlob"]:
+            raise ValueError("downloaded file differs from characters.json")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target + ".part", "wb") as f:
+            f.write(data)
+        os.replace(target + ".part", target)
+    return True
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -39,21 +80,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         """/animations/vrma/index.json is generated: the .vrma files in that folder (custom animations)."""
+        if urllib.parse.urlsplit(self.path).path == "/models/index.json":
+            self._json(characters())
+            return
         if urllib.parse.urlsplit(self.path).path == "/animations/vrma/index.json":
             folder = os.path.join(DATA, "animations", "vrma")
             files = sorted(f for f in os.listdir(folder) if f.lower().endswith(".vrma")) if os.path.isdir(folder) else []
-            body = json.dumps(files).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self._json(files)
             return
         super().do_GET()
+
+    def _json(self, value):
+        body = json.dumps(value).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         """Test harness uploads: POST /p1-log/<run>/<name>.(json|jpg|webm) -> <data>/test-runs/<run>/<name>."""
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if len(parts) == 3 and parts[0] == "models" and parts[2] == "download":
+            try:
+                found = download_character(parts[1])
+            except (OSError, ValueError) as exc:
+                self.send_error(502, "download failed", str(exc))
+                return
+            if found:
+                self._json({"ok": True})
+            else:
+                self.send_error(404)
+            return
         ok = (len(parts) == 3 and parts[0] == "p1-log"
               and all(re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", p) and ".." not in p for p in parts[1:])
               and parts[2].endswith((".json", ".jpg", ".webm")))

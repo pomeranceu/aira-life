@@ -1,5 +1,5 @@
 ﻿# AIRA Next copy of AIRA 0.8.3's tools\Start-AIRA-Backends.ps1, using the bridges in this folder (services\stt,
-# services\tts: quiet expected disconnects). Differences: -SttDevice (cuda default = large-v3-turbo on the GPU, 0.28 s per utterance instead of 1.9 s with small on the CPU and fewer errors, measured 2026-11-18 with bench_stt.py; cpu = AIRA's original choice)
+# services\tts: quiet expected disconnects). Differences: -SttDevice (cuda default = large-v3 on the GPU since 2026-12-26, before that large-v3-turbo, 0.28 s per utterance instead of 1.9 s with small on the CPU and fewer errors, measured 2026-11-18 with bench_stt.py; cpu = AIRA's original choice)
 # and -SttModel. Starts AIRA's local backends if they are not already running:
 #   Ollama (chat, GPU), STT bridge (Whisper, CPU), neural TTS bridge (Pocket TTS on CPU, port 8766,
 #   or XTTS-v2 on GPU, port 8767 - chosen in AIRA Settings),
@@ -14,7 +14,7 @@ param(
     [string]$TtsPython   = $(if ($env:AIRA_TTS_PYTHON) { $env:AIRA_TTS_PYTHON } else { '' }),
     [string]$VoiceDir    = $(if ($env:AIRA_VOICE_DIR) { $env:AIRA_VOICE_DIR } else { 'D:\AI\voice-envs\voices' }),
     [string]$QwenServer  = $(if ($env:AIRA_QWEN_SERVER) { $env:AIRA_QWEN_SERVER } else { "$env:USERPROFILE\qwen-tts-env\Scripts\realtimetts-qwen-server.exe" }),
-    [string]$OllamaApp   = "$env:LOCALAPPDATA\Programs\Ollama\ollama app.exe",
+    [string]$OllamaApp   = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe",
     [ValidateSet('cpu', 'cuda', 'auto')][string]$SttDevice = $(if ($env:AIRA_STT_DEVICE) { $env:AIRA_STT_DEVICE } else { 'cuda' }),
     [string]$SttModel = '',
     [switch]$NoQwen,
@@ -61,7 +61,8 @@ Write-Host 'AIRA backendy:' -ForegroundColor Cyan
 if (Test-Port 11434) {
     Write-Host '  ollama už běží (port 11434).' -ForegroundColor Green
 } elseif (Test-Path -LiteralPath $OllamaApp) {
-    Start-Process -FilePath $OllamaApp | Out-Null
+    # The server itself: Ollama's tray app sometimes starts without it (2026-12-25, the port never opened).
+    Start-Process -FilePath $OllamaApp -ArgumentList 'serve' -WindowStyle Hidden | Out-Null
     Write-Host '  ollama spuštěna.' -ForegroundColor Cyan
 } else {
     Write-Host "  ollama nenalezena ($OllamaApp)." -ForegroundColor Yellow
@@ -87,8 +88,9 @@ if (-not $NoQwen) {
 
 if ($Wait) {
     # Models take a while to load; report when each port answers (at most ~2 minutes).
-    $ports = [ordered]@{ ollama = 11434; stt = 8765; "tts-$TtsEngine" = $TtsPort }
+    $ports = [ordered]@{ stt = 8765; "tts-$TtsEngine" = $TtsPort }
     if (-not $NoQwen) { $ports['tts-qwen'] = 8080 }
+    $ports['ollama'] = 11434
     $deadline = (Get-Date).AddSeconds(120)
     foreach ($entry in $ports.GetEnumerator()) {
         while (-not (Test-Port $entry.Value) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
