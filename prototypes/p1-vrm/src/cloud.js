@@ -85,17 +85,17 @@ export class CloudBrain extends LivePanel {
 
   speakUp(note, call = false) { this.core.send({ type: 'chat.own', text: note, call }); }
 
-  /** With the local model she decides for herself what to do in a quiet moment (core: Life.java); others cost a request each time. */
+  /** In English she decides for herself what to do in a quiet moment (core: Life.java, one short request each time). */
   maybeSpeak() {
-    if (this.lang !== 'en' || $('live-option').value !== LOCAL) { super.maybeSpeak(); return; }
+    if (this.lang !== 'en') { super.maybeSpeak(); return; }
     const now = performance.now();
     if (!this.active || !this.ready || this.core.speakingSince || this.thinking || this.userTalks) { this.quietFrom = now; return; }
-    if (!$('live-own').checked || this.deciding > now) return;
+    if (this.level() < 2 || this.deciding > now) return;
     if (now - this.quietFrom < Math.min(300, PERSONAS[$('live-persona').value].quiet * (this.unanswered + 1)) * 1000) return;
     this.unanswered++;
     this.quietFrom = now;
     this.deciding = now + 30000; // until life.done
-    this.core.send({ type: 'life' });
+    this.core.send({ type: 'life', level: this.level() });
   }
 
   /** The user is talking or being transcribed right now. */
@@ -166,8 +166,9 @@ export class CloudBrain extends LivePanel {
   }
 
   onTalk(m) {
-    if (m.type === 'hello') this.core.send({ type: 'voices.list' });
+    if (m.type === 'hello') { this.core.send({ type: 'voices.list' }); this.sendEyes(); }
     if (m.type === 'life.done') { this.deciding = 0; this.quietFrom = performance.now(); return; }
+    if (m.type === 'life.block') { this.core.walker?.getInWay(); return; }
     if (m.type.startsWith('voice')) { this.onVoice(m); return; }
     if (m.type === 'brain.picked') this.onPicked?.(m);
     if (m.type === 'attention') { this.awake = m.awake; if (this.active) this.calm(); return; }

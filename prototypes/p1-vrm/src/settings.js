@@ -1,7 +1,7 @@
 // AIRA Life's settings: tabs, cards and switches around the controls the call panel already has (index.html, panel.js).
 // The controls are moved here with their ids and handlers; cards only click through to the hidden <select> they mirror.
 import { $ } from './panel.js';
-import { PERSONAS } from './personas.js';
+import { PERSONAS, eyesOpen } from './personas.js';
 
 const TABS = [
   ['look', 'Postava', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0'],
@@ -61,7 +61,7 @@ function cards(select, className, draw) {
 }
 
 function portrait(o) {
-  const name = o.textContent.replace(/ ·.*/, '').replace(/^AIRA \((.*)\)$/, '$1');
+  const name = o.textContent.replace(/ ·.*/, '');
   const face = el('span', { className: 'face' }, name[0]);
   const img = el('img', { src: `./models/${o.value}/face`, alt: '' });
   img.onload = () => face.replaceChildren(img);
@@ -70,7 +70,7 @@ function portrait(o) {
 }
 
 /** Builds the settings; returns { open(tab), close(), shown() }. */
-export function buildSettings(bridge) {
+export function buildSettings(bridge, core) {
   const root = document.documentElement;
   const faces = cards($('live-character'), 'faces', portrait);
   const natures = cards($('live-persona'), 'natures', (o) => {
@@ -79,7 +79,8 @@ export function buildSettings(bridge) {
     dot.style.background = `linear-gradient(145deg, ${a}, ${b})`;
     return [dot, el('strong', { textContent: o.textContent }), el('small', { textContent: PERSONAS[o.value].note })];
   });
-  const models = cards($('live-option'), 'models', (o) => {
+  const ownVoices = Boolean(core.live?.constructor.voices); // Gemini Live: its option is a voice, not a model
+  const models = cards($('live-option'), ownVoices ? 'voices' : 'models', (o) => {
     const [name, note] = o.textContent.replace(/ \((.*)\)$/, ' · $1').split(/ · (?=[^·]*$)/);
     return [el('strong', { textContent: name }), ...(note ? [el('small', { textContent: note })] : [])];
   });
@@ -88,26 +89,35 @@ export function buildSettings(bridge) {
     return [el('strong', { textContent: name }), el('small', { textContent: notes.join(' · ') })];
   });
   const zoom = el('div', { className: 'segments' }, ...document.querySelectorAll('#panel [data-frame]'));
+  const eyes = toggle(eyesOpen(), (on) => {
+    localStorage.setItem('live-eyes', on ? 'on' : 'off');
+    core.live?.sendEyes();
+    if (core.live?.active) core.live.connect(); // her instructions say whether she can see
+  });
+  const walk = toggle(localStorage.getItem('live-walk') !== 'off', (on) => localStorage.setItem('live-walk', on ? 'on' : 'off'));
   const quiet = toggle(false, (on) => bridge?.set('quiet', on));
   const top = toggle(true, (on) => bridge?.set('top', on));
-  $('live-own').className = 'switch';
+  const LEVELS = { 1: 'Sama nedělá nic, čeká na tebe.', 2: 'Promluví nebo se pohne, na nic ti nesahá.',
+    3: 'Navíc čte web a zlobí: popadne ti kurzor nebo si stoupne před okna. Nic nezavře. Jen s anglickým mozkem.' };
+  const levels = cards($('live-own'), 'levels', (o) => [el('strong', { textContent: `${o.value} · ${o.textContent}` }), el('small', { textContent: LEVELS[o.value] })]);
   $('live-forget-key').className = $('live-forget-log').className = 'plain';
   $('live-forget-log').textContent = 'Smazat';
   $('live-forget-key').textContent = 'Zapomenout';
-  const noVoice = el('p', { className: 'empty', textContent: 'S mozkem Gemini Live vybíráš hlas v záložce Mozek.' });
   const button = (text, onclick, className = 'plain') => el('button', { type: 'button', textContent: text, onclick, className });
 
   const pages = {
     look: [section('Kdo to je', faces),
       section('Jak ji vidíš', row('Záběr', '', zoom, true), row('Velikost', '', $('scale')), row('Otočení', '', $('turn')), row('Kam se dívá', '', $('look')))],
     nature: [section('Jaká je', natures),
-      section('Vlastní život', row('Mluví sama od sebe', 'V tichu se sama rozhodne, co udělá.', $('live-own')))],
-    voice: [section('Její hlas', voices, noVoice),
+      section('Co smí sama od sebe', levels),
+      section('Schopnosti', row('Vidí tvoji obrazovku', 'Obrázek čte jen tenhle počítač a neukládá se. Online mozek dostane krátký popis.', eyes),
+        row('Chodí po obrazovce', 'Občas se projde dole po ploše. Od úrovně 2.', walk))],
+    voice: [section('Její hlas', ownVoices ? models : voices),
       section('Zvuk', row('Tichý režim', 'Odpovídá jen textem v bublině.', quiet), row('Mikrofon', $('live-mic'), $('live-level')))],
-    brain: [section('Čím myslí', row('Druh', 'Změna znovu načte postavu.', $('live-brain'), true), el('div', { className: 'pref-label' }, $('live-option-label')), models),
+    brain: [section('Čím myslí', row('Druh', 'Změna znovu načte postavu.', $('live-brain'), true), ...(ownVoices ? [] : [el('div', { className: 'pref-label' }, $('live-option-label')), models])),
       section('Přístup', row($('live-key-label'), 'Uloží se jen v tomhle počítači.', el('div', { className: 'inline' }, $('live-key'), $('live-forget-key')), true))],
     talk: [section('Poslední rozhovor', $('live-log'), $('live-chat')), section('Historie', row('Smazat rozhovor', 'Zapomene, o čem jste mluvili.', $('live-forget-log')))],
-    window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Pozice', 'Když ti někam uteče.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
+    window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Pozice', 'Stojí vždycky dole, zvednutá spadne.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
       section('Aplikace', row('Schovat', 'Vrátí ji ikona u hodin.', button('Schovat', () => bridge?.hide())), row('Ukončit', 'Vypne postavu i jádro.', button('Ukončit', () => bridge?.set('quit', true), 'plain danger')))],
   };
 
@@ -173,7 +183,7 @@ export function buildSettings(bridge) {
     },
     close() { root.classList.remove('settings'); sessionStorage.removeItem('settings-open'); bridge?.set('panel', false); },
     shown: () => root.classList.contains('settings'),
-    refresh() { for (const c of [faces, natures, voices, models]) c.mark(); noVoice.hidden = $('live-voice').options.length > 0; },
+    refresh() { for (const c of [faces, natures, voices, models, levels]) c.mark(); },
   };
   if (sessionStorage.getItem('settings-open')) api.open();
   // "Chybí klíč" used to be said while the field for it was hidden.

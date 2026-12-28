@@ -36,6 +36,7 @@ public final class AgentPlan {
                         case "spotify_play", "media_control" -> "Say in one short sentence what the result says, the song name exactly as there. If it failed, say so.";
                         case "music_play" -> "Say in one sentence what is playing, the station name exactly as in the result. If nothing plays, say so.";
                         case "web_search" -> "Answer from the results in 1-3 sentences. If the answer is not there, say so; make nothing up.";
+                        case Eyes.NAME -> "You have just looked at the user's screen. Answer from what is there in 1-2 sentences, in your own way. If the look failed, say so and invent nothing.";
                         case "web_read" -> "Answer from the page. If it could not be opened, say so and do not invent its content.";
                         default -> "Say in one short sentence what you are doing.";
                     };
@@ -48,11 +49,18 @@ public final class AgentPlan {
                 case "music_play" -> "Jednou větou řekni, co hraje – název stanice přesně podle výsledku, nic si k němu nepřidávej. "
                         + "Když hudba nehraje, řekni to po pravdě.";
                 case "web_search" -> "Odpověz podle výsledků 1–3 větami. Když v nich odpověď není, řekni to; nic si nevymýšlej.";
+                case Eyes.NAME -> "Právě ses podívala na obrazovku uživatele. Odpověz podle toho 1–2 větami, po svém. Když se to nepovedlo, řekni to a nic si nevymýšlej.";
                 case "web_read" -> "Odpověz podle obsahu stránky. Když ji nešlo otevřít, řekni to po pravdě a obsah si nevymýšlej.";
                 default -> "Jednou krátkou větou řekni, co právě děláš.";
             };
         }
     }
+
+    private static final Pattern LOOK = Pattern.compile("\\b(look at (my|the|this) (screen|monitor|display)|(what|anything|something)\\b.{0,30}\\b(on|at) (my|the) (screen|monitor|display)|(can|do) you see (my|the|this) (screen|monitor)"
+            + "|(see|guess|tell me) what i m (doing|looking at|watching|playing|reading)|what am i (doing|looking at|watching|playing|reading)|podivej se (mi )?na (moji |mou |moj |tu )?(obrazovk|monitor)\\w*|co (mam|je|vidis)\\b.{0,20}\\b(obrazov|monitor)\\w*|vidis (mi )?(moji |mou |na )?(obrazovk|monitor)\\w*|co (ted |prave |zrovna )?delam)\\b");
+
+    /** She is asked to look at the screen. */
+    static boolean looks(String userText) { return LOOK.matcher(Utterances.normalize(userText).replaceAll("[^\\p{L}\\p{N}]+", " ")).find(); }
 
     private static final Pattern URL = Pattern.compile("https?://\\S+");
     // A request to play (not "máš ráda hudbu?"): a verb that asks for it.
@@ -78,6 +86,7 @@ public final class AgentPlan {
         String n = Utterances.normalize(userText);
         if (n.isEmpty() || Utterances.asksForMusicStop(userText)) return null; // stop is done by the core already
 
+        if (looks(userText) && tools.contains(Eyes.NAME)) return new Plan("obrazovka", List.of(new ToolCallRequest(Eyes.NAME, new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode())), false);
         ToolCallRequest page = media(userText) == null ? page(userText) : null;
         if (page != null && tools.contains(page.name())) return new Plan("stránka", List.of(page), false);
         Matcher url = URL.matcher(userText);

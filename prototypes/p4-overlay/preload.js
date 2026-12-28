@@ -14,5 +14,7 @@ contextBridge.exposeInMainWorld('aira', {
   set: (what, on) => ipcRenderer.send('set', String(what), Boolean(on)),
   state: () => ipcRenderer.invoke('state'),
   onPanel: (fn) => ipcRenderer.on('panel', (_e, p) => fn(p)),
+  stage: () => ipcRenderer.invoke('stage'),
+  walk: (x, speed) => ipcRenderer.invoke('walk', Number(x), Number(speed)),
   report: (r) => ipcRenderer.send('report', r),
 });

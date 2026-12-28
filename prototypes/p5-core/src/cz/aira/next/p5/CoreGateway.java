@@ -86,6 +86,7 @@ public final class CoreGateway extends WebSocketServer {
      * tools, or it sends brain.set and the core talks to NVIDIA / the local model ({@link OpenAiProvider}).
      */
     private final boolean windowBrain = "window".equals(System.getProperty("aira.p5.brain"));
+    private final Eyes eyes;
     private final OpenAiProvider openAi;
     private final java.util.concurrent.ExecutorService toolCalls = java.util.concurrent.Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "aira-tool-call");
@@ -139,13 +140,18 @@ public final class CoreGateway extends WebSocketServer {
         broker = new ToolBroker(approvalService, memory.audit(), () -> toolsOn);
         memoryNotes = new DesktopTools.Lines(home.resolve("pamet.txt"));
         registerTools(broker, paths);
-        if (windowBrain) registerDesktopTools(home, paths);
         OllamaProvider ollama = new OllamaProvider(() -> new OllamaProvider.Settings(config.get(Keys.OLLAMA_BASE_URL),
                 Duration.ofSeconds(config.getInt(Keys.AI_CONNECT_TIMEOUT_S, 1, 60)),
                 Duration.ofSeconds(config.getInt(Keys.AI_REQUEST_TIMEOUT_S, 5, 3600)),
                 Duration.ofSeconds(config.getInt(Keys.AI_STALL_TIMEOUT_S, 5, 3600))));
         openAi = new OpenAiProvider(System.getProperty("aira.p5.brainUrl", "https://integrate.api.nvidia.com/v1"),
                 System.getProperty("aira.p5.geminiUrl", "https://generativelanguage.googleapis.com/v1beta/openai"), ollama);
+        OpenAiProvider local = openAi;
+        eyes = new Eyes(() -> new Eyes.Target(config.get(Keys.OLLAMA_BASE_URL), local.localModel(), config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000)));
+        if (windowBrain) {
+            registerDesktopTools(home, paths);
+            broker.register(eyes);
+        }
         ConversationStore opened = null;
         try {
             opened = new ConversationStore(home.resolve("conversations.db"));
@@ -155,7 +161,11 @@ public final class CoreGateway extends WebSocketServer {
         store = opened;
         engine = new ConversationEngine(config, bus, cues.provider(new ScriptOrModelProvider(windowBrain ? openAi : ollama)), broker, avatar, store,
                 Path.of(System.getProperty("aira.p5.prompt", "prompts/aira-system.cs.txt")), this::sendJson, trace);
-        if (windowBrain) engine.setLife(new Life(home.resolve("zivot.json")));
+        if (windowBrain) {
+            engine.setLife(new Life(home.resolve("zivot.json")));
+            engine.setTease(this::tease);
+            engine.setEyes(eyes);
+        }
         if (lists != null) {
             engine.setOpenList(lists::open);
             engine.setOpenDraft(draft::open, () -> draft.usedAt() > lists.usedAt());
@@ -508,7 +518,8 @@ public final class CoreGateway extends WebSocketServer {
                     if (m.path("call").asBoolean()) attention.wake(); // the call button works without a microphone too
                     if (!windowBrain || attention.awake()) engine.speakUp(m.path("text").asText(""));
                 }
-                case "life" -> engine.live(attention.awake(), act -> sendJson(Map.of("type", "life.done", "act", act)));
+                case "life" -> engine.live(attention.awake(), m.path("level").asInt(2), act -> sendJson(Map.of("type", "life.done", "act", act)));
+                case "eyes" -> eyes.open(m.path("on").asBoolean(false));
                 case "chat.new" -> engine.newConversation();
                 case "turn.stop" -> engine.interrupt();
                 case "speech.played" -> played.played(m.path("gen").asLong(), m.path("bytes").asLong());
@@ -527,7 +538,7 @@ public final class CoreGateway extends WebSocketServer {
                     var models = new java.util.ArrayList<String>();
                     m.path("models").forEach(x -> models.add(x.asText()));
                     toolCalls.execute(() -> {
-                        var pick = openAi.pick(models, broker.specs());
+                        var pick = openAi.pick(models, eyes.visible(broker.specs()));
                         trace.log("brain.pick", "model", String.valueOf(pick.model()), "ms", pick.millis(), "refused", pick.refused(), "answers", pick.answers());
                         sendJson(Map.of("type", "brain.picked", "model", pick.model() == null ? "" : pick.model(), "refused", pick.refused()));
                     });
@@ -542,7 +553,7 @@ public final class CoreGateway extends WebSocketServer {
                 }
                 case "voices.list" -> toolCalls.execute(this::listVoices);
                 case "voice.set" -> toolCalls.execute(() -> setVoice(m.path("voice").asText(), "en".equals(m.path("lang").asText()) ? "en" : "cs", m.path("sample").asBoolean()));
-                case "tools.list" -> sendJson(Map.of("type", "tools.specs", "tools", broker.specs(), "memory", memoryNotes.all()));
+                case "tools.list" -> sendJson(Map.of("type", "tools.specs", "tools", eyes.visible(broker.specs()), "memory", memoryNotes.all()));
                 case "tool.call" -> toolCalls.execute(() -> toolCall(m));
                 case "avatar.result" -> avatar.result(m);
                 case "music.state" -> music.state(m);
@@ -666,5 +677,28 @@ public final class CoreGateway extends WebSocketServer {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try { gateway.stop(1000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
         }));
+    }
+
+    /** She teases on the real screen (level 3); never over a game or a video on the whole screen. */
+    private boolean tease(String act) {
+        boolean cursor = act.equals("grab_cursor");
+        Path script = Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")).resolveSibling("tease.ps1");
+        try {
+            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script.toString(), cursor ? "cursor" : "look")
+                    .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return false;
+            }
+            if (p.exitValue() != 0) return false;
+        } catch (java.io.IOException e) {
+            LOG.warning("Škádlení se nepovedlo: " + e.getMessage());
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        if (!cursor) sendJson(Map.of("type", "life.block"));
+        return true;
     }
 }

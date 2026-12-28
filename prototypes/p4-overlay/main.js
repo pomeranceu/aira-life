@@ -61,9 +61,64 @@ function character() {
   return { x: b.x + (panel.side === 'left' ? panel.width : 0), y: b.y + panel.extra, width: b.width - panel.width, height: b.height - panel.extra };
 }
 
+const ground = (b) => { const a = screen.getDisplayMatching(b).workArea; return a.y + a.height - b.height; };
+
+// One movement at a time (walk, fall); calling `moving(false)` ends it where she is.
+let moving = null;
+function move(step) {
+  moving?.(false);
+  return new Promise((resolve) => {
+    let last = Date.now();
+    const end = (done) => { clearInterval(timer); moving = null; resolve(done); };
+    const timer = setInterval(() => {
+      if (win.isDestroyed()) { end(false); return; }
+      const now = Date.now();
+      if (step(Math.min(0.05, (now - last) / 1000))) end(true);
+      last = now;
+    }, 8);
+    moving = end;
+  });
+}
+
+/** Dropped in the air: she falls to the bottom of that screen and bounces a little. */
+function fall() {
+  const b = clampToDisplay(win.getBounds());
+  const floor = ground(b);
+  let y = b.y;
+  let v = 0;
+  win.setBounds(b);
+  return move((dt) => {
+    v += 4200 * dt;
+    y += v * dt;
+    if (y >= floor) { y = floor; v = v > 500 ? -0.22 * v : 0; }
+    win.setBounds({ ...b, y: Math.round(y) });
+    return y === floor && v === 0;
+  });
+}
+
+/** Walks along the bottom to `x`, `speed` in px/s. False when interrupted. */
+function walk(x, speed) {
+  if (panel || state.dragging || !win.isVisible() || !(speed > 0)) return false;
+  const b = win.getBounds();
+  let at = b.x;
+  const y = ground(b);
+  return move((dt) => {
+    const left = x - at;
+    at = Math.abs(left) <= speed * dt ? x : at + Math.sign(left) * speed * dt;
+    win.setBounds({ ...b, x: Math.round(at), y });
+    return at === x;
+  });
+}
+
+// Above everything. The lower levels ("floating") are kept just under the taskbar, and with a taskbar that hides itself
+// she dropped behind the other windows on a click (2026-12-28).
+const onTop = (on) => win.setAlwaysOnTop(on, 'screen-saver');
+
 /** Puts her there, with the settings beside her when `open`. */
 function place(at, open = Boolean(panel)) {
+  moving?.(false);
   const b = clampToDisplay(at);
+  if (!TEST) b.y = ground(b); // gravity
   if (!open) {
     panel = null;
     win.setBounds(b);
@@ -80,6 +135,20 @@ function place(at, open = Boolean(panel)) {
   panel = { side, width: PANEL_W, extra };
   win.setBounds({ x: side === 'left' ? b.x - PANEL_W : b.x, y: b.y - extra, width: b.width + PANEL_W, height: b.height + extra });
   win.webContents.send('panel', panel);
+}
+
+/** Level 3: she stands in the middle of the screen with the cursor for a while; dragging her away works as usual. */
+function getInWay() {
+  if (panel || state.dragging || !win.isVisible()) return;
+  moving?.(false);
+  const was = win.getBounds();
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  win.setBounds({ ...was, x: Math.round(area.x + (area.width - was.width) / 2), y: area.y + area.height - was.height });
+  const there = win.getBounds();
+  setTimeout(() => {
+    const b = win.getBounds();
+    if (!panel && !state.dragging && b.x === there.x && b.y === there.y) win.setBounds(was);
+  }, 8000);
 }
 
 function setIgnore(ignore) {
@@ -101,11 +170,12 @@ function home() {
 function createWindow() {
   win = new BrowserWindow({
     ...home(), transparent: true, frame: false, resizable: false, hasShadow: false,
+    minimizable: false, // a click on her taskbar button only shows her, it hid her before
     alwaysOnTop: true, skipTaskbar: false, backgroundColor: '#00000000', title: 'AIRA Life', icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false,
       sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
-  win.setAlwaysOnTop(true, 'floating');
+  onTop(true);
   win.setIgnoreMouseEvents(true, { forward: true });
   if (TEST) win.loadURL(VIEWER); else loadWhenServed();
   win.webContents.on('did-start-loading', () => { if (panel) place(character(), false); }); // a new character reloads the page
@@ -143,7 +213,7 @@ function menu(inCall) {
     { label: 'Přestaň mluvit', click: () => tell('stop') },
     { label: 'Tichý režim (jen text)', type: 'checkbox', checked: win.webContents.isAudioMuted(), click: (i) => win.webContents.setAudioMuted(i.checked) },
     { type: 'separator' },
-    { label: 'Vždy navrchu', type: 'checkbox', checked: win.isAlwaysOnTop(), click: (i) => win.setAlwaysOnTop(i.checked, 'floating') },
+    { label: 'Vždy navrchu', type: 'checkbox', checked: win.isAlwaysOnTop(), click: (i) => onTop(i.checked) },
     { label: 'Vrátit do rohu', click: () => { place(home()); win.show(); } },
     { label: win.isVisible() ? 'Schovat' : 'Ukázat', click: () => (win.isVisible() ? win.hide() : win.show()) },
     { label: 'Nastavení', click: () => { tell('settings'); win.focus(); } },
@@ -154,12 +224,20 @@ function menu(inCall) {
 let calling = false;
 ipcMain.on('calling', (_e, on) => { calling = Boolean(on); });
 ipcMain.on('menu', () => menu(calling).popup({ window: win }));
+ipcMain.handle('stage', () => {
+  const b = win.getBounds();
+  const d = screen.getDisplayMatching(b);
+  return { x: b.x, left: d.workArea.x, right: d.workArea.x + d.workArea.width - b.width, cursorHere: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id === d.id };
+});
+ipcMain.handle('walk', (_e, x, speed) => walk(Math.round(x), speed));
 ipcMain.handle('state', () => ({ quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop() }));
 ipcMain.on('set', (_e, what, on) => {
   if (what === 'quiet') win.webContents.setAudioMuted(on);
-  if (what === 'top') win.setAlwaysOnTop(on, 'floating');
+  if (what === 'top') onTop(on);
   if (what === 'home') place(home());
   if (what === 'panel' && on !== Boolean(panel)) place(character(), on);
+  if (what === 'walk') moving?.(false);
+  if (what === 'block') getInWay();
   if (what === 'quit') app.quit();
 });
 ipcMain.on('show', () => win.showInactive());
@@ -174,7 +252,8 @@ function startApp() {
   createWindow();
   tray = new Tray(ICON);
   tray.setToolTip('AIRA Life');
-  tray.on('click', () => win.show());
+  tray.on('click', () => { win.show(); win.moveTop(); });
+  win.on('minimize', () => win.restore()); // "show desktop"
   tray.on('right-click', () => tray.popUpContextMenu(menu(calling)));
 }
 
@@ -185,6 +264,7 @@ ipcMain.on('hit', (_e, over) => {
 
 // Drag: the page reports press/release on the character; the window follows the cursor meanwhile.
 ipcMain.on('drag-start', () => {
+  moving?.(false);
   const c = screen.getCursorScreenPoint();
   const b = win.getBounds();
   state.dragging = true;
@@ -199,7 +279,7 @@ ipcMain.on('drag-end', () => {
   clearInterval(state.drag.timer);
   state.drag = null;
   state.dragging = false;
-  place(character()); // dropped half off-screen -> pulled back
+  if (panel || TEST) place(character()); else fall(); // half off-screen -> pulled back
   setIgnore(!state.hit);
 });
 
@@ -277,7 +357,7 @@ if (TEST) {
 } else {
   app.setPath('userData', path.join(DATA, 'app'));
   if (app.requestSingleInstanceLock()) {
-    app.on('second-instance', () => win?.show());
+    app.on('second-instance', () => { win?.show(); win?.moveTop(); });
     app.whenReady().then(startApp);
     app.on('will-quit', stopCore);
   } else app.quit();

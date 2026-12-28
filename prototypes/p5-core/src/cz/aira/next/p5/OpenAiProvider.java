@@ -117,6 +117,16 @@ final class OpenAiProvider implements StreamingChatProvider {
         return first.join();
     }
 
+    private String installed() throws AiProviderException {
+        return ollama.listModels().stream().map(ModelInfo::name).filter(ollama::supportsTools).findFirst()
+                .orElseThrow(() -> failed("V Ollamě není žádný model, který umí používat nástroje."));
+    }
+
+    /** The model behind {@link #LOCAL}; "" when there is none. */
+    String localModel() {
+        try { return installed(); } catch (AiProviderException e) { return ""; }
+    }
+
     @Override public String id() { return "openai"; }
     @Override public ProviderHealth health() { return new ProviderHealth(true, "", "", 0); }
     @Override public List<ModelInfo> listModels() { return List.of(); }
@@ -125,9 +135,7 @@ final class OpenAiProvider implements StreamingChatProvider {
     @Override public ChatResult streamChat(ChatRequest request, Consumer<ChatDelta> onDelta, CancellationToken token)
             throws AiProviderException {
         if (request.model().equals(LOCAL)) {
-            String installed = ollama.listModels().stream().map(ModelInfo::name).filter(ollama::supportsTools).findFirst()
-                    .orElseThrow(() -> failed("V Ollamě není žádný model, který umí používat nástroje."));
-            return ollama.streamChat(new ChatRequest(installed, request.messages(), request.tools(), request.temperature(),
+            return ollama.streamChat(new ChatRequest(installed(), request.messages(), request.tools(), request.temperature(),
                     request.numCtx(), false), onDelta, token);
         }
         if (key.isEmpty() || key.chars().anyMatch(c -> c <= ' ' || c > '~')) throw failed("Chybí platný klíč " + service(request.model()) + ".");

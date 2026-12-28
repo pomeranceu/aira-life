@@ -110,6 +110,7 @@ export class GeminiLive extends LivePanel {
     this.core.onFlush({ gen: null });
     this.sentence = null;
     this.say('Připojuju se…');
+    this.sendEyes();
     const { tools, memory } = await this.specs();
     if (this.attempt !== attempt || !this.active) return;
     const body = this.core.capabilities().actions;

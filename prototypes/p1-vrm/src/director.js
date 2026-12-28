@@ -18,6 +18,7 @@ export class Director {
     this.time = 0;
     this.idleTime = 0;
     this.sinceAction = 0;
+    this.walking = false; // the walk goes on while she listens, thinks or talks (walk.js)
     this.idleVariant = null;
     this.variantTimer = 0;
     this.variantCount = 0;
@@ -89,6 +90,7 @@ export class Director {
   }
 
   enterBase(state, fade) {
+    if (this.walking && ['idle', 'listening', 'thinking', 'speaking'].includes(state)) return;
     const any = () => true;
     if (state === 'sitting') {
       const enter = this.pick('sit:enter', any, { ignoreCooldown: true });

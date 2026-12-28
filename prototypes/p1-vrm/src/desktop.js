@@ -2,6 +2,7 @@
 // Everything drives the same controls as the call window; the settings are in settings.js.
 import { $ } from './panel.js';
 import { buildSettings } from './settings.js';
+import { Walker } from './walk.js';
 
 const BUBBLE_STAYS = 5000; // ms after her last word
 const BAR_STAYS = 1500;
@@ -11,8 +12,9 @@ const ICONS = {
   stop: 'M7 7h10v10H7z',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
   hide: 'M5 12h14',
+  quit: 'M12 3v8M6.5 6.5a8 8 0 1 0 11 0',
 };
-const LABELS = { call: 'Zavolat', chat: 'Napsat jí', stop: 'Přestaň mluvit', settings: 'Nastavení', hide: 'Schovat (ikona u hodin ji vrátí)' };
+const LABELS = { call: 'Zavolat', chat: 'Napsat jí', stop: 'Přestaň mluvit', settings: 'Nastavení', hide: 'Schovat (ikona u hodin ji vrátí)', quit: 'Vypnout' };
 
 export function startDesktop(core) {
   const root = document.documentElement;
@@ -25,7 +27,9 @@ export function startDesktop(core) {
   const form = make('form', 'write', { hidden: true });
   form.innerHTML = '<input aria-label="Napsat zprávu" placeholder="Napiš jí…" autocomplete="off"><button>Poslat</button>';
   document.body.append($('core-approval')); // must be seen also with the settings closed
-  const settings = buildSettings(bridge);
+  const settings = buildSettings(bridge, core);
+  if (bridge) core.walker = new Walker(bridge, (quiet) => localStorage.getItem('live-walk') !== 'off' && core.live?.level() >= 2 && !core.speakingSince
+    && (!core.live.active || !core.live.thinking && !core.live.hearing?.() && performance.now() - core.live.quietFrom > quiet * 1000) && form.hidden && $('core-approval').hidden);
 
   const actions = {
     call: () => $('live-call').click(),
@@ -33,6 +37,7 @@ export function startDesktop(core) {
     stop: () => core.stop(),
     settings: () => (settings.shown() ? settings.close() : settings.open()),
     hide: () => bridge?.hide(),
+    quit: () => bridge?.set('quit', true),
   };
   for (const name of Object.keys(ICONS)) {
     const b = document.createElement('button');

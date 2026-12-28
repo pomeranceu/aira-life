@@ -115,18 +115,35 @@ public final class EngineCheck {
         // ---- her own life: mood and diary last, choices stay within what is allowed
         Path lifeFile = Files.createTempDirectory("aira-zivot").resolve("zivot.json");
         Life aira = new Life(lifeFile);
-        check(aira.told().isEmpty() && aira.choices(true, false, false, 0).equals(List.of("nothing", "speak")), "život: začátek");
+        check(aira.told().isEmpty() && aira.choices(true, false, false, false, false, 0).equals(List.of("nothing", "speak")), "život: začátek");
         String felt = "{\"mood\":\"happy\",\"why\":\"he praised me\",\"want\":\"to dance\",\"act\":\"%s\",\"diary\":\"The user has a big exam on Friday.\"}";
-        check(aira.decided(lj.readTree(felt.formatted("speak")), aira.choices(true, true, true, 0), 0, "I have a big exam on Friday.").equals("speak"), "život: promluví");
+        check(aira.decided(lj.readTree(felt.formatted("speak")), aira.choices(true, true, true, false, false, 0), 0, "I have a big exam on Friday.").equals("speak"), "život: promluví");
         aira.decided(lj.readTree(felt.formatted("speak")), List.of("nothing", "speak"), 1, "I have a big exam on Friday.");
-        check(!aira.choices(true, true, true, 2).contains("speak"), "život: ne třikrát totéž");
+        check(!aira.choices(true, true, true, false, false, 2).contains("speak"), "život: ne třikrát totéž");
         check(aira.decided(lj.readTree(felt.formatted("delete_files")), List.of("nothing", "speak"), 3, "I have a big exam on Friday.").equals("nothing"), "život: jen nabídnuté");
-        check(!aira.choices(false, true, true, 4).contains("speak") && aira.choices(false, true, true, 700_000).contains("speak"), "život: spící ruší nejvýš jednou za 10 minut");
+        check(!aira.choices(false, true, true, false, false, 4).contains("speak") && aira.choices(false, true, true, false, false, 700_000).contains("speak"), "život: spící ruší nejvýš jednou za 10 minut");
         aira.decided(lj.readTree(felt.formatted("speak")), List.of("nothing", "speak"), 5, "I have a big exam on Friday.");
-        check(!aira.choices(true, true, true, 6).contains("speak"), "život: bez odpovědi po třetí mlčí");
+        check(!aira.choices(true, true, true, false, false, 6).contains("speak"), "život: bez odpovědi po třetí mlčí");
         check(!Life.said("The user keeps staring at the exam paper, distracted by me", "I have a big exam on Friday."), "život: výmysl se do deníku nezapíše");
         aira.answered();
-        check(aira.choices(true, true, true, 7).contains("speak"), "život: po odpovědi zase mluví");
+        check(aira.choices(true, true, true, true, false, 7).containsAll(Life.TEASES) && !aira.choices(true, true, false, false, false, 7).contains("read"), "život: zlobí jen na úrovni 3");
+        check(aira.choices(true, true, false, false, true, 7).contains("look") && !aira.choices(true, true, true, true, false, 7).contains("look"), "obrazovka: sama se podívá jen se zapnutým viděním");
+        Eyes eyes = new Eyes(() -> null);
+        check(eyes.visible(List.of(new cz.aira.ai.api.AiTypes.ToolSpec(Eyes.NAME, "", null))).isEmpty(), "obrazovka: vypnutou o ní model neví");
+        try {
+            eyes.execute(null, null);
+            check(false, "obrazovka: vypnuté vidění se nespustí");
+        } catch (cz.aira.agent.api.Tool.ToolException e) {
+            check(true, "obrazovka: vypnuté vidění se nespustí");
+        }
+        for (String t : List.of("What's on my screen?", "Can you see my screen?", "Look at my screen.", "Guess what I'm doing!", "Podívej se na moji obrazovku.", "Co mám na obrazovce?")) check(AgentPlan.looks(t), "obrazovka: " + t);
+        for (String t : List.of("My screen is broken.", "What are you doing?", "Look at the weather.", "Co děláš?")) check(!AgentPlan.looks(t), "obrazovka ne: " + t);
+        check(AgentPlan.forUtterance("What's on my screen?", java.util.Set.of("web_search"), new java.util.Random(1), true) == null
+                || !AgentPlan.forUtterance("What's on my screen?", java.util.Set.of("web_search"), new java.util.Random(1), true).calls().get(0).name().equals(Eyes.NAME), "obrazovka: vypnutá není v plánu");
+        Life cheeky = new Life(lifeFile.resolveSibling("zivot3.json"));
+        check(cheeky.decided(lj.readTree(felt.formatted("grab_cursor")), cheeky.choices(true, true, true, true, false, 0), 0, "").equals("grab_cursor") && !cheeky.choices(true, true, true, true, false, 60_000).contains("get_in_way")
+                && cheeky.choices(true, true, true, true, false, 300_000).contains("get_in_way"), "život: zlobí nejvýš jednou za 4 minuty");
+        check(aira.choices(true, true, true, false, false, 7).contains("speak"), "život: po odpovědi zase mluví");
         String again = new Life(lifeFile).told();
         check(again.contains("happy") && again.indexOf("exam") == again.lastIndexOf("exam") && again.contains("exam"), "život: přežije restart, deník bez opakování: " + again);
         Files.writeString(lifeFile, "{rozbité");
@@ -744,18 +761,31 @@ public final class EngineCheck {
             did[0] = null;
             model.replies.add(new ToolCallRequest("decide", new ObjectMapper().readTree(decide.formatted(act))));
             if (act.equals("speak")) model.replies.add("Have you looked at the stars?");
-            engine.live(true, x -> did[0] = x);
+            engine.live(true, 3, x -> did[0] = x);
             waitFor(() -> did[0] != null, 4000);
             waitIdle(engine, 4000);
             boolean web = broker.specs().stream().anyMatch(t -> t.name().equals("web_search"));
             check(act.equals(did[0]) || act.equals("read") && (!web || "nothing".equals(did[0])), "vlastní život: " + act + " -> " + did[0]);
         }
+        List<String> teased = new java.util.concurrent.CopyOnWriteArrayList<>();
+        engine.setLife(new Life(home.resolve("zivot-level.json")));
+        engine.setTease(x -> teased.add(x));
+        for (int level = 1; level <= 3; level++) {
+            did[0] = null;
+            if (level > 1) model.replies.add(new ToolCallRequest("decide", new ObjectMapper().readTree(decide.formatted("get_in_way"))));
+            if (level == 3) model.replies.add("Look at me instead.");
+            engine.live(true, level, x -> did[0] = x);
+            waitFor(() -> did[0] != null, 4000);
+            waitIdle(engine, 4000);
+            check((level == 3 ? "get_in_way" : "nothing").equals(did[0]) && teased.size() == (level == 3 ? 1 : 0), "úroveň " + level + ": " + did[0] + " " + teased);
+        }
+        engine.setLife(new Life(livedIn));
         check(engine.historySnapshot().stream().anyMatch(x -> x.contains("looked at the stars")), "vlastní život: její věta je v rozhovoru");
         check(Files.readString(livedIn).contains("bored"), "vlastní život: nálada je uložená");
         engine.onListening(true);
         int asked = model.requests.size();
         did[0] = null;
-        engine.live(true, x -> did[0] = x);
+        engine.live(true, 3, x -> did[0] = x);
         waitFor(() -> did[0] != null, 4000);
         check(model.requests.size() == asked && "nothing".equals(did[0]), "vlastní život: uživatel mluví, nerozhoduje se");
         engine.onListening(false);

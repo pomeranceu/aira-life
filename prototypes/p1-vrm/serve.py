@@ -33,9 +33,14 @@ FACES = os.environ.get("AIRA_LIFE_FACES", r"D:\AI\AIRA-Life-data\faces")
 
 
 def face(wanted):
-    """The portrait stored in the character's file (VRM 0 and 1), else FACES/<id>.jpg; (bytes, type) or None."""
+    """FACES/<id>.jpg (tools/portrait.js), else the portrait stored in the character's file (VRM 0 and 1); (bytes, type) or None."""
     if not re.fullmatch(r"[\w-]+", wanted):
         return None
+    try:
+        with open(os.path.join(FACES, wanted + ".jpg"), "rb") as f:
+            return f.read(), "image/jpeg"
+    except OSError:
+        pass
     try:
         with open(os.path.join(MOUNTS["models"], wanted, wanted + ".vrm"), "rb") as f:
             f.seek(12)
@@ -55,11 +60,10 @@ def face(wanted):
                     return f.read(view["byteLength"]), info["mimeType"]
     except (OSError, ValueError, KeyError, IndexError):
         pass
-    try:
-        with open(os.path.join(FACES, wanted + ".jpg"), "rb") as f:
-            return f.read(), "image/jpeg"
-    except OSError:
-        return None
+    return None
+
+
+NAMES = {"flow": "Sakura · růžovláska", "shino": "Mio · s copánky", "shuera": "Kira · krátkovláska"}
 
 
 def characters():
@@ -70,8 +74,8 @@ def characters():
     on_disk = {d for d in os.listdir(folder) if os.path.isfile(os.path.join(folder, d, d + ".vrm"))}
     listed = [{"id": c["id"], "label": c["label"], "size": c["size"], "downloaded": c["id"] in on_disk} for c in known]
     own = on_disk - {c["id"] for c in known} - {"esper-zero"}
-    return [{"id": "esper-zero", "label": "AIRA (Esper Zero)", "downloaded": True}] + listed + [
-        {"id": d, "label": d.replace("-", " ").title(), "downloaded": True} for d in sorted(own)]
+    return [{"id": "esper-zero", "label": "Aira · stříbrovláska", "downloaded": True}] + listed + [
+        {"id": d, "label": NAMES.get(d) or d.replace("-", " ").title(), "downloaded": True} for d in sorted(own)]
 
 
 def download_character(wanted):

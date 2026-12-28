@@ -22,7 +22,8 @@ import cz.aira.ai.api.AiTypes.ToolSpec;
 
 /**
  * Her own life: a mood that lasts to the next day, a wish and a diary, kept in one file. In a quiet moment the model decides
- * what she does (see {@link ConversationEngine#live}); everything here is harmless: words, her body, reading the web on fixed topics.
+ * what she does (see {@link ConversationEngine#live}); everything here is harmless: words, her body, reading the web on fixed topics and,
+ * only at level 3, two ways of teasing. She never closes, clicks or types anything on her own.
  */
 final class Life {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -31,6 +32,9 @@ final class Life {
     private static final int TOLD = 8;
     private static final int SPOKEN_ALONE = 3;
     private static final long ASLEEP_GAP_MS = 10 * 60_000;
+    private static final long TEASE_GAP_MS = 4 * 60_000;
+    private static final long LOOK_GAP_MS = 3 * 60_000;
+    static final List<String> TEASES = List.of("grab_cursor", "get_in_way");
 
     /** What she may read about on her own. Fixed, so that nothing from the talk can get into a search. */
     static final Map<String, String> TOPICS = Map.of("anime", "new anime this season", "games", "new indie games this week", "space", "space discovery news", "animals", "surprising animal facts",
@@ -41,6 +45,8 @@ final class Life {
     private final List<String> lastActs = new ArrayList<>();
     private int spokenAlone;
     private long spokeAt = Long.MIN_VALUE / 2;
+    private long lookedAt = Long.MIN_VALUE / 2;
+    private long teasedAt = Long.MIN_VALUE / 2;
 
     Life(Path file) {
         this.file = file;
@@ -62,11 +68,13 @@ final class Life {
     private boolean maySpeak(boolean awake, long nowMs) { return awake ? spokenAlone < SPOKEN_ALONE : nowMs - spokeAt > ASLEEP_GAP_MS; }
 
     /** What she can choose from now. The small model would only talk: nothing twice in a row, silence at most twice. */
-    synchronized List<String> choices(boolean awake, boolean body, boolean web, long nowMs) {
+    synchronized List<String> choices(boolean awake, boolean body, boolean web, boolean tease, boolean eyes, long nowMs) {
         List<String> out = new ArrayList<>(List.of("nothing"));
         if (maySpeak(awake, nowMs)) out.add("speak");
         if (body) out.add("move");
         if (web) out.add("read");
+        if (eyes && maySpeak(awake, nowMs) && nowMs - lookedAt > LOOK_GAP_MS) out.add("look");
+        if (tease && maySpeak(awake, nowMs) && nowMs - teasedAt > TEASE_GAP_MS) out.addAll(TEASES);
         int n = lastActs.size();
         if (n >= 1 && out.size() > 1 && (!lastActs.get(n - 1).equals("nothing") || n >= 2 && lastActs.get(n - 2).equals("nothing"))) out.remove(lastActs.get(n - 1));
         return out;
@@ -78,7 +86,9 @@ final class Life {
         field(p, "mood", "How you feel now, one to three words.");
         field(p, "why", "What really caused the mood, a few words.");
         field(p, "want", "What you would like now, a few words.");
-        choice(p, "act", "What you do now. nothing = stay quiet; speak = say something to the user; move = do something with your body, silently; read = read something on the web for yourself.", choices);
+        choice(p, "act", "What you do now. nothing = stay quiet; speak = say something to the user; move = do something with your body, silently; read = read something on the web for yourself."
+                + (choices.contains("look") ? " look = glance at the user's screen and say something about it." : "")
+                + (choices.contains(TEASES.get(0)) ? " grab_cursor = playfully take the user's mouse cursor for two seconds; get_in_way = walk to the middle of the screen in front of what they are doing." : ""), choices);
         if (choices.contains("move")) choice(p, "movement", "Only for move.", movements);
         if (choices.contains("read")) choice(p, "topic", "Only for read.", TOPICS.keySet().stream().sorted().toList());
         field(p, "about", "Only for speak: a new subject from your own life, opinions or memories, or a question; not what you two have already talked about.");
@@ -102,12 +112,14 @@ final class Life {
         if (said(text(a, "diary"), heard)) diary(text(a, "diary"));
         String act = a.path("act").asText("");
         if (!choices.contains(act)) { // it asked for what is not on offer (mostly talking again): something else she feels like
-            List<String> other = act.equals("speak") ? choices.stream().filter(c -> c.equals("move") || c.equals("read")).toList() : List.of();
+            List<String> other = act.equals("speak") ? choices.stream().filter(c -> c.equals("move") || c.equals("read") || c.equals("look") || TEASES.contains(c)).toList() : List.of();
             act = other.isEmpty() ? "nothing" : other.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(other.size()));
         }
         lastActs.add(act);
         if (lastActs.size() > 5) lastActs.remove(0);
-        if (act.equals("speak")) {
+        if (TEASES.contains(act)) teasedAt = nowMs;
+        if (act.equals("look")) lookedAt = nowMs;
+        if (act.equals("speak") || act.equals("look") || TEASES.contains(act)) { // she says something with it
             spokenAlone++;
             spokeAt = nowMs;
         }

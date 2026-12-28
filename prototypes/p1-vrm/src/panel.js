@@ -1,6 +1,6 @@
 // The call panel shared by every brain: call button, personality, key, transcript, typed messages.
 import { ClapDetector } from './claps.js';
-import { PERSONAS, ownWords } from './personas.js';
+import { PERSONAS, eyesOpen, ownWords } from './personas.js';
 import { fillVoices } from './voices.js';
 
 const OWN_WORDS = 3; // she speaks up on her own at most this many times before the user answers, each time after a longer quiet
@@ -41,8 +41,9 @@ export class LivePanel {
       $('live-text').value = '';
     };
     const own = $('live-own');
-    own.checked = localStorage.getItem('live-own') !== 'off';
-    own.onchange = () => localStorage.setItem('live-own', own.checked ? 'on' : 'off');
+    const was = localStorage.getItem('live-own');
+    own.value = /^[123]$/.test(was) ? was : was === 'off' ? '1' : '2'; // on/off before 2026-12-28
+    own.onchange = () => localStorage.setItem('live-own', own.value);
     this.heard();
     setInterval(() => this.maybeSpeak(), 1000);
     this.draw();
@@ -51,11 +52,16 @@ export class LivePanel {
   /** The user said something: the quiet starts again. */
   heard() { this.quietFrom = performance.now(); this.unanswered = 0; }
 
+  /** How much she does on her own: 1 only answers, 2 sometimes speaks or moves, 3 does what she wants (reads the web, teases). */
+  level() { return Number($('live-own').value); }
+
+  sendEyes() { this.core.send({ type: 'eyes', on: eyesOpen() }); }
+
   /** Quiet for long enough: she says something nobody asked for. */
   maybeSpeak() {
     const now = performance.now();
     if (!this.active || !this.ready || !this.awake || this.core.speakingSince || this.thinking) { this.quietFrom = now; return; }
-    if (!$('live-own').checked || this.unanswered >= OWN_WORDS || this.hearing?.()) return;
+    if (this.level() < 2 || this.unanswered >= OWN_WORDS || this.hearing?.()) return;
     if (now - this.quietFrom < PERSONAS[$('live-persona').value].quiet * 1000 * (this.unanswered + 1)) return;
     this.unanswered++;
     this.quietFrom = now;
@@ -65,7 +71,7 @@ export class LivePanel {
   /** The call has started: she speaks first. */
   welcome() {
     this.heard();
-    if (!$('live-own').checked) return;
+    if (this.level() < 2) return;
     const last = Number(localStorage.getItem('aira-last-talk'));
     this.speakUp(ownWords(this.lang, last ? (Date.now() - last) / 3600000 : null), true);
   }

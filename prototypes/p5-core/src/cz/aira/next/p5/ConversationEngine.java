@@ -262,15 +262,25 @@ public final class ConversationEngine implements AutoCloseable {
 
     void setLife(Life own) { life = own; }
 
+    private volatile Eyes eyes; // null = she never sees the screen
+
+    void setEyes(Eyes own) { eyes = own; }
+
+    private List<ToolSpec> specs() { return eyes == null ? broker.specs() : eyes.visible(broker.specs()); }
+
+    private volatile java.util.function.Predicate<String> tease = act -> false; // does it on the real screen; false = not now
+
+    void setTease(java.util.function.Predicate<String> how) { tease = how; }
+
     /** The user comes first: a decision in progress is dropped. */
     private void stopLiving() { living.cancel(); }
 
-    /** A quiet moment: she decides for herself what she does. {@code done} hears what it was. */
-    void live(boolean awake, java.util.function.Consumer<String> done) {
+    /** A quiet moment: she decides for herself what she does. Level 2 = words and her body, 3 = also the web and teasing. {@code done} hears what it was. */
+    void live(boolean awake, int level, java.util.function.Consumer<String> done) {
         worker.execute(() -> {
             String act = "nothing";
             try {
-                act = liveNow(awake);
+                act = level < 2 ? "nothing" : liveNow(awake, level >= 3);
             } catch (AiProviderException | RuntimeException e) {
                 LOG.warning("Vlastní rozhodnutí se nepovedlo: " + e.getMessage());
             }
@@ -280,7 +290,7 @@ public final class ConversationEngine implements AutoCloseable {
 
     private static final String BLIND = "You cannot see the user, their screen or their room: never say what they are doing, looking at or how they look.";
 
-    private String liveNow(boolean awake) throws AiProviderException {
+    private String liveNow(boolean awake, boolean free) throws AiProviderException {
         Life own = life;
         CancellationToken token = new CancellationToken();
         List<ChatMessage> talk;
@@ -291,7 +301,7 @@ public final class ConversationEngine implements AutoCloseable {
         }
         long t0 = System.nanoTime();
         long nowMs = t0 / 1_000_000;
-        List<String> choices = own.choices(awake, avatar.available(), broker.specs().stream().anyMatch(t -> t.name().equals("web_search")), nowMs);
+        List<String> choices = own.choices(awake, avatar.available(), free && specs().stream().anyMatch(t -> t.name().equals("web_search")), free, eyes != null && eyes.open(), nowMs);
         java.util.regex.Matcher nature = java.util.regex.Pattern.compile("YOUR NATURE: .*").matcher(persona);
         StringBuilder last = new StringBuilder();
         for (ChatMessage m : talk) last.append(m.role() == cz.aira.ai.api.AiTypes.Role.USER ? "\nUser: " : "\nYou: ").append(m.content());
@@ -318,6 +328,17 @@ public final class ConversationEngine implements AutoCloseable {
                 if (done == null || !done.ok()) return "nothing";
                 danced(move, done);
                 synchronized (lock) { notes.add("A moment ago you did this on your own, because you felt like it: " + spoken(move) + "."); }
+            }
+            case "look" -> {
+                ToolCallResult seen = broker.execute(new ToolCallRequest(Eyes.NAME, JSON.createObjectNode()), token);
+                if (!seen.success() || token.isCancelled()) return "nothing";
+                speakUp("(It is quiet and you glanced at the user's screen. " + seen.content().replaceAll("[()]", "")
+                        + " Say one or two short sentences about it on your own, fully in character: be curious, tease, comment or offer help. Do not list what is there and never read out private messages, names or numbers.)");
+            }
+            case "grab_cursor", "get_in_way" -> {
+                if (token.isCancelled() || !tease.test(act)) return "nothing";
+                speakUp("(You have just " + (act.equals("grab_cursor") ? "grabbed the user's mouse cursor for two seconds and let it go" : "walked to the middle of the screen, right in front of what the user is doing")
+                        + ", because you wanted attention. Say one short sentence about it, fully in character. " + BLIND + ")");
             }
             case "read" -> {
                 List<String> all = List.copyOf(Life.TOPICS.values());
@@ -614,7 +635,7 @@ public final class ConversationEngine implements AutoCloseable {
                 turn.bodyNotes.add(told("Na pokyn uživatele jsi právě přestala tančit. Řekni to krátce.", "You have just stopped dancing as the user asked. Say so in a short sentence."));
             }
             runCommandedMusicStop(turn);
-            List<ToolSpec> tools = new ArrayList<>(turn.note == null ? broker.specs() : List.of()); // on her own she only moves her body
+            List<ToolSpec> tools = new ArrayList<>(turn.note == null ? specs() : List.of()); // on her own she only moves her body
             if (turn.musicTried) { // just stopped: the 9B model started it again, or went on calling other tools
                 if (strongModel || Utterances.asksForDesktop(turn.userText)) tools.removeIf(t -> PLAYERS.contains(t.name()) || t.name().equals("music_stop"));
                 else tools.clear();
@@ -637,13 +658,14 @@ public final class ConversationEngine implements AutoCloseable {
             messages.add(ChatMessage.user(turn.note != null ? turn.note : cross && !Utterances.asksForDesktop(turn.userText) ? turn.userText + "\n" + rivalNote : turn.userText));
             boolean desktop = persona != null && Utterances.asksForDesktop(turn.userText);
             boolean direct = AgentPlan.media(turn.userText) != null || AgentPlan.page(turn.userText) != null
-                    || AgentPlan.beforeOpening(turn.userText) != null || AgentPlan.newVideoOf(turn.userText) != null || foundLink(turn) != null;
+                    || AgentPlan.beforeOpening(turn.userText) != null || AgentPlan.newVideoOf(turn.userText) != null || foundLink(turn) != null
+                    || specs().stream().anyMatch(t -> t.name().equals(Eyes.NAME)) && AgentPlan.looks(turn.userText);
             // A clear task never waits for a model, whichever one it is.
             // The truth about an unfinished task is not left to the model: told twice that it failed, the 9B one still said "I did make that file".
             String plain = turn.note == null && undoneFor > 0 && undoneFor-- > 0 && Utterances.asksIfDone(turn.userText)
                     ? told("Ne, po pravdě to hotové není. Řekni mi to ještě jednou a zkusím to znovu.", "No, honestly, that one isn't done. Tell me once more and I'll try again.") : null;
             String name = turn.note == null ? Utterances.tellsName(turn.userText) : "";
-            if (!name.isEmpty() && facts.get().stream().noneMatch(f -> f.contains(name)) && broker.specs().stream().anyMatch(t -> t.name().equals("remember")))
+            if (!name.isEmpty() && facts.get().stream().noneMatch(f -> f.contains(name)) && specs().stream().anyMatch(t -> t.name().equals("remember")))
                 broker.execute(new ToolCallRequest("remember", JSON.createObjectNode().put("fact", told("Uživatel se jmenuje ", "The user's name is ") + name + ".")), turn.token);
             // "Write there my name": the 9B model made one up ("Alex").
             if (plain == null && turn.note == null && name.isEmpty() && Utterances.wantsOwnName(turn.userText) && facts.get().stream().noneMatch(f -> f.contains("name is") || f.contains("jmenuje")))
@@ -1042,9 +1064,9 @@ public final class ConversationEngine implements AutoCloseable {
 
     /** "Vypni hudbu." / "Vypni to." while music plays: stopped by the core, the model is told the confirmed result. */
     private void runCommandedMusicStop(Turn turn) {
-        if (!Utterances.asksForMusicStop(turn.userText) || broker.specs().stream().noneMatch(t -> t.name().equals("music_stop"))) return;
+        if (!Utterances.asksForMusicStop(turn.userText) || specs().stream().noneMatch(t -> t.name().equals("music_stop"))) return;
         ToolCallResult r = broker.execute(new ToolCallRequest("music_stop", JSON.createObjectNode()), turn.token);
-        if ((!r.success() || r.content().startsWith("Žádná")) && broker.specs().stream().anyMatch(t -> t.name().equals("media_control"))) {
+        if ((!r.success() || r.content().startsWith("Žádná")) && specs().stream().anyMatch(t -> t.name().equals("media_control"))) {
             r = broker.execute(new ToolCallRequest("media_control", JSON.createObjectNode().put("action", "pause")), turn.token); // hers was silent: Spotify or the browser
             if (r.content().startsWith("Žádný")) r = new ToolCallResult("media_control", true, "Žádná hudba nehrála.");
         }
@@ -1493,7 +1515,7 @@ public final class ConversationEngine implements AutoCloseable {
                 ? "\n- Uživatel mluví hlasem; přepis řeči může obsahovat chyby, domysli rozumný význam."
                 : "\n- Uživatel píše.");
         if (!toolsUsable) out.append("\n- Nástroje teď nejsou k dispozici; když by byly potřeba, řekni to.");
-        else if (broker.specs().isEmpty()) out.append("\n- Internet a soubory teď nejsou k dispozici (nástroje vypnuté).");
+        else if (specs().isEmpty()) out.append("\n- Internet a soubory teď nejsou k dispozici (nástroje vypnuté).");
         for (String note : notes) out.append("\n- ").append(note);
         for (String note : avatar.takeNotes()) out.append("\n- ").append(note);
         for (String note : turn.bodyNotes) out.append("\n- ").append(note);
@@ -1514,7 +1536,7 @@ public final class ConversationEngine implements AutoCloseable {
             long t0 = System.nanoTime();
             CancellationToken token = new CancellationToken();
             try {
-                List<ToolSpec> tools = new ArrayList<>(broker.specs());
+                List<ToolSpec> tools = new ArrayList<>(specs());
                 if (avatar.available()) tools.add(0, avatar.toolSpec());
                 if (!tools.isEmpty() && !provider.supportsTools(model())) tools = List.of();
                 if (persona != null && !strongModel && !tools.isEmpty()) { // the first task waited 2.5 s for the tool list to be read
