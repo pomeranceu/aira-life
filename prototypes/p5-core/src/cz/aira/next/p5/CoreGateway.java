@@ -181,8 +181,10 @@ public final class CoreGateway extends WebSocketServer {
                 RoutingTtsProvider.parseMode(config.get(Keys.TTS_PROVIDER)), config.get(Keys.PERSONA_LANGUAGE),
                 neuralEngine.equals("pocket") ? java.util.Set.of("cs", "en") : RoutingTtsProvider.neuralLanguages(neuralEngine)), neural, qwen, windows);
         // Czech replies go to the Czech voice (router: persona language); that voice gets numbers as words etc.
-        java.util.function.UnaryOperator<String> voiceText = text ->
-                config.get(Keys.PERSONA_LANGUAGE).toLowerCase().startsWith("cs") ? TtsText.forCzechVoice(text) : text;
+        java.util.function.UnaryOperator<String> voiceText = raw -> {
+            String text = raw.replaceAll("\\[\\[[^\\]]*]]", " ").replaceAll(" {2,}", " ").strip(); // feelings the model made up ("[[huff]]") were read aloud
+            return config.get(Keys.PERSONA_LANGUAGE).toLowerCase().startsWith("cs") ? TtsText.forCzechVoice(text) : text;
+        };
         var tts = new AnnouncingTts(router, cues, this::sendJsonIf,
                 engineId -> "qwen".equals(engineId) ? "en" : config.get(Keys.PERSONA_LANGUAGE), engine::onAnnounced,
                 voiceText, trace, Boolean.getBoolean("aira.p5.verifySpeech") ? this::verifySpeech : null);

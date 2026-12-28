@@ -278,6 +278,8 @@ public final class ConversationEngine implements AutoCloseable {
         });
     }
 
+    private static final String BLIND = "You cannot see the user, their screen or their room: never say what they are doing, looking at or how they look.";
+
     private String liveNow(boolean awake) throws AiProviderException {
         Life own = life;
         CancellationToken token = new CancellationToken();
@@ -293,31 +295,33 @@ public final class ConversationEngine implements AutoCloseable {
         java.util.regex.Matcher nature = java.util.regex.Pattern.compile("YOUR NATURE: .*").matcher(persona);
         StringBuilder last = new StringBuilder();
         for (ChatMessage m : talk) last.append(m.role() == cz.aira.ai.api.AiTypes.Role.USER ? "\nUser: " : "\nYou: ").append(m.content());
+        String heard = talk.stream().filter(m -> m.role() == cz.aira.ai.api.AiTypes.Role.USER).map(ChatMessage::content).filter(t -> !t.startsWith("(")).collect(java.util.stream.Collectors.joining(" "));
         ChatResult r = provider.streamChat(new ChatRequest(model(), List.of(
                 ChatMessage.system("You are the inner voice of Aira, a grown woman who lives on the user's computer screen and has her own will. " + (nature.find() ? nature.group() : "")
                         + "\nNow it is " + now() + ". It is quiet: nobody asked you for anything. Decide by your mood, nature and what happened what you want to do now, and call decide. "
                         + "Be a person, not a servant: you may be bored, busy with your own thing, sulk, miss the user or leave them alone. Vary what you do. The mood changes slowly and for a real reason. "
-                        + "Never invent events, places or people. Write in English." + own.told() + "\n- What you did in the last quiet moments: " + own.lastActs()
+                        + "Never invent events, places or people. " + BLIND + " Write in English." + own.told() + "\n- What you did in the last quiet moments: " + own.lastActs()
                         + (awake ? "" : "\n- The user is busy with something else; speak only when it is worth disturbing them.")),
                 ChatMessage.user(last.isEmpty() ? "(You have not talked today.)" : "(Your last talk:" + last + "\n)")),
-                List.of(Life.decision(choices, avatar.actionIds())), 0.9, config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false), d -> { }, token);
+                List.of(Life.decision(choices, avatar.actionIds(), !heard.isEmpty())), 0.9, config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false), d -> { }, token);
         if (token.isCancelled() || r.toolCalls().isEmpty()) return "nothing";
         var a = r.toolCalls().get(0).arguments();
-        String act = own.decided(a, choices, nowMs);
+        String act = own.decided(a, choices, nowMs, heard);
         trace.log("life", "act", act, "decision", String.valueOf(a), "ms", (System.nanoTime() - t0) / 1_000_000);
         switch (act) {
-            case "speak" -> speakUp("(It is quiet and you speak up on your own because you want to. What is on your mind: " + a.path("about").asText("whatever you like").replaceAll("[()]", "")
-                    + " Say it in one or two short sentences, fully in character. Do not repeat yourself, do not ask whether the user is there.)");
+            case "speak" -> speakUp("(It is quiet and you speak up on your own because you want to, one or two short sentences, fully in character. " + BLIND
+                    + " Do not repeat yourself, do not ask whether the user is there. What is on your mind: " + a.path("about").asText("whatever you like").replaceAll("[()]", "") + ")");
             case "move" -> {
-                String move = a.path("movement").asText();
+                List<String> can = avatar.actionIds();
+                String move = can.contains(a.path("movement").asText()) || can.isEmpty() ? a.path("movement").asText() : can.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(can.size()));
                 AvatarBridge.Result done = avatar.hasAction(move) ? avatar.execute(JSON.createObjectNode().put("action", move), true) : null;
                 if (done == null || !done.ok()) return "nothing";
                 danced(move, done);
                 synchronized (lock) { notes.add("A moment ago you did this on your own, because you felt like it: " + spoken(move) + "."); }
             }
             case "read" -> {
-                String query = Life.TOPICS.get(a.path("topic").asText());
-                if (query == null) return "nothing";
+                List<String> all = List.copyOf(Life.TOPICS.values());
+                String query = Life.TOPICS.getOrDefault(a.path("topic").asText(), all.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(all.size())));
                 ToolCallResult found = broker.execute(new ToolCallRequest("web_search", JSON.createObjectNode().put("query", query)), token);
                 List<AgentPlan.Link> links = found.success() ? AgentPlan.links(found.content()) : List.of();
                 if (links.isEmpty()) return "nothing";

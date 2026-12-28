@@ -54,22 +54,25 @@ final class Life {
     }
 
     /** The user spoke to her. */
-    synchronized void answered() { spokenAlone = 0; }
+    synchronized void answered() {
+        spokenAlone = 0;
+        lastActs.clear();
+    }
 
     private boolean maySpeak(boolean awake, long nowMs) { return awake ? spokenAlone < SPOKEN_ALONE : nowMs - spokeAt > ASLEEP_GAP_MS; }
 
-    /** What she can choose from now; never the same thing three times in a row. */
+    /** What she can choose from now. The small model would only talk: nothing twice in a row, silence at most twice. */
     synchronized List<String> choices(boolean awake, boolean body, boolean web, long nowMs) {
         List<String> out = new ArrayList<>(List.of("nothing"));
         if (maySpeak(awake, nowMs)) out.add("speak");
         if (body) out.add("move");
         if (web) out.add("read");
         int n = lastActs.size();
-        if (n >= 2 && lastActs.get(n - 1).equals(lastActs.get(n - 2)) && out.size() > 1) out.remove(lastActs.get(n - 1));
+        if (n >= 1 && out.size() > 1 && (!lastActs.get(n - 1).equals("nothing") || n >= 2 && lastActs.get(n - 2).equals("nothing"))) out.remove(lastActs.get(n - 1));
         return out;
     }
 
-    static ToolSpec decision(List<String> choices, List<String> movements) {
+    static ToolSpec decision(List<String> choices, List<String> movements, boolean news) {
         ObjectNode schema = JSON.createObjectNode().put("type", "object");
         ObjectNode p = schema.putObject("properties");
         field(p, "mood", "How you feel now, one to three words.");
@@ -78,9 +81,10 @@ final class Life {
         choice(p, "act", "What you do now. nothing = stay quiet; speak = say something to the user; move = do something with your body, silently; read = read something on the web for yourself.", choices);
         if (choices.contains("move")) choice(p, "movement", "Only for move.", movements);
         if (choices.contains("read")) choice(p, "topic", "Only for read.", TOPICS.keySet().stream().sorted().toList());
-        field(p, "about", "Only for speak: what you want to say and why, in your own words.");
-        field(p, "diary", "One sentence worth remembering for weeks about the user or the two of you from the last talk, only what was really said. Empty when there is nothing new.");
-        schema.putArray("required").add("mood").add("why").add("want").add("act").add("diary");
+        field(p, "about", "Only for speak: a new subject from your own life, opinions or memories, or a question; not what you two have already talked about.");
+        if (news) field(p, "diary", "A fact the user said about themselves that is worth remembering for weeks, in their own words. Empty when there is none.");
+        schema.putArray("required").add("mood").add("why").add("want").add("act");
+        if (news) ((ArrayNode) schema.path("required")).add("diary");
         return new ToolSpec("decide", "What you feel and what you do now.", schema);
     }
 
@@ -91,13 +95,16 @@ final class Life {
         values.forEach(e::add);
     }
 
-    /** Takes over the mood, wish and diary; returns what she does, "nothing" for anything not offered. */
-    synchronized String decided(JsonNode a, List<String> choices, long nowMs) {
+    /** Takes over the mood, wish and diary; returns what she does. {@code heard}: the user's own words, the only source of facts. */
+    synchronized String decided(JsonNode a, List<String> choices, long nowMs, String heard) {
         for (String f : List.of("mood", "why", "want")) if (!text(a, f).isEmpty()) state.put(f, text(a, f));
         state.put("at", LocalDateTime.now().format(TIME));
-        diary(text(a, "diary"));
+        if (said(text(a, "diary"), heard)) diary(text(a, "diary"));
         String act = a.path("act").asText("");
-        if (!choices.contains(act)) act = "nothing";
+        if (!choices.contains(act)) { // it asked for what is not on offer (mostly talking again): something else she feels like
+            List<String> other = act.equals("speak") ? choices.stream().filter(c -> c.equals("move") || c.equals("read")).toList() : List.of();
+            act = other.isEmpty() ? "nothing" : other.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(other.size()));
+        }
         lastActs.add(act);
         if (lastActs.size() > 5) lastActs.remove(0);
         if (act.equals("speak")) {
@@ -122,6 +129,13 @@ final class Life {
         days.addObject().put("at", LocalDateTime.now().format(TIME)).put("text", said);
         while (days.size() > DIARY) days.remove(0);
         save();
+    }
+
+    /** At least half of the entry's longer words come from the user: the model wrote its own inventions down as facts (2026-12-28). */
+    static boolean said(String entry, String heard) {
+        List<String> words = java.util.Arrays.stream(entry.toLowerCase(Locale.ROOT).split("\\W+")).filter(w -> w.length() > 3 && !w.equals("user") && !w.equals("they") && !w.equals("their") && !w.equals("that")).toList();
+        var known = java.util.Set.copyOf(List.of(heard.toLowerCase(Locale.ROOT).split("\\W+")));
+        return !words.isEmpty() && words.stream().filter(known::contains).count() * 2 >= words.size();
     }
 
     /** Most words are the same. */

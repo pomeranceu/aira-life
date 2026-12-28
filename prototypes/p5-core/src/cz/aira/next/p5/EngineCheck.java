@@ -117,13 +117,14 @@ public final class EngineCheck {
         Life aira = new Life(lifeFile);
         check(aira.told().isEmpty() && aira.choices(true, false, false, 0).equals(List.of("nothing", "speak")), "život: začátek");
         String felt = "{\"mood\":\"happy\",\"why\":\"he praised me\",\"want\":\"to dance\",\"act\":\"%s\",\"diary\":\"The user has a big exam on Friday.\"}";
-        check(aira.decided(lj.readTree(felt.formatted("speak")), aira.choices(true, true, true, 0), 0).equals("speak"), "život: promluví");
-        aira.decided(lj.readTree(felt.formatted("speak")), List.of("nothing", "speak"), 1);
+        check(aira.decided(lj.readTree(felt.formatted("speak")), aira.choices(true, true, true, 0), 0, "I have a big exam on Friday.").equals("speak"), "život: promluví");
+        aira.decided(lj.readTree(felt.formatted("speak")), List.of("nothing", "speak"), 1, "I have a big exam on Friday.");
         check(!aira.choices(true, true, true, 2).contains("speak"), "život: ne třikrát totéž");
-        check(aira.decided(lj.readTree(felt.formatted("delete_files")), List.of("nothing", "speak"), 3).equals("nothing"), "život: jen nabídnuté");
+        check(aira.decided(lj.readTree(felt.formatted("delete_files")), List.of("nothing", "speak"), 3, "I have a big exam on Friday.").equals("nothing"), "život: jen nabídnuté");
         check(!aira.choices(false, true, true, 4).contains("speak") && aira.choices(false, true, true, 700_000).contains("speak"), "život: spící ruší nejvýš jednou za 10 minut");
-        aira.decided(lj.readTree(felt.formatted("speak")), List.of("nothing", "speak"), 5);
+        aira.decided(lj.readTree(felt.formatted("speak")), List.of("nothing", "speak"), 5, "I have a big exam on Friday.");
         check(!aira.choices(true, true, true, 6).contains("speak"), "život: bez odpovědi po třetí mlčí");
+        check(!Life.said("The user keeps staring at the exam paper, distracted by me", "I have a big exam on Friday."), "život: výmysl se do deníku nezapíše");
         aira.answered();
         check(aira.choices(true, true, true, 7).contains("speak"), "život: po odpovědi zase mluví");
         String again = new Life(lifeFile).told();
