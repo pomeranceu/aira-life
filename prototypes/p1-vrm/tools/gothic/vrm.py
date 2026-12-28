@@ -138,7 +138,8 @@ def child(bone):
     return next(doc["nodes"][c]["translation"] for c in doc["nodes"][at[bone]]["children"] if doc["nodes"][c].get("name", "").startswith("J_Bip"))
 
 
-legs = group("legs", [(f"J_Bip_{s}_{b}", {"capsule": {"offset": [0, 0, 0], "radius": r, "tail": child(f"J_Bip_{s}_{b}")}}) for s in "LR" for b, r in (("UpperLeg", .085 if YANDERE else .10), ("LowerLeg", .06))])
+THIGH = .055
+legs = group("legs", [(f"J_Bip_{s}_{b}", {"capsule": {"offset": [0, 0, 0], "radius": r, "tail": child(f"J_Bip_{s}_{b}")}}) for s in "LR" for b, r in (("UpperLeg", THIGH if YANDERE else .10), ("LowerLeg", .06))])
 springs = []
 
 
@@ -146,8 +147,36 @@ def spring(name, chain, use, radius, stiff, gravity, drag):
     springs.append({"name": name, "colliderGroups": use, "joints": [{"node": at[n], "hitRadius": radius, "stiffness": stiff, "gravityPower": gravity, "gravityDir": [0, -1, 0], "dragForce": drag} for n in chain]})
 
 
+MOST = .05
+up = {c: i for i, n in enumerate(doc["nodes"]) for c in n.get("children", [])}
+
+
+def place(i):
+    """Where a node is in the model at rest."""
+    p = [0, 0, 0]
+    while i is not None:
+        n = doc["nodes"][i]
+        x, y, z, w = n.get("rotation", [0, 0, 0, 1])
+        t = [2 * (y * p[2] - z * p[1]), 2 * (z * p[0] - x * p[2]), 2 * (x * p[1] - y * p[0])]
+        p = [p[0] + w * t[0] + y * t[2] - z * t[1], p[1] + w * t[1] + z * t[0] - x * t[2], p[2] + w * t[2] + x * t[1] - y * t[0]]
+        p = [a + b for a, b in zip(p, n.get("translation", [0, 0, 0]))]
+        i = up.get(i)
+    return p
+
+
+def gap(i, side):
+    """From a node to the thigh's axis."""
+    p, a, b = place(i), place(at[f"J_Bip_{side}_UpperLeg"]), place(at[f"J_Bip_{side}_LowerLeg"])
+    d = [q - o for q, o in zip(b, a)]
+    t = min(1, max(0, sum((q - o) * e for q, o, e in zip(p, a, d)) / sum(e * e for e in d)))
+    return sum((q - o - t * e) ** 2 for q, o, e in zip(p, a, d)) ** .5
+
+
 for i in range(18):
     spring("skirt", [f"Skirt_Base_{i:02d}_{j}" for j in range(4)] + [f"Skirt_Base_{i:02d}_3_end"], [legs], .02, 3.5, .2 if YANDERE else .05, .6)
+    if YANDERE:  # her narrow skirt: each joint keeps the distance from the thigh it has at rest; more blew it up into a bell
+        for joint, tail in zip(springs[-1]["joints"], springs[-1]["joints"][1:]):
+            joint["hitRadius"] = round(min(MOST, max(.005, min(gap(tail["node"], s) for s in "LR") - THIGH - .002)), 4)
 for cage in sorted(n[:-2] for n in at if re.fullmatch(r"Hair_Cage_(._)?\d\d_0", n or "")):
     chain = [f"{cage}_{j}" for j in range(9) if f"{cage}_{j}" in at]
     spring("long hair", [*chain, chain[-1] + "_end"], [upper], .01, 1.1, .8, .45)
