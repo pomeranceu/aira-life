@@ -4,13 +4,14 @@ import json
 import struct
 import sys
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 
 HANG = 7  # degrees
-WAIST = .12
 SRC, REF, OUT = sys.argv[sys.argv.index("--") + 1:]
 KEEP = {"Skirt_Tiers": .25, "Under_Tiers": .25, "Bodice": .2, "Boot_L": .2, "Boot_R": .2, "Sleeve_L": .25, "Sleeve_R": .25,
         "Bonnet": .25, "Rose": .25, "Hair_Long": .4, "Bow_Back": .4,
@@ -122,23 +123,81 @@ def armpits():
 
 ROUNDS = 40
 armpits()
-if "yandere" in SRC:  # a narrower waist through all layers at once, so that none comes out of another
-    _, back, chest = arm.matrix_world @ arm.data.bones["J_Bip_C_Chest"].head_local
-    for o in meshes:
-        kind = o.name.split(".")[0]
-        if kind not in ("Tilko", "Spodni_Top", "Ramena", "Sukne", "Opasek", "Retezy"):
-            continue
-        inv = o.matrix_world.inverted()
-        limb = {g.index for g in o.vertex_groups if g.name.endswith(("Arm", "Hand"))}
-        for v in o.data.vertices:
-            q = o.matrix_world @ v.co
-            body = max(0, 1 - sum(g.weight for g in v.groups if g.group in limb))
-            tight = float(np.interp(q.z - chest, [-.16, -.07, .01, .11], [0, 1, 1, 0]))
-            tight = tight * tight * (3 - 2 * tight) * body
-            close = float(np.interp(q.z - chest, [.05, .13], [.035, 0])) * body if kind in ("Tilko", "Spodni_Top", "Ramena") else 0
-            q.x *= 1 - WAIST * tight - close
-            q.y = back + (q.y - back) * (1 - WAIST * .45 * tight - close)
-            v.co = inv @ q
+
+
+def fit(shirt, under, skin):
+    """The shirt lies on the body instead of hanging from the chest; what it covers of the layers below goes away, so nothing comes through."""
+    part = {o.name.split(".")[0]: o for o in meshes}
+    shirt, under, skin = part[shirt], part[under], part[skin]
+
+    def tree(o):
+        M = o.matrix_world
+        return BVHTree.FromPolygons([M @ v.co for v in o.data.vertices], [p.vertices[:] for p in o.data.polygons])
+
+    below, bare = tree(under), tree(skin)
+    M, inv = shirt.matrix_world, shirt.matrix_world.inverted()
+    P = [M @ v.co for v in shirt.data.vertices]
+    cloth = {i for p in shirt.data.polygons if "Tilko" in shirt.data.materials[p.material_index].name for i in p.vertices}
+    hems = [i for i in range(len(P)) if i not in cloth]
+    hem = KDTree(len(hems))
+    for i in hems:
+        hem.insert(P[i], i)
+    hem.balance()
+    inside = lambda p: min(1, hem.find(p)[2] / .02)  # 0 at a hem, 1 well under the shirt
+    move = np.zeros((len(P), 3))
+    for i in cloth:
+        for surface, above in ((below, .0035 - .006 * inside(P[i])), (bare, .004)):
+            at, n, _, far = surface.find_nearest(P[i], .05)
+            if at is None:
+                continue
+            out = (P[i] - at).dot(n)
+            if far - abs(out) < .003:  # over the layer, not beside its edge
+                move[i] = n * min(0, above - out)
+                break
+    chest = (arm.matrix_world @ arm.data.bones["J_Bip_C_Chest"].head_local).z
+    move *= np.interp([p.z - chest for p in P], [.09, .14], [1, 0])[:, None]  # the straps stay
+    _, same = np.unique(np.round(np.array(P), 5), axis=0, return_inverse=True)
+    same = same.ravel()
+    e = np.array([x.vertices[:] for x in shirt.data.edges if x.vertices[0] in cloth and x.vertices[1] in cloth])
+    e = np.unique(np.sort(same[e], 1), axis=0)
+    e = e[e[:, 0] != e[:, 1]]
+    n = same.max() + 1
+    much = np.bincount(e.ravel(), minlength=n).clip(1)
+    mine = np.array(sorted(cloth))
+    count = np.bincount(same[mine], minlength=n).clip(1)
+    for k in range(3):
+        w = np.bincount(same[mine], move[mine, k], n) / count
+        for _ in range(12):
+            w = .5 * w + .5 * (np.bincount(e[:, 0], w[e[:, 1]], n) + np.bincount(e[:, 1], w[e[:, 0]], n)) / much
+        move[mine, k] = w[same[mine]]
+    near = KDTree(len(mine))
+    for i in mine:
+        near.insert(P[i], int(i))
+    near.balance()
+    for i, v in enumerate(shirt.data.vertices):  # the hems go with the cloth beside them
+        v.co = inv @ (P[i] + Vector(move[i if i in cloth else near.find(P[i])[1]]))
+    print("GOT shirt closer by mm", np.percentile(np.linalg.norm(move[mine], axis=1) * 1000, [10, 50, 90]).round(1))
+    over = tree(shirt)
+    for o, deep in ((under, .007), (skin, .003)):
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        if o is under:
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+            bm.normal_update()
+        turn = o.matrix_world.to_3x3()
+        hidden = {v for v in bm.verts if (o.matrix_world @ v.co).z < chest + .11 and over.ray_cast(o.matrix_world @ v.co - turn @ v.normal * .006, turn @ v.normal, .02)[0]}
+        for v in hidden:
+            v.co -= v.normal * deep * inside(o.matrix_world @ v.co)
+        for _ in range(4):  # a rim stays under the hems
+            hidden = {v for v in hidden if all(x.other_vert(v) in hidden for x in v.link_edges) and not v.is_boundary}
+        bmesh.ops.delete(bm, geom=list(hidden), context="VERTS")
+        bm.to_mesh(o.data)
+        bm.free()
+        print("GOT hidden under the shirt", o.name, len(hidden))
+
+
+if "yandere" in SRC:
+    fit("Tilko", "Spodni_Top", "Ramena")
 if "yandere" in SRC:  # her skirt stood out too much: every pleat hangs lower, half way to straight down
     for i in range(18):
         for j, turn in ((0, HANG), (1, HANG * .6)):

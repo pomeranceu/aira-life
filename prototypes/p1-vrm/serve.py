@@ -66,8 +66,8 @@ def face(wanted):
     return None
 
 
-BASIC = {"lilith", "arielle"}  # the user's choice (2026-12-28); everyone else is in the tab "Přidané"
-NAMES = {"lilith": "Lilith · gotička", "arielle": "Arielle · princezna", "flow": "Sakura · panenka", "shino": "Mio · námořnice", "shuera": "Kira · sportovkyně"}
+BASIC = {"lilith", "arielle", "rika-yandere"}  # the user's choice (2026-12-28); everyone else is in the tab "Přidané"
+NAMES = {"lilith": "Lilith · gotička", "rika-yandere": "Rika · yandere", "arielle": "Arielle · princezna", "flow": "Sakura · panenka", "shino": "Mio · námořnice", "shuera": "Kira · sportovkyně"}
 
 
 def name_of(wanted):
