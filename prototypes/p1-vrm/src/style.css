@@ -90,8 +90,8 @@ body.live #core-reply, body.live #core-history { display: none; }
 #live-chat input, .key input { flex: 1; min-width: 0; background: #262a3d; color: var(--text); border: 1px solid #3a3f58; border-radius: 6px; padding: 6px 8px; font: inherit; }
 #live-panel details { margin-top: 12px; }
 
-/* AIRA Life on the desktop (desktop.js): bubble in the strip above her, pill at her feet, bar at her side. */
-html.overlay:has(#bar) #stage { inset: calc(40px + var(--up, 0px)) auto auto var(--left, 0px); width: calc(100% - var(--left, 0px) - var(--right, 0px)); height: calc(100% - 40px - var(--up, 0px)); }
+/* AIRA Life on the desktop (desktop.js): bubble in the strip above her (40px), pill in the one under her feet (34px, both also in overlay.js), bar at her side. */
+html.overlay:has(#bar) #stage { inset: calc(40px + var(--up, 0px)) auto auto var(--left, 0px); width: calc(100% - var(--left, 0px) - var(--right, 0px)); height: calc(100% - 40px - 34px - var(--up, 0px)); }
 html.overlay.padded #stage { inset: 0 !important; width: 100% !important; height: 100% !important; }
 html.held.hanging #bubble { top: auto; bottom: calc(100% - var(--grip-y) + 24px); left: var(--grip-x); right: auto; margin: 0; transform: translateX(-50%); }
 html.held #bar, html.held #pill, html.held #write, html.hanging #prefs, html.held #prefs, html.padded #prefs { visibility: hidden; }
