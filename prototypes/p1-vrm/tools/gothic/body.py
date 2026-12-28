@@ -9,6 +9,7 @@ import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
+HANG = 7  # degrees
 SRC, REF, OUT = sys.argv[sys.argv.index("--") + 1:]
 KEEP = {"Skirt_Tiers": .25, "Under_Tiers": .25, "Bodice": .2, "Boot_L": .2, "Boot_R": .2, "Sleeve_L": .25, "Sleeve_R": .25,
         "Bonnet": .25, "Rose": .25, "Hair_Long": .4, "Bow_Back": .4,
@@ -54,6 +55,80 @@ for a in list(bpy.data.actions):
 for p in arm.pose.bones:
     p.matrix_basis = Matrix.Identity(4)
 bpy.context.view_layer.update()
+
+
+
+def armpits():
+    """The files bind her sides to the nearest bone, which is the arm hanging next to them: lifted arms tore the waist up.
+    The arm moves only what lies on it (its surface faces away from the arm bone), with a soft edge measured along the skin."""
+    skin = next((o for o in meshes if o.name.split(".")[0] == "Ramena"), None)
+    if not skin:
+        return
+    armful = [f"J_Bip_{s}_{b}" for s in "LR" for b in ("UpperArm", "LowerArm", "Hand")]
+
+    def read(o):
+        n = len(o.data.vertices)
+        P, N = np.empty(n * 3), np.empty(n * 3)
+        o.data.vertices.foreach_get("co", P)
+        o.data.vertices.foreach_get("normal", N)
+        M = np.array(o.matrix_world)
+        return P.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3], N.reshape(-1, 3) @ M[:3, :3].T
+
+    def write(o, a):
+        """`a` = how much each vertex belongs to the arm; the bones within the arm and within the body keep their shares."""
+        name = {g.index: g.name for g in o.vertex_groups}
+        group = lambda n: o.vertex_groups.get(n) or o.vertex_groups.new(name=n)
+        x = read(o)[0][:, 0]
+        for v in o.data.vertices:
+            old = {name[g.group]: g.weight for g in v.groups if g.weight > 0}
+            limb = {n: w for n, w in old.items() if n in armful}
+            rest = {n: w for n, w in old.items() if n not in armful}
+            limb = limb if sum(limb.values()) > .02 else {f"J_Bip_{'L' if x[v.index] > 0 else 'R'}_UpperArm": 1}
+            rest = rest if sum(rest.values()) > .02 else {"J_Bip_C_UpperChest": 1}
+            for part, share in ((limb, a[v.index]), (rest, 1 - a[v.index])):
+                total = sum(part.values())
+                for n, w in part.items():
+                    group(n).add([v.index], float(w / total * share), "REPLACE")
+
+    P, N = read(skin)
+    arms = np.zeros(len(P))
+    for s in "LR":
+        a, b, c = (np.array(arm.matrix_world @ arm.data.bones[f"J_Bip_{s}_{n}"].head_local) for n in ("UpperArm", "LowerArm", "Hand"))
+        side = np.sign(P[:, 0]) == np.sign(a[0])
+        for start, end, first in ((a, b, .015), (b, c, 0)):
+            d = (end - start) / np.linalg.norm(end - start)
+            t = (P - start) @ d
+            out = P - start - t[:, None] * d
+            far = np.linalg.norm(out, axis=1)
+            arms[side & (t > first) & (far < .065) & ((np.sum(out * N, 1) > .2 * far) | (start is b) | (t > .15))] = 1
+    _, same = np.unique(np.round(P, 5), axis=0, return_inverse=True)  # the file splits vertices along seams
+    same = same.ravel()
+    e = np.array([x.vertices[:] for x in skin.data.edges])
+    e = np.unique(np.sort(same[e], 1), axis=0)
+    e = e[e[:, 0] != e[:, 1]]
+    n = same.max() + 1
+    much = np.bincount(e.ravel(), minlength=n).clip(1)
+    w = np.bincount(same, arms) / np.bincount(same)
+    for _ in range(ROUNDS):
+        w = .5 * w + .5 * (np.bincount(e[:, 0], w[e[:, 1]], n) + np.bincount(e[:, 1], w[e[:, 0]], n)) / much
+    w = w[same]
+    write(skin, w)
+    for o in meshes:  # sleeveless tops stay on the body
+        if o.name.split(".")[0] in ("Tilko", "Spodni_Top"):
+            write(o, np.zeros(len(o.data.vertices)))
+    print("GOT armpits", len(P), "on the arm", round(float(w.mean()), 3))
+
+
+ROUNDS = 40
+armpits()
+if "yandere" in SRC:  # her skirt stood out too much: every pleat hangs lower, half way to straight down
+    for i in range(18):
+        for j, turn in ((0, HANG), (1, HANG * .6)):
+            p = arm.pose.bones[f"Skirt_Base_{i:02d}_{j}"]
+            down = Vector((0, 0, -1))
+            axis = down.cross(Vector((-p.head.x, -p.head.y, 0)).normalized())
+            p.matrix = Matrix.Translation(p.head) @ Matrix.Rotation(np.radians(turn), 4, axis) @ Matrix.Translation(-p.head) @ p.matrix
+            bpy.context.view_layer.update()
 
 for side in "LR":
     todo = [f"J_Bip_{side}_{n}" for n in ["UpperArm", "LowerArm", "Hand"]] + [f"J_Bip_{side}_{f}{i}" for f in ("Thumb", "Index", "Middle", "Ring", "Little") for i in (1, 2)]

@@ -138,7 +138,7 @@ def child(bone):
     return next(doc["nodes"][c]["translation"] for c in doc["nodes"][at[bone]]["children"] if doc["nodes"][c].get("name", "").startswith("J_Bip"))
 
 
-legs = group("legs", [(f"J_Bip_{s}_{b}", {"capsule": {"offset": [0, 0, 0], "radius": r, "tail": child(f"J_Bip_{s}_{b}")}}) for s in "LR" for b, r in (("UpperLeg", .10), ("LowerLeg", .06))])
+legs = group("legs", [(f"J_Bip_{s}_{b}", {"capsule": {"offset": [0, 0, 0], "radius": r, "tail": child(f"J_Bip_{s}_{b}")}}) for s in "LR" for b, r in (("UpperLeg", .085 if YANDERE else .10), ("LowerLeg", .06))])
 springs = []
 
 
@@ -147,7 +147,7 @@ def spring(name, chain, use, radius, stiff, gravity, drag):
 
 
 for i in range(18):
-    spring("skirt", [f"Skirt_Base_{i:02d}_{j}" for j in range(4)] + [f"Skirt_Base_{i:02d}_3_end"], [legs], .02, 3.5, .05, .6)
+    spring("skirt", [f"Skirt_Base_{i:02d}_{j}" for j in range(4)] + [f"Skirt_Base_{i:02d}_3_end"], [legs], .02, 3.5, .2 if YANDERE else .05, .6)
 for cage in sorted(n[:-2] for n in at if re.fullmatch(r"Hair_Cage_(._)?\d\d_0", n or "")):
     chain = [f"{cage}_{j}" for j in range(9) if f"{cage}_{j}" in at]
     spring("long hair", [*chain, chain[-1] + "_end"], [upper], .01, 1.1, .8, .45)
