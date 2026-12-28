@@ -155,6 +155,7 @@ public final class CoreGateway extends WebSocketServer {
         store = opened;
         engine = new ConversationEngine(config, bus, cues.provider(new ScriptOrModelProvider(windowBrain ? openAi : ollama)), broker, avatar, store,
                 Path.of(System.getProperty("aira.p5.prompt", "prompts/aira-system.cs.txt")), this::sendJson, trace);
+        if (windowBrain) engine.setLife(new Life(home.resolve("zivot.json")));
         if (lists != null) {
             engine.setOpenList(lists::open);
             engine.setOpenDraft(draft::open, () -> draft.usedAt() > lists.usedAt());
@@ -384,7 +385,13 @@ public final class CoreGateway extends WebSocketServer {
             var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(voiceUrl(voice) + "/v1/audio/voices/prepare"))
                     .timeout(Duration.ofSeconds(90)).POST(java.net.http.HttpRequest.BodyPublishers.ofString(
                             JSON.createObjectNode().put("voice", voice).put("language", lang).toString())).build();
-            var res = java.net.http.HttpClient.newHttpClient().send(req, java.net.http.HttpResponse.BodyHandlers.ofString());
+            java.net.http.HttpResponse<String> res = null;
+            for (int left = 60; res == null; left--) try { // the anime voices load up to two minutes after the core starts
+                res = java.net.http.HttpClient.newHttpClient().send(req, java.net.http.HttpResponse.BodyHandlers.ofString());
+            } catch (java.net.ConnectException e) {
+                if (left == 0 || !voice.equals(wantedVoice)) throw e;
+                Thread.sleep(2000);
+            }
             if (res.statusCode() != 200) throw new java.io.IOException(res.body());
         } catch (Exception e) {
             LOG.warning("Hlas " + voice + " se nepodařilo připravit: " + e.getMessage());
@@ -499,6 +506,7 @@ public final class CoreGateway extends WebSocketServer {
                     if (m.path("call").asBoolean()) attention.wake(); // the call button works without a microphone too
                     if (!windowBrain || attention.awake()) engine.speakUp(m.path("text").asText(""));
                 }
+                case "life" -> engine.live(attention.awake(), act -> sendJson(Map.of("type", "life.done", "act", act)));
                 case "chat.new" -> engine.newConversation();
                 case "turn.stop" -> engine.interrupt();
                 case "speech.played" -> played.played(m.path("gen").asLong(), m.path("bytes").asLong());

@@ -23,12 +23,14 @@ export function startOverlay({ renderer, controls, canvas }) {
     let over = false;
     if (state.x >= 0) {
       const dpr = renderer.getPixelRatio();
+      const y = Math.floor(canvas.height - 1 - (state.y - canvas.offsetTop) * dpr); // the bubble's strip is above the canvas
       const x = Math.floor(state.x * dpr);
-      const y = Math.floor(canvas.height - 1 - state.y * dpr);
       if (x >= 0 && y >= 0 && x < canvas.width && y < canvas.height) {
         gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
         over = px[3] > ALPHA_HIT;
       }
+      const el = document.elementFromPoint(state.x, state.y); // buttons, bubble, settings
+      over ||= Boolean(el && el !== canvas && el !== document.body && el !== document.documentElement);
     }
     state.checks += 1;
     if (over) state.hits += 1;
@@ -52,6 +54,8 @@ export function startOverlay({ renderer, controls, canvas }) {
   };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
+
+  window.addEventListener('contextmenu', (e) => { if (state.over && !e.target.closest('input, textarea')) { e.preventDefault(); bridge?.menu(); } });
 
   canvas.addEventListener('wheel', (e) => {
     if (!e.ctrlKey || !state.over) return;

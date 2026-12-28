@@ -6,5 +6,10 @@ contextBridge.exposeInMainWorld('aira', {
   dragStart: () => ipcRenderer.send('drag-start'),
   dragEnd: () => ipcRenderer.send('drag-end'),
   resizeBy: (factor) => ipcRenderer.send('resize-by', Number(factor)),
+  menu: () => ipcRenderer.send('menu'),
+  show: () => ipcRenderer.send('show'),
+  hide: () => ipcRenderer.send('hide'),
+  calling: (on) => ipcRenderer.send('calling', Boolean(on)),
+  onCommand: (fn) => ipcRenderer.on('command', (_e, name) => fn(String(name))),
   report: (r) => ipcRenderer.send('report', r),
 });

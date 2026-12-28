@@ -1,0 +1,167 @@
+package cz.aira.next.p5;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import cz.aira.ai.api.AiTypes.ToolSpec;
+
+/**
+ * Her own life: a mood that lasts to the next day, a wish and a diary, kept in one file. In a quiet moment the model decides
+ * what she does (see {@link ConversationEngine#live}); everything here is harmless: words, her body, reading the web on fixed topics.
+ */
+final class Life {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
+    private static final int DIARY = 200;
+    private static final int TOLD = 8;
+    private static final int SPOKEN_ALONE = 3;
+    private static final long ASLEEP_GAP_MS = 10 * 60_000;
+
+    /** What she may read about on her own. Fixed, so that nothing from the talk can get into a search. */
+    static final Map<String, String> TOPICS = Map.of("anime", "new anime this season", "games", "new indie games this week", "space", "space discovery news", "animals", "surprising animal facts",
+            "food", "unusual desserts from around the world", "music", "new city pop and anime songs", "japan", "interesting places in Japan", "odd_news", "funny odd news this week");
+
+    private final Path file;
+    private final ObjectNode state;
+    private final List<String> lastActs = new ArrayList<>();
+    private int spokenAlone;
+    private long spokeAt = Long.MIN_VALUE / 2;
+
+    Life(Path file) {
+        this.file = file;
+        ObjectNode read = JSON.createObjectNode();
+        if (Files.exists(file)) try {
+            if (JSON.readTree(Files.readString(file)) instanceof ObjectNode o) read = o;
+        } catch (IOException e) { // kept aside, not lost
+            try { Files.move(file, file.resolveSibling(file.getFileName() + ".vadny"), StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) { }
+        }
+        state = read;
+    }
+
+    /** The user spoke to her. */
+    synchronized void answered() { spokenAlone = 0; }
+
+    private boolean maySpeak(boolean awake, long nowMs) { return awake ? spokenAlone < SPOKEN_ALONE : nowMs - spokeAt > ASLEEP_GAP_MS; }
+
+    /** What she can choose from now; never the same thing three times in a row. */
+    synchronized List<String> choices(boolean awake, boolean body, boolean web, long nowMs) {
+        List<String> out = new ArrayList<>(List.of("nothing"));
+        if (maySpeak(awake, nowMs)) out.add("speak");
+        if (body) out.add("move");
+        if (web) out.add("read");
+        int n = lastActs.size();
+        if (n >= 2 && lastActs.get(n - 1).equals(lastActs.get(n - 2)) && out.size() > 1) out.remove(lastActs.get(n - 1));
+        return out;
+    }
+
+    static ToolSpec decision(List<String> choices, List<String> movements) {
+        ObjectNode schema = JSON.createObjectNode().put("type", "object");
+        ObjectNode p = schema.putObject("properties");
+        field(p, "mood", "How you feel now, one to three words.");
+        field(p, "why", "What really caused the mood, a few words.");
+        field(p, "want", "What you would like now, a few words.");
+        choice(p, "act", "What you do now. nothing = stay quiet; speak = say something to the user; move = do something with your body, silently; read = read something on the web for yourself.", choices);
+        if (choices.contains("move")) choice(p, "movement", "Only for move.", movements);
+        if (choices.contains("read")) choice(p, "topic", "Only for read.", TOPICS.keySet().stream().sorted().toList());
+        field(p, "about", "Only for speak: what you want to say and why, in your own words.");
+        field(p, "diary", "One sentence worth remembering for weeks about the user or the two of you from the last talk, only what was really said. Empty when there is nothing new.");
+        schema.putArray("required").add("mood").add("why").add("want").add("act").add("diary");
+        return new ToolSpec("decide", "What you feel and what you do now.", schema);
+    }
+
+    private static void field(ObjectNode p, String name, String text) { p.putObject(name).put("type", "string").put("description", text); }
+
+    private static void choice(ObjectNode p, String name, String text, List<String> values) {
+        ArrayNode e = p.putObject(name).put("type", "string").put("description", text).putArray("enum");
+        values.forEach(e::add);
+    }
+
+    /** Takes over the mood, wish and diary; returns what she does, "nothing" for anything not offered. */
+    synchronized String decided(JsonNode a, List<String> choices, long nowMs) {
+        for (String f : List.of("mood", "why", "want")) if (!text(a, f).isEmpty()) state.put(f, text(a, f));
+        state.put("at", LocalDateTime.now().format(TIME));
+        diary(text(a, "diary"));
+        String act = a.path("act").asText("");
+        if (!choices.contains(act)) act = "nothing";
+        lastActs.add(act);
+        if (lastActs.size() > 5) lastActs.remove(0);
+        if (act.equals("speak")) {
+            spokenAlone++;
+            spokeAt = nowMs;
+        }
+        save();
+        return act;
+    }
+
+    private static String text(JsonNode a, String field) {
+        String s = a.path(field).asText("").replaceAll("\\s+", " ").strip();
+        return s.length() > 220 ? s.substring(0, 220) : s;
+    }
+
+    /** Something she did or lived through. The same thing is not written twice. */
+    synchronized void diary(String entry) {
+        String said = entry.replaceAll("\\s+", " ").strip();
+        if (said.length() < 8 || said.matches("(?i)(empty|nothing|none|n/a)\\b.{0,20}")) return;
+        ArrayNode days = state.withArray("diary");
+        for (JsonNode d : days) if (alike(d.path("text").asText(), said)) return;
+        days.addObject().put("at", LocalDateTime.now().format(TIME)).put("text", said);
+        while (days.size() > DIARY) days.remove(0);
+        save();
+    }
+
+    /** Most words are the same. */
+    static boolean alike(String a, String b) {
+        var x = new java.util.HashSet<>(List.of(a.toLowerCase(Locale.ROOT).split("\\W+")));
+        var y = new java.util.HashSet<>(List.of(b.toLowerCase(Locale.ROOT).split("\\W+")));
+        int smaller = Math.min(x.size(), y.size());
+        x.retainAll(y);
+        return x.size() >= 0.75 * smaller;
+    }
+
+    /** For her prompt; "" before her first decision. */
+    synchronized String told() {
+        StringBuilder out = new StringBuilder();
+        if (state.hasNonNull("mood")) out.append("\n- Your mood ").append(ago(state.path("at").asText())).append(": ").append(state.path("mood").asText()).append(", because ").append(state.path("why").asText())
+                .append(". You would like: ").append(state.path("want").asText()).append(". Let it colour what you say and what you agree to; never announce it like a report.");
+        JsonNode days = state.path("diary");
+        if (!days.isEmpty()) out.append("\n- Your own memories (true; bring one up only when it fits, never recite them):");
+        for (int i = Math.max(0, days.size() - TOLD); i < days.size(); i++) out.append("\n  * ").append(ago(days.get(i).path("at").asText())).append(": ").append(days.get(i).path("text").asText());
+        return out.toString();
+    }
+
+    synchronized String lastActs() { return lastActs.isEmpty() ? "nothing yet" : String.join(", ", lastActs); }
+
+    private static String ago(String at) {
+        try {
+            long m = ChronoUnit.MINUTES.between(LocalDateTime.parse(at, TIME), LocalDateTime.now());
+            return m < 10 ? "now" : m < 90 ? m + " minutes ago" : m < 36 * 60 ? Math.round(m / 60.0) + " hours ago" : Math.round(m / 1440.0) + " days ago";
+        } catch (java.time.format.DateTimeParseException e) {
+            return "some time ago";
+        }
+    }
+
+    private void save() {
+        try {
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(tmp, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(state), StandardCharsets.UTF_8);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            java.util.logging.Logger.getLogger("aira.p5").warning("Deník se neuložil: " + e.getMessage());
+        }
+    }
+}

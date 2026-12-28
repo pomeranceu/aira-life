@@ -98,7 +98,7 @@ if (-not $NoQwen) {
 if ($Wait) {
     # Models take a while to load; report when each port answers (at most ~2 minutes).
     $ports = [ordered]@{ stt = 8765; "tts-$TtsEngine" = $TtsPort }
-    if ($TtsEngine -eq 'pocket') { $ports['tts-anime'] = 8768 }
+    # Not the anime voices (8768): they load the longest and the core picks them up when they are ready.
     if (-not $NoQwen) { $ports['tts-qwen'] = 8080 }
     $ports['ollama'] = 11434
     $deadline = (Get-Date).AddSeconds(120)

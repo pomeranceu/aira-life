@@ -93,6 +93,8 @@ public final class AvatarBridge {
 
     public boolean available() { return connected && !actions.isEmpty(); }
 
+    public List<String> actionIds() { return connected ? actions.stream().map(Action::id).toList() : List.of(); }
+
     public Set<String> gestures() { return gestures; }
 
     public Set<String> emotions() { return emotions; }

@@ -252,7 +252,81 @@ public final class ConversationEngine implements AutoCloseable {
             recent.put(turn.id, turn);
         }
         speech.stop(); // anything still playing is interrupted (SpeechFinished -> onSpeechFinished)
+        stopLiving();
+        if (life != null) life.answered();
         worker.execute(() -> run(turn));
+    }
+
+    private volatile Life life; // her mood and diary; null = she only answers
+    private volatile CancellationToken living = new CancellationToken();
+
+    void setLife(Life own) { life = own; }
+
+    /** The user comes first: a decision in progress is dropped. */
+    private void stopLiving() { living.cancel(); }
+
+    /** A quiet moment: she decides for herself what she does. {@code done} hears what it was. */
+    void live(boolean awake, java.util.function.Consumer<String> done) {
+        worker.execute(() -> {
+            String act = "nothing";
+            try {
+                act = liveNow(awake);
+            } catch (AiProviderException | RuntimeException e) {
+                LOG.warning("Vlastní rozhodnutí se nepovedlo: " + e.getMessage());
+            }
+            done.accept(act);
+        });
+    }
+
+    private String liveNow(boolean awake) throws AiProviderException {
+        Life own = life;
+        CancellationToken token = new CancellationToken();
+        List<ChatMessage> talk;
+        synchronized (lock) {
+            if (own == null || persona == null || active != null || userSpeaking || pendingFragment != null) return "nothing";
+            living = token;
+            talk = List.copyOf(history.subList(Math.max(0, history.size() - 10), history.size()));
+        }
+        long t0 = System.nanoTime();
+        long nowMs = t0 / 1_000_000;
+        List<String> choices = own.choices(awake, avatar.available(), broker.specs().stream().anyMatch(t -> t.name().equals("web_search")), nowMs);
+        java.util.regex.Matcher nature = java.util.regex.Pattern.compile("YOUR NATURE: .*").matcher(persona);
+        StringBuilder last = new StringBuilder();
+        for (ChatMessage m : talk) last.append(m.role() == cz.aira.ai.api.AiTypes.Role.USER ? "\nUser: " : "\nYou: ").append(m.content());
+        ChatResult r = provider.streamChat(new ChatRequest(model(), List.of(
+                ChatMessage.system("You are the inner voice of Aira, a grown woman who lives on the user's computer screen and has her own will. " + (nature.find() ? nature.group() : "")
+                        + "\nNow it is " + now() + ". It is quiet: nobody asked you for anything. Decide by your mood, nature and what happened what you want to do now, and call decide. "
+                        + "Be a person, not a servant: you may be bored, busy with your own thing, sulk, miss the user or leave them alone. Vary what you do. The mood changes slowly and for a real reason. "
+                        + "Never invent events, places or people. Write in English." + own.told() + "\n- What you did in the last quiet moments: " + own.lastActs()
+                        + (awake ? "" : "\n- The user is busy with something else; speak only when it is worth disturbing them.")),
+                ChatMessage.user(last.isEmpty() ? "(You have not talked today.)" : "(Your last talk:" + last + "\n)")),
+                List.of(Life.decision(choices, avatar.actionIds())), 0.9, config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000), false), d -> { }, token);
+        if (token.isCancelled() || r.toolCalls().isEmpty()) return "nothing";
+        var a = r.toolCalls().get(0).arguments();
+        String act = own.decided(a, choices, nowMs);
+        trace.log("life", "act", act, "decision", String.valueOf(a), "ms", (System.nanoTime() - t0) / 1_000_000);
+        switch (act) {
+            case "speak" -> speakUp("(It is quiet and you speak up on your own because you want to. What is on your mind: " + a.path("about").asText("whatever you like").replaceAll("[()]", "")
+                    + " Say it in one or two short sentences, fully in character. Do not repeat yourself, do not ask whether the user is there.)");
+            case "move" -> {
+                String move = a.path("movement").asText();
+                AvatarBridge.Result done = avatar.hasAction(move) ? avatar.execute(JSON.createObjectNode().put("action", move), true) : null;
+                if (done == null || !done.ok()) return "nothing";
+                danced(move, done);
+                synchronized (lock) { notes.add("A moment ago you did this on your own, because you felt like it: " + spoken(move) + "."); }
+            }
+            case "read" -> {
+                String query = Life.TOPICS.get(a.path("topic").asText());
+                if (query == null) return "nothing";
+                ToolCallResult found = broker.execute(new ToolCallRequest("web_search", JSON.createObjectNode().put("query", query)), token);
+                List<AgentPlan.Link> links = found.success() ? AgentPlan.links(found.content()) : List.of();
+                if (links.isEmpty()) return "nothing";
+                String title = links.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(Math.min(4, links.size()))).title();
+                own.diary("I read on the web, out of my own curiosity: \"" + title.replaceAll("[\\[\\]\"]", "") + "\"");
+            }
+            default -> { }
+        }
+        return act;
     }
 
     /** She says something nobody asked for. Skipped when the user or she is in the middle of something. */
@@ -318,6 +392,7 @@ public final class ConversationEngine implements AutoCloseable {
     public void onListening(boolean listening) {
         synchronized (lock) {
             userSpeaking = listening;
+            if (listening) stopLiving();
             transcribing = !listening; // an utterance ended: its transcript follows (onTranscript clears it)
             if (pendingFragment == null) return;
             if (fragmentTimer != null) fragmentTimer.cancel(false);
@@ -1396,7 +1471,7 @@ public final class ConversationEngine implements AutoCloseable {
     /** Template + body capabilities + the current situation and one-shot notes. Caller holds the lock. */
     private String systemPrompt(Turn turn, boolean toolsUsable) {
         StringBuilder out = new StringBuilder((persona != null ? persona : promptTemplate).replace("{AVATAR_CAPABILITIES}", avatar.promptText(english())));
-        if (english()) return out + "\n\nSITUATION\n- Now it is " + now() + ".\n- "
+        if (english()) return out + "\n\nSITUATION\n- Now it is " + now() + "." + (life == null ? "" : life.told()) + "\n- "
                 + (history.isEmpty() ? "The talk is just starting." : "The talk is under way, do not greet again.")
                 + (turn.source == TurnSource.VOICE ? "\n- The user is speaking; the transcript may contain errors, work out what was meant." : "")
                 + (toolsUsable ? "" : "\n- Tools are not available now; say so if one is needed.")

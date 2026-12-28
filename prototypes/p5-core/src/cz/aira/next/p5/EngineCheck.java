@@ -112,6 +112,25 @@ public final class EngineCheck {
         lists.execute(lj.readTree("{\"list\":\"shopping list\",\"clear\":true}"), go);
         check(lists.open().equals("\"shopping list\":  (other lists: trip)"), "seznam: smazat všechno, ví o druhém: " + lists.open());
         for (Path f : List.of(listDir.resolve("shopping list.txt"), listDir.resolve("trip.txt"), listDir)) Files.delete(f);
+        // ---- her own life: mood and diary last, choices stay within what is allowed
+        Path lifeFile = Files.createTempDirectory("aira-zivot").resolve("zivot.json");
+        Life aira = new Life(lifeFile);
+        check(aira.told().isEmpty() && aira.choices(true, false, false, 0).equals(List.of("nothing", "speak")), "život: začátek");
+        String felt = "{\"mood\":\"happy\",\"why\":\"he praised me\",\"want\":\"to dance\",\"act\":\"%s\",\"diary\":\"The user has a big exam on Friday.\"}";
+        check(aira.decided(lj.readTree(felt.formatted("speak")), aira.choices(true, true, true, 0), 0).equals("speak"), "život: promluví");
+        aira.decided(lj.readTree(felt.formatted("speak")), List.of("nothing", "speak"), 1);
+        check(!aira.choices(true, true, true, 2).contains("speak"), "život: ne třikrát totéž");
+        check(aira.decided(lj.readTree(felt.formatted("delete_files")), List.of("nothing", "speak"), 3).equals("nothing"), "život: jen nabídnuté");
+        check(!aira.choices(false, true, true, 4).contains("speak") && aira.choices(false, true, true, 700_000).contains("speak"), "život: spící ruší nejvýš jednou za 10 minut");
+        aira.decided(lj.readTree(felt.formatted("speak")), List.of("nothing", "speak"), 5);
+        check(!aira.choices(true, true, true, 6).contains("speak"), "život: bez odpovědi po třetí mlčí");
+        aira.answered();
+        check(aira.choices(true, true, true, 7).contains("speak"), "život: po odpovědi zase mluví");
+        String again = new Life(lifeFile).told();
+        check(again.contains("happy") && again.indexOf("exam") == again.lastIndexOf("exam") && again.contains("exam"), "život: přežije restart, deník bez opakování: " + again);
+        Files.writeString(lifeFile, "{rozbité");
+        check(new Life(lifeFile).told().isEmpty() && Files.exists(lifeFile.resolveSibling("zivot.json.vadny")), "život: poškozený soubor se odloží");
+
         // ---- the open text: changed in place, what is missing is said, the user's own changes stay
         Path draftDir = Files.createTempDirectory("aira-text");
         boolean[] rewritten = {false};
@@ -713,6 +732,32 @@ public final class EngineCheck {
                 + "<body><nav>menu</nav><p>Ahoj&nbsp;světe</p><p>Druhý &#x161;</p></body></html>";
         String text = WebTools.pageText(html);
         check(text.equals("T & X\nAhoj světe\nDruhý š"), "HTML na text: [" + text.replace("\n", "|") + "]");
+
+        // 9) a quiet moment: she decides, it really happens and lands in her memory; the user comes first
+        Path livedIn = home.resolve("zivot.json");
+        engine.setLife(new Life(livedIn));
+        engine.setPersona("YOUR NATURE: Proud.\n{AVATAR_CAPABILITIES}", false);
+        String[] did = {null};
+        String decide = "{\"mood\":\"bored\",\"why\":\"it is quiet\",\"want\":\"attention\",\"act\":\"%s\",\"movement\":\"sit_down\",\"topic\":\"space\",\"about\":\"the stars tonight\",\"diary\":\"\"}";
+        for (String act : List.of("move", "speak", "read", "nothing")) {
+            did[0] = null;
+            model.replies.add(new ToolCallRequest("decide", new ObjectMapper().readTree(decide.formatted(act))));
+            if (act.equals("speak")) model.replies.add("Have you looked at the stars?");
+            engine.live(true, x -> did[0] = x);
+            waitFor(() -> did[0] != null, 4000);
+            waitIdle(engine, 4000);
+            boolean web = broker.specs().stream().anyMatch(t -> t.name().equals("web_search"));
+            check(act.equals(did[0]) || act.equals("read") && (!web || "nothing".equals(did[0])), "vlastní život: " + act + " -> " + did[0]);
+        }
+        check(engine.historySnapshot().stream().anyMatch(x -> x.contains("looked at the stars")), "vlastní život: její věta je v rozhovoru");
+        check(Files.readString(livedIn).contains("bored"), "vlastní život: nálada je uložená");
+        engine.onListening(true);
+        int asked = model.requests.size();
+        did[0] = null;
+        engine.live(true, x -> did[0] = x);
+        waitFor(() -> did[0] != null, 4000);
+        check(model.requests.size() == asked && "nothing".equals(did[0]), "vlastní život: uživatel mluví, nerozhoduje se");
+        engine.onListening(false);
 
         engine.close();
         store.close();

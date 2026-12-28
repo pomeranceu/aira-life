@@ -5,8 +5,14 @@
 // several monitors with different scaling. The page is the P1-P3 viewer in overlay mode, served by
 // prototypes/p1-vrm/serve.py (the animation system is reused, not copied).
 //
+// Started without --test it is the whole AIRA Life app: it starts the core and services hidden (start_aira.ps1),
+// shows her when the page answers, has a menu (right click, tray) and ends the core when it quits.
+//
 // Options: --fps=30|60  --display=<index>  --test  (test API on 127.0.0.1:5199, probe window behind)
-const { app, BrowserWindow, ipcMain, screen, globalShortcut } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, screen, session, globalShortcut } = require('electron');
+const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
 const http = require('http');
 const path = require('path');
 
@@ -16,11 +22,18 @@ const arg = (name, def) => {
 };
 const FPS = Number(arg('fps', 60));
 const TEST = Boolean(arg('test', false));
-const VIEWER = `http://127.0.0.1:5173/?overlay=1&fps=${FPS}${TEST ? '&mute=1' : ''}`;
+const DATA = 'D:\\AI\\AIRA-Life-data';
+const PAGE = 'http://127.0.0.1:8792';
+const TOKEN = crypto.randomBytes(16).toString('hex');
+const VIEWER = TEST ? `http://127.0.0.1:5173/?overlay=1&fps=${FPS}&mute=1` : `${PAGE}/?overlay=1&fps=${FPS}&core=5290&token=${TOKEN}&brain=window`;
+const CORE_SCRIPT = path.join(__dirname, '..', 'p5-core', 'start_aira.ps1');
 const ASPECT = 0.62; // width / height of the character window
 const MIN_H = 260;
 
+const ICON = path.join(__dirname, 'icon.png');
+
 let win = null;
+let tray = null;
 let probe = null;
 const state = { hit: false, ignoring: true, dragging: false, drag: null, resizes: 0, renderer: {} };
 
@@ -43,22 +56,84 @@ function setIgnore(ignore) {
   win.setIgnoreMouseEvents(ignore, { forward: true });
 }
 
-function createWindow() {
+/** Bottom right corner of the chosen display. */
+function home() {
   const displays = screen.getAllDisplays();
   const d = displays[Number(arg('display', 0))] ?? screen.getPrimaryDisplay();
   const height = Math.round(d.workArea.height * 0.7);
   const width = Math.round(height * ASPECT);
+  return { x: d.workArea.x + d.workArea.width - width - 40, y: d.workArea.y + d.workArea.height - height, width, height };
+}
+
+function createWindow() {
   win = new BrowserWindow({
-    x: d.workArea.x + d.workArea.width - width - 40, y: d.workArea.y + d.workArea.height - height,
-    width, height, transparent: true, frame: false, resizable: false, hasShadow: false,
-    alwaysOnTop: true, skipTaskbar: false, backgroundColor: '#00000000', title: 'AIRA',
+    ...home(), transparent: true, frame: false, resizable: false, hasShadow: false,
+    alwaysOnTop: true, skipTaskbar: false, backgroundColor: '#00000000', title: 'AIRA Life', icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false,
-      sandbox: true, backgroundThrottling: false },
+      sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
   win.setAlwaysOnTop(true, 'floating');
   win.setIgnoreMouseEvents(true, { forward: true });
-  win.loadURL(VIEWER);
+  if (TEST) win.loadURL(VIEWER); else loadWhenServed();
+  // Only her own page runs in this window; everything else belongs to the user's browser.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${new URL(VIEWER).origin}/`)) e.preventDefault(); });
   win.on('closed', () => app.quit());
+}
+
+// ---- the app: core, menu, tray ---------------------------------------------------------------------
+let core = null;
+function startCore() {
+  fs.mkdirSync(DATA, { recursive: true });
+  const log = fs.openSync(path.join(DATA, 'aira-life.log'), 'w');
+  core = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', CORE_SCRIPT],
+    { windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, AIRA_NO_BROWSER: '1', AIRA_CORE_TOKEN: TOKEN } });
+}
+
+/** The core only; Whisper, voices and the model keep running, so the next start is quick. */
+function stopCore() {
+  core?.kill();
+  spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', CORE_SCRIPT, '-Stop'], { windowsHide: true, timeout: 15000 });
+}
+
+function loadWhenServed() {
+  http.get(`${PAGE}/`, (res) => { res.resume(); if (!win?.isDestroyed()) win.loadURL(VIEWER); })
+    .on('error', () => setTimeout(() => { if (win && !win.isDestroyed()) loadWhenServed(); }, 500));
+}
+
+const tell = (command) => { win.show(); win.webContents.send('command', command); };
+function menu(inCall) {
+  return Menu.buildFromTemplate([
+    { label: inCall ? 'Zavěsit' : 'Zavolat', click: () => tell('call') },
+    { label: 'Napsat jí', click: () => { tell('chat'); win.focus(); } },
+    { label: 'Přestaň mluvit', click: () => tell('stop') },
+    { label: 'Tichý režim (jen text)', type: 'checkbox', checked: win.webContents.isAudioMuted(), click: (i) => win.webContents.setAudioMuted(i.checked) },
+    { type: 'separator' },
+    { label: 'Vždy navrchu', type: 'checkbox', checked: win.isAlwaysOnTop(), click: (i) => win.setAlwaysOnTop(i.checked, 'floating') },
+    { label: 'Vrátit do rohu', click: () => { win.setBounds(home()); win.show(); } },
+    { label: win.isVisible() ? 'Schovat' : 'Ukázat', click: () => (win.isVisible() ? win.hide() : win.show()) },
+    { label: 'Nastavení', click: () => { tell('settings'); win.focus(); } },
+    { type: 'separator' },
+    { label: 'Ukončit', click: () => app.quit() },
+  ]);
+}
+let calling = false;
+ipcMain.on('calling', (_e, on) => { calling = Boolean(on); });
+ipcMain.on('menu', () => menu(calling).popup({ window: win }));
+ipcMain.on('show', () => win.showInactive());
+ipcMain.on('hide', () => win.hide());
+
+function startApp() {
+  // The microphone is for her page only; nothing else is allowed.
+  const mine = (url) => { try { return new URL(url).origin === PAGE; } catch { return false; } };
+  session.defaultSession.setPermissionRequestHandler((wc, what, done, d) => done(what === 'media' && mine(d.requestingUrl ?? wc.getURL())));
+  session.defaultSession.setPermissionCheckHandler((_wc, what, origin) => what === 'media' && mine(origin));
+  startCore();
+  createWindow();
+  tray = new Tray(ICON);
+  tray.setToolTip('AIRA Life');
+  tray.on('click', () => win.show());
+  tray.on('right-click', () => tray.popUpContextMenu(menu(calling)));
 }
 
 ipcMain.on('hit', (_e, over) => {
@@ -149,9 +224,19 @@ function startTestApi() {
   }).listen(5199, '127.0.0.1');
 }
 
-app.whenReady().then(() => {
-  createWindow();
-  if (TEST) { createProbe(); startTestApi(); }
-  globalShortcut.register('Control+Alt+Q', () => app.quit()); // emergency exit for a window without frame
-});
-app.on('will-quit', () => globalShortcut.unregisterAll());
+if (TEST) {
+  app.whenReady().then(() => {
+    createWindow();
+    createProbe();
+    startTestApi();
+    globalShortcut.register('Control+Alt+Q', () => app.quit()); // tests only: on a Czech keyboard this types a backslash
+  });
+  app.on('will-quit', () => globalShortcut.unregisterAll());
+} else {
+  app.setPath('userData', path.join(DATA, 'app'));
+  if (app.requestSingleInstanceLock()) {
+    app.on('second-instance', () => win?.show());
+    app.whenReady().then(startApp);
+    app.on('will-quit', stopCore);
+  } else app.quit();
+}

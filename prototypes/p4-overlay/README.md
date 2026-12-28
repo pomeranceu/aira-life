@@ -1,3 +1,12 @@
+# AIRA Life – desktopová aplikace
+
+`AIRA.cmd` (nebo zástupce „AIRA Life“) spustí Electron: postava stojí na ploše, jádro a služby běží skrytě
+(`../p5-core/start_aira.ps1`, záznam `D:\AI\AIRA-Life-data\aira-life.log`). Najetí myší ukáže lištu (zavolat, napsat,
+umlčet, nastavení, schovat), pravé tlačítko nabídku, tažení postavu přesune, Ctrl + kolečko změní velikost.
+Ukončení v nabídce nebo u ikony vedle hodin zastaví i jádro. Vzhled je v `../p1-vrm/src/desktop.js`.
+
+Původní zpráva k prototypu P4 následuje; testy se spouští s `--test`.
+
 # P4 – okno postavy jako overlay na ploše (prototyp)
 
 Electron 45 okno: průhledné, bez rámu, vždy navrchu; myš prochází skrz všude mimo postavu (test pixelu

@@ -304,11 +304,16 @@ async function connectCore(port, token) {
     if (new URLSearchParams(location.search).get('brain') === 'window') {
       const brain = $('live-brain');
       characterMenu($('live-character'), (text) => { $('live-status').textContent = text; }).catch((err) => console.warn('[p1] characters', err));
+      if (OVERLAY && !localStorage.getItem('live-brain')) { // the app has a profile of its own: works at once, without a key
+        localStorage.setItem('live-brain', 'cloud');
+        localStorage.setItem('live-text-model', 'local');
+      }
       if (localStorage.getItem('live-brain') === 'cloud') brain.value = 'cloud';
       brain.onchange = () => { localStorage.setItem('live-brain', brain.value); location.reload(); };
       if (brain.value === 'gemini') new (await import('./gemini.js')).GeminiLive(core);
       else new (await import('./cloud.js')).CloudBrain(core);
-      document.querySelector('[data-frame=bust]').click();
+      if (OVERLAY) (await import('./desktop.js')).startDesktop(core);
+      else document.querySelector('[data-frame=bust]').click();
     }
   } catch (err) {
     console.warn('[p5] core link failed', err);

@@ -89,3 +89,24 @@ body.live #core-reply, body.live #core-history { display: none; }
 #live-chat { display: flex; gap: 6px; }
 #live-chat input, #live-key { flex: 1; min-width: 0; background: #262a3d; color: var(--text); border: 1px solid #3a3f58; border-radius: 6px; padding: 6px 8px; font: inherit; }
 #live-panel details { margin-top: 12px; }
+
+/* AIRA Life on the desktop (desktop.js): bubble in the strip above her, pill at her feet, bar at her side. */
+html.overlay:has(#bar) #stage { top: 40px; height: calc(100% - 40px); }
+#bubble, #pill, #write, html.overlay #core-approval { position: fixed; background: rgba(20, 18, 28, 0.94); border: 1px solid rgba(255, 255, 255, 0.12); }
+#bubble { top: 4px; left: 8px; right: 8px; width: fit-content; max-height: 88px; margin: 0 auto; padding: 10px 14px; overflow-y: auto; border-radius: 16px; font-size: 15px; overflow-wrap: anywhere; scrollbar-width: none; }
+#pill { bottom: 6px; left: 50%; max-width: calc(100% - 16px); padding: 4px 12px 4px 26px; border-radius: 999px; transform: translateX(-50%); font-size: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+#pill::before { content: ''; position: absolute; left: 11px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #8a8fa3; }
+#pill[data-state=waiting]::before { background: #f0c674; }
+#pill[data-state=on]::before { background: #7fe0a0; }
+#pill[data-state=thinking]::before { background: var(--accent); }
+html.near #pill, #pill[data-state=off] { opacity: 1; }
+#bar { position: fixed; right: 6px; top: 50%; display: grid; gap: 8px; padding: 6px; background: rgba(20, 18, 28, 0.94); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+html.near #bar, #bar:focus-within { opacity: 1; pointer-events: auto; }
+#bar button { display: grid; width: 40px; height: 40px; padding: 0; place-items: center; }
+#bar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#write { bottom: 40px; left: 8px; right: 8px; display: flex; gap: 6px; padding: 8px; border-radius: 14px; }
+#write input { flex: 1; min-width: 0; padding: 8px 10px; background: #262a3d; color: var(--text); border: 1px solid #3a3f58; border-radius: 8px; font: inherit; }
+html.overlay #core-approval { bottom: 40px; left: 8px; right: 8px; z-index: 3; padding: 12px 14px; border-radius: 14px; }
+html.overlay.settings #panel { display: block; inset: 8px; width: auto; height: auto; z-index: 2; background: rgb(20, 18, 28); }
+#panel-close { position: sticky; top: 0; float: right; z-index: 1; background: var(--accent); color: #111; }
+@media (prefers-reduced-motion: reduce) { #pill, #bar { transition: none; } }

@@ -1,4 +1,2 @@
 @echo off
-title AIRA
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0prototypes\p5-core\start_aira.ps1"
-if errorlevel 1 pause
+start "" "%~dp0prototypes\p4-overlay\vendor\electron\electron.exe" "%~dp0prototypes\p4-overlay"
