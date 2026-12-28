@@ -10,6 +10,7 @@ from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
 HANG = 7  # degrees
+WAIST = .12
 SRC, REF, OUT = sys.argv[sys.argv.index("--") + 1:]
 KEEP = {"Skirt_Tiers": .25, "Under_Tiers": .25, "Bodice": .2, "Boot_L": .2, "Boot_R": .2, "Sleeve_L": .25, "Sleeve_R": .25,
         "Bonnet": .25, "Rose": .25, "Hair_Long": .4, "Bow_Back": .4,
@@ -121,6 +122,23 @@ def armpits():
 
 ROUNDS = 40
 armpits()
+if "yandere" in SRC:  # a narrower waist through all layers at once, so that none comes out of another
+    _, back, chest = arm.matrix_world @ arm.data.bones["J_Bip_C_Chest"].head_local
+    for o in meshes:
+        kind = o.name.split(".")[0]
+        if kind not in ("Tilko", "Spodni_Top", "Ramena", "Sukne", "Opasek", "Retezy"):
+            continue
+        inv = o.matrix_world.inverted()
+        limb = {g.index for g in o.vertex_groups if g.name.endswith(("Arm", "Hand"))}
+        for v in o.data.vertices:
+            q = o.matrix_world @ v.co
+            body = max(0, 1 - sum(g.weight for g in v.groups if g.group in limb))
+            tight = float(np.interp(q.z - chest, [-.16, -.07, .01, .11], [0, 1, 1, 0]))
+            tight = tight * tight * (3 - 2 * tight) * body
+            close = float(np.interp(q.z - chest, [.05, .13], [.035, 0])) * body if kind in ("Tilko", "Spodni_Top", "Ramena") else 0
+            q.x *= 1 - WAIST * tight - close
+            q.y = back + (q.y - back) * (1 - WAIST * .45 * tight - close)
+            v.co = inv @ q
 if "yandere" in SRC:  # her skirt stood out too much: every pleat hangs lower, half way to straight down
     for i in range(18):
         for j, turn in ((0, HANG), (1, HANG * .6)):
