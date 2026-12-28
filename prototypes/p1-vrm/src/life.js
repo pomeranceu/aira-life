@@ -7,6 +7,7 @@
 // after frame on held poses: the head turned 180 deg in the first P1 version). Each frame starts from
 // the mixer's own last output (`mixerPose`) and the offsets are recomputed from scratch.
 import * as THREE from 'three';
+import { VRMExpression, VRMExpressionMorphTargetBind } from '@pixiv/three-vrm';
 
 const deg = THREE.MathUtils.degToRad;
 const damp = (current, target, rate, dt) => current + (target - current) * (1 - Math.exp(-rate * dt));
@@ -108,7 +109,7 @@ const POSTURE_BONES = ['head', 'neck', 'upperChest', 'chest', 'leftShoulder', 'r
 
 export const VISEMES = ['aa', 'ih', 'ou', 'ee', 'oh'];
 // Maximum weight per mouth shape: wide open shapes are capped harder so speech never looks mechanical.
-const VISEME_GAIN = { aa: 0.62, oh: 0.55, ou: 0.5, ee: 0.5, ih: 0.45 };
+const VISEME_GAIN = { aa: 0.78, oh: 0.75, ou: 0.75, ee: 0.7, ih: 0.7 };
 const FACE_EMOTIONS = ['happy', 'relaxed', 'sad', 'angry', 'disgust', 'surprised', 'thinking', 'confused'];
 // Where the eyes go per emotion (offset of the gaze target, metres at the target distance).
 const EMOTION_GAZE = { sad: [0, -0.08], disgust: [-0.1, 0.02] };
@@ -150,6 +151,7 @@ export class Life {
       this.base.set(bone, new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(e[0]), deg(e[1]), deg(e[2]))));
     }
     this.names = new Set(Object.keys(vrm.expressionManager?.expressionMap ?? {}));
+    this.freeLips();
     // Same horizontal centring as the Neutral clip and the in-place Mixamo clips.
     this.hipsRest = this.h.getNormalizedBoneNode('hips').position.clone().setX(0).setZ(0);
     this.mixerPose = new Map();
@@ -178,6 +180,7 @@ export class Life {
 
   /** Mouth shapes for this frame (0..1 per viseme) and speech energy, from the speech player. */
   setMouth(weights, energy = 0) {
+    this.talking = Boolean(weights);
     for (const v of VISEMES) this.mouthTarget.set(v, weights?.[v] ?? 0);
     this.speechEnergy = energy;
   }
@@ -358,9 +361,32 @@ export class Life {
     this.updateFace(dt);
   }
 
+  /**
+   * VRoid's emotions also shape the mouth (joy holds it wide open), and speech on top of that cannot be seen. For each
+   * one the same mouth is added as a negative expression, "lips-<emotion>", which takes it away while she talks.
+   */
+  freeLips() {
+    this.lipsOf = new Map();
+    this.talk = 0;
+    const em = this.vrm.expressionManager;
+    for (const name of FACE_EMOTIONS) {
+      const free = new VRMExpression(`lips-${name}`);
+      for (const bind of em?.expressionMap[name]?.binds ?? []) {
+        const mesh = bind.primitives?.[0];
+        const names = mesh && (mesh.geometry.userData.targetNames ?? Object.keys(mesh.morphTargetDictionary ?? {}));
+        const index = names?.indexOf(names[bind.index]?.replace('_ALL_', '_MTH_')) ?? -1;
+        if (index >= 0 && index !== bind.index) free.addBind(new VRMExpressionMorphTargetBind({ primitives: bind.primitives, index, weight: -bind.weight }));
+      }
+      if (!free.binds.length) continue;
+      em.registerExpression(free);
+      this.lipsOf.set(name, free.expressionName);
+    }
+  }
+
   updateFace(dt) {
     const em = this.vrm.expressionManager;
     if (!em) return;
+    this.talk = damp(this.talk, this.talking ? 1 : 0, 8, dt);
     for (const name of FACE_EMOTIONS) {
       if (!this.names.has(name)) continue;
       let goal = this.emotion === name ? this.intensity : 0;
@@ -370,13 +396,15 @@ export class Life {
       }
       const w = damp(this.weights.get(name) ?? 0, goal, 5, dt);
       this.weights.set(name, w);
-      em.setValue(name, w);
+      const lips = this.lipsOf.get(name);
+      if (lips) em.setValue(lips, w * this.talk);
+      em.setValue(name, lips ? w : w * (1 - 0.5 * this.talk)); // other faces: a weaker emotion while she talks
     }
-    // Mouth: capped shapes, faster to open than to close, emotion's mouth softened while speaking.
+    // Mouth: capped shapes, quick enough for the lips to meet between two syllables (60-80 ms).
     for (const v of VISEMES) {
-      const goal = this.mouthTarget.get(v) * VISEME_GAIN[v];
+      const goal = this.mouthTarget.get(v) * VISEME_GAIN[v] * (this.lipsOf.size ? 1 : 0.8); // AIRA's own face has bigger shapes
       const cur = this.mouth.get(v);
-      const w = damp(cur, goal, goal > cur ? 18 : 12, dt);
+      const w = damp(cur, goal, goal > cur ? 34 : 28, dt);
       this.mouth.set(v, w);
       em.setValue(v, w);
     }

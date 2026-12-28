@@ -1,4 +1,4 @@
-"""Step 2 of 2: python vrm.py body.glb reference.vrm out.vrm - skeleton names, face expressions, toon materials and springs (VRM 1.0)."""
+"""Step 2 of 2: python vrm.py body.glb reference.vrm out.vrm [name] - skeleton names, face expressions, toon materials and springs (VRM 1.0)."""
 import json
 import math
 import re
@@ -13,7 +13,9 @@ def read(path):
     return json.loads(b[20:20 + n]), b[28 + n:]
 
 
-SRC, REF, OUT = sys.argv[1:]
+SRC, REF, OUT = sys.argv[1:4]
+NAME = (sys.argv[4:] or ["Lilith"])[0]
+PRINCESS = NAME != "Lilith"  # blond, bare arms, cloth in the colours of the file
 doc, data = read(SRC)
 ref, _ = read(REF)
 at = {n["name"]: i for i, n in enumerate(doc["nodes"])}
@@ -28,7 +30,7 @@ for k, e in v["expressions"]["preset"].items():
     e = {**e, "morphTargetBinds": [{**t, "node": face, "index": here.index(there[t["index"]])} for t in e["morphTargetBinds"]]}
     preset[k] = e
 meta = {k: x for k, x in v["meta"].items() if k != "thumbnailImage"}
-doc.setdefault("extensions", {})["VRMC_vrm"] = {"specVersion": "1.0", "meta": {**meta, "name": "Lilith"}, "lookAt": v["lookAt"], "expressions": {"preset": preset},
+doc.setdefault("extensions", {})["VRMC_vrm"] = {"specVersion": "1.0", "meta": {**meta, "name": NAME}, "lookAt": v["lookAt"], "expressions": {"preset": preset},
                                                "humanoid": {"humanBones": {k: {"node": at[rn[b["node"]]]} for k, b in v["humanoid"]["humanBones"].items()}}}
 
 
@@ -59,10 +61,10 @@ def image(png):
 
 SHEEN = image(satin())
 # How strongly each cloth shines (0-1).
-GLOSS = {"Latka": .10, "Latka_Podsivka": .06, "Saten": .30, "Kuze": .22, "Vinova": .12, "Ruze": .08, "Kov": .8}
+GLOSS = {"Latka": .10, "Latka_Podsivka": .06, "Saten": .30, "Kuze": .22, "Vinova": .12, "Ruze": .08, "Kov": .8, "Zlato": .55, "Stribro": .6, "Drahokam": .5, "Kuze_Bot": .3}
 
 # ---- materials: skin, eyes and hair as in the reference, cloth with soft shading so that the folds stay visible
-plain = lambda s: re.sub(r"(\.\d+)$|^GV_| \(Instance\)", "", re.sub(r"\.\d+$", "", s))
+plain = lambda s: re.sub(r"(\.\d+)$|^(GV|PR)_| \(Instance\)", "", re.sub(r"\.\d+$", "", s))
 rmat = {plain(m["name"]): m["extensions"]["VRMC_materials_mtoon"] for m in ref["materials"]}
 CLOTH = {"Latka": ([.017, .015, .021], [.005, .004, .007]), "Latka_Podsivka": ([.014, .012, .017], [.004, .003, .005]), "Saten": ([.032, .028, .038], [.008, .007, .010]),
          "Kuze": ([.016, .014, .018], [.004, .003, .004]), "Vinova": ([.220, .014, .036], [.070, .004, .012]), "Ruze": ([.330, .030, .055], [.090, .007, .014]), "Kov": ([.720, .700, .780], [.200, .190, .240])}
@@ -71,7 +73,12 @@ for m in doc["materials"]:
     tex = pbr.get("baseColorTexture")
     toon = {"specVersion": "1.0", "transparentWithZWrite": m.get("alphaMode") == "BLEND", "renderQueueOffsetNumber": 0, "shadeColorFactor": [.5, .45, .5], "shadingShiftFactor": -.1, "shadingToonyFactor": .35,
             "giEqualizationFactor": .9, "parametricRimColorFactor": [.05, .045, .06], "parametricRimFresnelPowerFactor": 4, "parametricRimLiftFactor": 0, "rimLightingMixFactor": 1, "outlineWidthMode": "none"}
-    if name in CLOTH:
+    if name == "Kuze_Ramena":  # shoulders of the princess: skin
+        toon.update(shadeColorFactor=[.80, .56, .60], shadingShiftFactor=-.05, shadingToonyFactor=.5, parametricRimColorFactor=[0, 0, 0])
+    elif PRINCESS and name not in rmat:
+        base = pbr.get("baseColorFactor", [1, 1, 1, 1])
+        toon["shadeColorFactor"] = [round(c * k, 4) for c, k in zip(base, (.50, .50, .62))]
+    elif name in CLOTH:
         pbr["baseColorFactor"], toon["shadeColorFactor"] = [*CLOTH[name][0], 1], CLOTH[name][1]
     elif name in rmat:
         r = rmat[name]
@@ -81,6 +88,8 @@ for m in doc["materials"]:
             pbr["baseColorFactor"] = [1, .945, .92, 1]
         if "HAIR" in name:
             toon.update(shadeColorFactor=[.42, .38, .54], shadingShiftFactor=0, shadingToonyFactor=.3)
+            if PRINCESS:
+                toon["shadeColorFactor"] = [.62, .46, .40]
             toon.update(matcapTexture={"index": SHEEN}, matcapFactor=[.13, .12, .16])
         elif "Body" in name:
             toon.update(shadeColorFactor=[.80, .56, .60], shadingShiftFactor=-.05, shadingToonyFactor=.5)
@@ -106,7 +115,7 @@ def group(name, shapes):
 
 rs = ref["extensions"]["VRMC_springBone"]
 # The dress over the body: hair lies on it, not in it (measured: distance of the cloth from the reference's balls).
-THICK = {"J_Bip_C_Spine": .065, "J_Bip_C_UpperChest": .055, "J_Bip_C_Neck": .012, "UpperArm": .055, "LowerArm": .075}
+THICK = {"J_Bip_C_Spine": .065, "J_Bip_C_UpperChest": .055, "J_Bip_C_Neck": .012, "UpperArm": .055, "LowerArm": .01 if PRINCESS else .075}
 
 
 def dressed(c):

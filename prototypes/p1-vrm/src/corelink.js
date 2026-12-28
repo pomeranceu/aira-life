@@ -616,6 +616,7 @@ export class CoreLink {
       for (let k = i; k < i + n; k += 1) e += data[k] * data[k];
       this.timeline.push([when + i / s.rate, Math.min(1, Math.sqrt(e / n) / 0.12)]);
     }
+    this.speech.track?.add(data, s.rate, when, ctx.currentTime);
     if (this.timeline.length > 6000) this.timeline.splice(0, 2000);
     if (!s.started) {
       s.started = true;
@@ -635,7 +636,8 @@ export class CoreLink {
     if (this.director.state !== 'sitting') this.setState('speaking', `sentence ${s.seq}`);
     this.queuedAction?.fire(); // a longer action the model started goes with this sentence
     if (this.music) this.music.audio.volume = this.musicVolume();
-    const method = this.speech.mode === 'wlipsync' && !s.lips ? 'rms' : this.speech.mode === 'text' ? 'rms' : this.speech.mode;
+    const mode = this.speech.mode;
+    const method = (mode === 'wlipsync' && !s.lips) || mode === 'text' || (mode === 'vowels' && !this.speech.track) ? 'rms' : mode;
     this.speech.current = { stream: true, start: 0, delay: this.speech.audioDelay, lips: s.lips, method, voice: `${s.engine}-${s.lang}`,
       energyAt: (t) => this.energyAt(t) };
     const duration = s.bytes ? s.bytes / 2 / s.rate : Math.max(1, s.text.length / CHARS_PER_SECOND);
@@ -706,6 +708,7 @@ export class CoreLink {
     this.scheduledBytes = 0;
     this.byteMarks = [];
     this.timeline = [];
+    this.speech.track?.clear();
     this.director.speak([], 0);
     this.director.gestures.stopAll(); // gestures fade out from where they are (no jump)
     this.speech.current = null;

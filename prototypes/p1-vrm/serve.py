@@ -65,7 +65,7 @@ def face(wanted):
     return None
 
 
-NAMES = {"lilith": "Lilith · gotička", "flow": "Sakura · růžovláska", "shino": "Mio · s copánky", "shuera": "Kira · krátkovláska"}
+NAMES = {"lilith": "Lilith · gotička", "arielle": "Arielle · princezna", "flow": "Sakura · růžovláska", "shino": "Mio · s copánky", "shuera": "Kira · krátkovláska"}
 
 
 def foreground():

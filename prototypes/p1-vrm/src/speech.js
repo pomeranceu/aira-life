@@ -4,6 +4,7 @@
 // the envelope are matched in order to the vowels of the sentence, and neighbouring vowels cross-fade.
 
 import { VISEME_OF } from './lipsync.js';
+import { MouthTrack, loadVowels } from './vowels.js';
 
 const VOWELS = { a: 'aa', á: 'aa', e: 'ee', é: 'ee', ě: 'ee', i: 'ih', í: 'ih', y: 'ih', ý: 'ih',
   o: 'oh', ó: 'oh', u: 'ou', ú: 'ou', ů: 'ou' };
@@ -48,13 +49,14 @@ function analyse(buffer) {
 
 /**
  * Mouth source (?lips=…):
- *  - 'wlipsync' (P3, default): vowels A I U E O and closed-mouth class S recognised from the audio itself
+ *  - 'vowels' (default): vowels recognised in the queued audio itself, any voice (vowels.js); no delay needed.
+ *  - 'wlipsync' (P3): vowels A I U E O and closed-mouth class S recognised from the audio itself
  *    with the profile of that voice (lipsync/<engine>-<lang>.json); openness = loudness. A voice without
  *    a profile falls back to 'rms' for its sentences.
  *  - 'rms': loudness -> 'aa' only (fallback named in the architecture when no profile is available).
  *  - 'text': P1 method, loudness + vowels guessed from the sentence text.
  */
-const LIPS = new URLSearchParams(location.search).get('lips') ?? 'wlipsync';
+const LIPS = new URLSearchParams(location.search).get('lips') ?? 'vowels';
 // Loudness range of AIRA's voice for the wLipSync node, log10(RMS over its 64 ms analysis window),
 // measured on four Pocket TTS sentences: pauses below -2.8, median -1.3..-1.9, peaks -0.8. The library
 // default (-2.5..-1.5) would open the mouth fully for half of all speech, so it was open or shut.
@@ -66,6 +68,7 @@ export const LIP_LEAD = Number(new URLSearchParams(location.search).get('lipLead
 // The P1 methods read the envelope from the buffer, so they can simply look ahead by the mouth damping
 // time (Life.updateFace) instead of delaying the audio; measured lag without it: 35-60 ms.
 const ENVELOPE_LOOKAHEAD = 0.04;
+const TRACK_LOOKAHEAD = 0.045; // the mouth's damping in life.js, measured
 const LIP_SMOOTHNESS = 0.035; // node smooth-damp time (library default 0.05)
 
 export class SpeechPlayer {
@@ -76,6 +79,8 @@ export class SpeechPlayer {
     this.current = null;
     this.onEnd = null;
     this.mode = LIPS;
+    this.track = null; // MouthTrack of the queued speech, once its small network is loaded
+    if (LIPS === 'vowels') loadVowels().then((v) => { this.track = new MouthTrack(v); }, (err) => console.warn('[lips] loudness only', err));
     this.lipsNodes = new Map(); // "<engine>-<lang>" -> wLipSync node, or null when that voice has no profile
   }
 
@@ -107,6 +112,7 @@ export class SpeechPlayer {
 
   /** Seconds the audio is held back: lead for the mouth minus what the device adds anyway. */
   get audioDelay() {
+    if (this.mode === 'vowels') return 0;
     return Math.max(0, LIP_LEAD - (this.ctx?.outputLatency || 0));
   }
 
@@ -144,7 +150,7 @@ export class SpeechPlayer {
     };
     src.start();
     // Mouth method for this sentence: wLipSync needs a calibrated profile for this voice, else RMS.
-    const method = this.mode === 'wlipsync' && !lips ? 'rms' : this.mode;
+    const method = this.mode === 'vowels' ? 'text' : this.mode === 'wlipsync' && !lips ? 'rms' : this.mode;
     this.current = { item, src, start: this.ctx.currentTime, delay: this.audioDelay, lips, method, voice: `${engine}-${lang}` };
     return item;
   }
@@ -237,6 +243,11 @@ export class SpeechPlayer {
       const weights = {};
       for (const [name, viseme] of Object.entries(VISEME_OF)) weights[viseme] = (w[name] ?? 0) * open;
       this.life.setMouth(weights, lips.volume);
+      return;
+    }
+    if (method === 'vowels') {
+      const m = this.track.at(this.ctx.currentTime - delay - (this.ctx.outputLatency || 0) + TRACK_LOOKAHEAD);
+      this.life.setMouth(m.weights, m.energy);
       return;
     }
     // Position in the buffer that is audible right now (P1 methods).

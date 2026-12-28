@@ -1,4 +1,4 @@
-"""Step 1 of 2: blender -b --factory-startup -P body.py -- goticka-model.glb reference.vrm out.glb
+"""Step 1 of 2: blender -b --factory-startup -P body.py -- goticka-model.glb (or princezna-model.glb) reference.vrm out.glb
 Arms from the A pose to the reference's T pose, about a third of the triangles, feet on the ground, end bones for the springs."""
 import json
 import struct
@@ -11,7 +11,10 @@ from mathutils.bvhtree import BVHTree
 
 SRC, REF, OUT = sys.argv[sys.argv.index("--") + 1:]
 KEEP = {"Skirt_Tiers": .25, "Under_Tiers": .25, "Bodice": .2, "Boot_L": .2, "Boot_R": .2, "Sleeve_L": .25, "Sleeve_R": .25,
-        "Bonnet": .25, "Rose": .25, "Hair_Long": .4, "Bow_Back": .4}
+        "Bonnet": .25, "Rose": .25, "Hair_Long": .4, "Bow_Back": .4,
+        "Diadem": .3, "Kvetiny": .25, "Ramena": .3, "Copy": .4, "Noha_L": .4, "Noha_R": .4}
+if "princezna" in SRC:
+    KEEP.update(Skirt_Tiers=.16, Hair_Long=.35)
 
 b = open(REF, "rb").read()
 doc = json.loads(b[20:20 + struct.unpack("<I", b[12:16])[0]])
@@ -108,7 +111,10 @@ print("GOT floor", floor, "triangles", sum(len(p.vertices) - 2 for o in meshes f
 
 # ---- soft contact shadows (folds, under the collar, between strands) in vertex colours, tinted as in the original.
 # Own rays: Blender's bake starts them exactly on the vertex, where thin strands and folds hit themselves and turn black.
-DARK = {"SKIN": (.80, .56, .60), "HAIR": (.42, .38, .54), "_FACE": None, "_EYE": None}  # None: eyes, mouth, brows and lashes stay as they are
+DARK = {"SKIN": (.80, .56, .60), "HAIR": (.42, .38, .54), "_FACE": None, "_EYE": None,
+        "PR_Kuze_Ramena": (.80, .56, .60), "PR_Latka": (.40, .40, .58), "PR_Saten": (.40, .40, .58), "PR_Prechod": (.45, .45, .62), "PR_": (.80, .77, .86)}  # None: eyes, mouth, brows and lashes stay as they are
+if "princezna" in SRC:
+    DARK["HAIR"] = (.62, .46, .40)
 REACH = {"Hair": .035, "Face": .04, "Hair_Long": .035}
 RAYS = 18
 verts, faces = [], []
