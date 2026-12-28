@@ -39,12 +39,12 @@ function toggle(checked, onchange) {
   return Object.assign(el('input', { type: 'checkbox', className: 'switch', checked }), { onchange: (e) => onchange(e.target.checked) });
 }
 
-/** Cards that stand for the options of a select; `draw(option)` returns what a card shows. */
-function cards(select, className, draw) {
+/** Cards that stand for the options of a select; `draw(option)` returns what a card shows, `only(option)` = has a card here, `last()` = more after them. */
+function cards(select, className, draw, only = () => true, last = () => []) {
   const box = el('div', { className: `cards ${className}`, role: 'group' });
-  const mark = () => { for (const c of box.children) { const on = c.value === select.value; if (c.getAttribute('aria-pressed') !== String(on)) c.setAttribute('aria-pressed', on); c.disabled = select.disabled; } };
+  const mark = () => { for (const c of box.querySelectorAll('button[value]')) { const on = c.value === select.value; if (c.getAttribute('aria-pressed') !== String(on)) c.setAttribute('aria-pressed', on); c.disabled = select.disabled; } };
   const build = () => {
-    box.replaceChildren(...[...select.options].map((o) => {
+    box.replaceChildren(...[...select.options].filter(only).map((o) => {
       const card = el('button', { type: 'button', value: o.value }, ...draw(o));
       card.onclick = () => {
         if (select.value === o.value) return;
@@ -53,7 +53,7 @@ function cards(select, className, draw) {
         mark();
       };
       return card;
-    }));
+    }), ...last());
     mark();
   };
   new MutationObserver(build).observe(select, { childList: true, subtree: true, characterData: true });
@@ -74,7 +74,44 @@ function portrait(o) {
 /** Builds the settings; returns { open(tab), close(), shown() }. */
 export function buildSettings(bridge, core) {
   const root = document.documentElement;
-  const faces = cards($('live-character'), 'faces', portrait);
+  // Two tabs of characters (serve.py says who is where). The user adds more in the second one, and can take those away again.
+  const who = $('live-character');
+  const isAdded = (o) => Boolean(o?.dataset.added);
+  const faces = cards(who, 'faces', portrait, (o) => !isAdded(o));
+  const plus = el('button', { type: 'button', className: 'plus', onclick: addCharacter }, el('span', { className: 'face', textContent: '+' }), el('strong', { textContent: 'Přidat' }), el('small', { textContent: 'soubor VRM' }));
+  const added = cards(who, 'faces', portrait, isAdded, () => [plus]);
+  const away = el('button', { type: 'button', className: 'plain danger', onclick: removeCharacter });
+  const note = el('small', { className: 'note' });
+  note.setAttribute('role', 'status');
+  const kinds = el('div', { className: 'segments' }, ...['Základní', 'Přidané'].map((textContent, i) => el('button', { type: 'button', textContent, onclick: () => showKind(i === 1) })));
+  let own = null; // which tab; null = where the chosen character is
+  function showKind(want) {
+    own = want ?? own;
+    const on = own ?? isAdded(who.selectedOptions[0]);
+    [...kinds.children].forEach((b, i) => b.setAttribute('aria-pressed', String((i === 1) === on)));
+    faces.hidden = on;
+    added.hidden = note.hidden = !on;
+    const o = who.selectedOptions[0];
+    away.hidden = !on || !o?.dataset.removable || !bridge;
+    if (o) away.textContent = `Odebrat: ${o.textContent.replace(/ ·.*/, '')}`;
+  }
+  new MutationObserver(() => showKind()).observe(who, { childList: true });
+  async function addCharacter() {
+    if (!bridge) { note.textContent = 'Přidat postavu jde jen v aplikaci.'; return; }
+    plus.disabled = true;
+    note.textContent = 'Vyber soubor. Pak postavu načtu a vyfotím, chvilku to trvá.';
+    const r = await bridge.addCharacter().catch(() => ({ error: 'Postavu se nepodařilo přidat.' }));
+    plus.disabled = false;
+    note.textContent = r.error ?? (r.id ? `${r.name} je tady, klikni na ni.` : '');
+    if (r.id) await who.reload();
+  }
+  async function removeCharacter() {
+    const o = who.selectedOptions[0];
+    if (!await bridge.removeCharacter(o.value, o.textContent.replace(/ ·.*/, '')).catch(() => false)) return;
+    localStorage.removeItem('live-character'); // back to Aira
+    location.reload();
+  }
+  showKind();
   const natures = cards($('live-persona'), 'natures', (o) => {
     const dot = el('span', { className: 'dot' });
     const [a, b] = COLOURS[o.value] ?? ['#8fb4ff', '#5f6fb0'];
@@ -137,7 +174,7 @@ export function buildSettings(bridge, core) {
   [...zoom.children].find((b) => b.dataset.frame === localStorage.getItem('view-frame'))?.click();
 
   const pages = {
-    look: [section('Kdo to je', faces),
+    look: [section('Kdo to je', kinds, faces, added, note, away),
       section('Jak ji vidíš', row('Záběr', '', zoom, true), row('Velikost', '', $('scale')), row('Otočení', '', $('turn')), row('Kam se dívá', '', $('look')))],
     nature: [section('Jaká je', natures),
       section('Co smí sama od sebe', levels),
@@ -217,7 +254,7 @@ export function buildSettings(bridge, core) {
     },
     close() { root.classList.remove('settings'); sessionStorage.removeItem('settings-open'); bridge?.set('panel', false); },
     shown: () => root.classList.contains('settings'),
-    refresh() { for (const c of [faces, natures, voices, models, levels]) c.mark(); },
+    refresh() { for (const c of [faces, added, natures, voices, models, levels]) c.mark(); },
   };
   if (sessionStorage.getItem('settings-open')) api.open();
   // "Chybí klíč" used to be said while the field for it was hidden.

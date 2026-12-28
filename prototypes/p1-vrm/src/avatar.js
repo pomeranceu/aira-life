@@ -64,10 +64,19 @@ export function borrowClips(own, animations, vrm) {
 
 /** Fills the character menu; a choice is downloaded if needed and the window reloads with it. */
 export async function characterMenu(select, say) {
-  const list = await (await fetch('./models/index.json')).json();
-  select.replaceChildren(...list.map((c) => new Option(c.downloaded ? c.label : `${c.label} · stáhne se (${Math.round(c.size / 1e6)} MB)`, c.id)));
-  const current = localStorage.getItem('live-character') ?? 'esper-zero';
-  if (list.some((c) => c.id === current)) select.value = current;
+  let list = [];
+  select.reload = async () => {
+    list = await (await fetch('./models/index.json')).json();
+    select.replaceChildren(...list.map((c) => {
+      const o = new Option(c.downloaded ? c.label : `${c.label} · stáhne se (${Math.round(c.size / 1e6)} MB)`, c.id);
+      if (c.added) o.dataset.added = '1';
+      if (c.removable) o.dataset.removable = '1';
+      return o;
+    }));
+    const current = localStorage.getItem('live-character') ?? 'esper-zero';
+    if (list.some((c) => c.id === current)) select.value = current;
+  };
+  await select.reload();
   select.onchange = async () => {
     const c = list.find((x) => x.id === select.value);
     if (!c.downloaded) {

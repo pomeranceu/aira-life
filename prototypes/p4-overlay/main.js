@@ -367,6 +367,9 @@ ipcMain.on('set', (_e, what, on) => {
   if (what === 'quit') app.quit();
   if (['quiet', 'top', 'home'].includes(what)) save();
 });
+const characters = require('./characters')(DATA, PAGE);
+ipcMain.handle('add-character', () => characters.choose(win));
+ipcMain.handle('remove-character', (_e, id, name) => characters.remove(win, String(id), String(name)));
 ipcMain.on('show', () => win.showInactive());
 ipcMain.on('hide', () => win.hide());
 

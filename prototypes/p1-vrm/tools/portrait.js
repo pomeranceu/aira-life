@@ -16,6 +16,11 @@ const SHOTS = {
 };
 
 export async function shoot(id, change = {}) {
+  return (await fetch(`/p1-log/portraits/${id}.jpg`, { method: 'POST', body: picture(id, change) })).status;
+}
+
+/** The same picture as a data URL (p4-overlay/characters.js: a character the user adds). */
+export function picture(id, change = {}) {
   const [clipId, at, turn, share, above, light, dark] = Object.assign([...(SHOTS[id] ?? SHOTS['esper-zero'])], change);
   const { vrm, director, catalog, frame, capture } = window.__p1;
   const { mixer } = director;
@@ -59,5 +64,5 @@ export async function shoot(id, change = {}) {
   g.fillRect(0, 0, 420, 560);
   g.imageSmoothingQuality = 'high';
   g.drawImage(stage, middle - w / 2, top, w, h, 0, 0, 420, 560);
-  return (await fetch(`/p1-log/portraits/${id}.jpg`, { method: 'POST', body: out.toDataURL('image/jpeg', 0.9) })).status;
+  return out.toDataURL('image/jpeg', 0.9);
 }

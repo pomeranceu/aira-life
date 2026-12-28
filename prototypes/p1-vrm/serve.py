@@ -43,8 +43,9 @@ def face(wanted):
             return f.read(), "image/jpeg"
     except OSError:
         pass
+    folder = next((f for f in (OWN_MODELS, MOUNTS["models"]) if os.path.isfile(os.path.join(f, wanted, wanted + ".vrm"))), MOUNTS["models"])
     try:
-        with open(os.path.join(MOUNTS["models"], wanted, wanted + ".vrm"), "rb") as f:
+        with open(os.path.join(folder, wanted, wanted + ".vrm"), "rb") as f:
             f.seek(12)
             length = int.from_bytes(f.read(4), "little")
             f.seek(20)
@@ -65,7 +66,17 @@ def face(wanted):
     return None
 
 
-NAMES = {"lilith": "Lilith · gotička", "arielle": "Arielle · princezna", "flow": "Sakura · růžovláska", "shino": "Mio · s copánky", "shuera": "Kira · krátkovláska"}
+BASIC = {"lilith", "arielle"}  # the user's choice (2026-12-28); everyone else is in the tab "Přidané"
+NAMES = {"lilith": "Lilith · gotička", "arielle": "Arielle · princezna", "flow": "Sakura · panenka", "shino": "Mio · námořnice", "shuera": "Kira · sportovkyně"}
+
+
+def name_of(wanted):
+    """What a character is called; name.txt = added in the settings (p4-overlay/characters.js)."""
+    try:
+        with open(os.path.join(OWN_MODELS, wanted, "name.txt"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return NAMES.get(wanted) or wanted.replace("-", " ").title()
 
 
 def foreground():
@@ -84,15 +95,17 @@ def foreground():
 
 
 def characters():
-    """AIRA's own body, the known free models and any other models/<id>/<id>.vrm the user puts there."""
+    """AIRA's own body, the known free models and any other models/<id>/<id>.vrm. `added` = in the tab
+    "Přidané" of the settings, `removable` = the user added it there."""
     with open(os.path.join(HERE, "characters.json"), encoding="utf-8") as f:
         known = json.load(f)
     folder = MOUNTS["models"]
     on_disk = {d for f in (folder, OWN_MODELS) if os.path.isdir(f) for d in os.listdir(f) if os.path.isfile(os.path.join(f, d, d + ".vrm"))}
     listed = [{"id": c["id"], "label": c["label"], "size": c["size"], "downloaded": c["id"] in on_disk} for c in known]
     own = on_disk - {c["id"] for c in known} - {"esper-zero"}
-    return [{"id": "esper-zero", "label": "Aira · stříbrovláska", "downloaded": True}] + listed + [
-        {"id": d, "label": NAMES.get(d) or d.replace("-", " ").title(), "downloaded": True} for d in sorted(own)]
+    everyone = [{"id": "esper-zero", "label": "Aira · agentka", "downloaded": True}] + listed + [
+        {"id": d, "label": name_of(d), "downloaded": True} for d in sorted(own)]
+    return [{**c, "added": c["id"] not in BASIC, "removable": os.path.isfile(os.path.join(OWN_MODELS, c["id"], "name.txt"))} for c in everyone]
 
 
 def download_character(wanted):
