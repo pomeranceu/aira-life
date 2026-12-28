@@ -14,7 +14,9 @@ const TOUCH = {
   touch: (p) => ({ cs: `(Uživatel ti právě sáhl myší ${p.cs}. Zareaguj na ten dotek: může se ti líbit i nelíbit. ${HOW_CS})`, en: `(The user has just touched you on ${p.en} with the mouse. React to the touch: you may like it or not. ${HOW_EN})` }),
   grab: (p) => ({ cs: `(Uživatel tě chytil ${p.by} a drží tě ve vzduchu! Houpeš se, máváš rukama a kopeš nohama. Chceš dolů. ${HOW_CS})`, en: `(The user has grabbed you by ${p.en} and holds you in the air! You swing, flail and kick. You want down. ${HOW_EN})` }),
   hold: (p) => ({ cs: `(Uživatel tě pořád drží ${p.by} ve vzduchu a nepouští. ${HOW_CS})`, en: `(The user still holds you by ${p.en} in the air and does not let go. ${HOW_EN})` }),
-  drop: () => ({ cs: `(Uživatel tě pustil a spadla jsi na zem. ${HOW_CS})`, en: `(The user let go and you fell to the ground. ${HOW_EN})` }),
+  drop: (hard) => (hard > 0.6 ? { cs: `(Uživatel tě pustil z velké výšky a tvrdě jsi dopadla na zem, až ti podklesla kolena! ${HOW_CS})`, en: `(The user dropped you from high up and you hit the ground hard, your knees gave way! ${HOW_EN})` }
+    : hard > 0.15 ? { cs: `(Uživatel tě pustil a spadla jsi na zem. ${HOW_CS})`, en: `(The user let go and you fell to the ground. ${HOW_EN})` }
+      : { cs: `(Uživatel tě opatrně postavil zpátky na zem. ${HOW_CS})`, en: `(The user has gently put you back on the ground. ${HOW_EN})` }),
 };
 
 export const noticing = () => localStorage.getItem('live-notice') !== 'off';
@@ -52,7 +54,7 @@ export class Senses {
   }
 
   /** Touched, picked up, still held, dropped: her face at once, then her words. At every level: the user started it. */
-  touched({ kind, part }) {
+  touched({ kind, part, hard = 0 }) {
     clearTimeout(this.holding);
     const { director } = this.core;
     const calm = () => { clearTimeout(this.calmer); this.calmer = setTimeout(() => director.react('neutral'), 2500); };
@@ -71,10 +73,16 @@ export class Senses {
         this.say('grab', 8, TOUCH.grab(PART[part] ?? PART.body), still);
         this.holding = setTimeout(() => this.say('hold', 8, TOUCH.hold(PART[part] ?? PART.body), { still: still.still }), 9000);
       }, 500);
+    } else if (kind === 'impact') {
+      this.hard = hard;
+      director.react(hard > 0.6 ? 'sad' : 'surprised', 0.4 + 0.5 * hard);
+      calm();
+      this.holding = setTimeout(() => this.say('drop', 15, TOUCH.drop(this.hard)), 500 + 700 * hard);
     } else {
       this.held = false;
+      this.hard = 0;
       calm();
-      this.holding = setTimeout(() => this.say('drop', 15, TOUCH.drop()), 900);
+      this.holding = setTimeout(() => this.say('drop', 15, TOUCH.drop(this.hard)), 900);
     }
   }
 

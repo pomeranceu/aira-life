@@ -147,7 +147,7 @@ export class LivePanel {
     if ([...el.options].some((o) => o.value === saved)) el.value = saved;
     const note = () => { $('live-persona-note').textContent = PERSONAS[$('live-persona').value].note; };
     note();
-    el.onchange = () => { localStorage.setItem(storageKey, el.value); note(); if (this.active) this.connect(); };
+    el.onchange = () => { localStorage.setItem(storageKey, el.value); note(); if (this.active) this.connect(); else this.leave(); };
   }
 
   /** Which key the current choice needs and where it is saved. */

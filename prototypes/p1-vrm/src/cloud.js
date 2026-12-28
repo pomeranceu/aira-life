@@ -23,13 +23,15 @@ export class CloudBrain extends LivePanel {
     const voice = $('live-voice');
     $('live-voice-row').hidden = false;
     this.showVoices();
-    $('live-option').addEventListener('change', () => { if (!this.active) this.showVoices(); });
-    $('live-persona').addEventListener('change', () => this.chooseVoice());
-    voice.onchange = () => {
-      localStorage.setItem(this.voiceKey(), voice.value);
+    const sample = () => {
+      this.core.stop(); // the core skips the sample while the previous one is still heard
       this.say('Připravuju hlas…');
       if (!this.sendVoice(true)) this.say('Jádro AIRY neběží, hlas se použije při hovoru.');
     };
+    const ifOther = (change) => () => { const was = voice.value; change(); if (voice.value !== was) sample(); };
+    $('live-option').addEventListener('change', ifOther(() => { if (!this.active) this.showVoices(); }));
+    $('live-persona').addEventListener('change', ifOther(() => this.chooseVoice()));
+    voice.onchange = () => { localStorage.setItem(this.voiceKey(), voice.value); sample(); };
     core.onTool = (m) => { if (m.type === 'tools.specs') this.onSpecs?.(m); };
     core.onTalk = (m) => this.onTalk(m);
     core.onMicFrame = (pcm) => { $('live-level').value = new Int16Array(pcm).reduce((a, s) => Math.max(a, Math.abs(s)), 0) / 32768; };

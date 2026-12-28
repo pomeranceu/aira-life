@@ -112,9 +112,9 @@ print("GOT floor", floor, "triangles", sum(len(p.vertices) - 2 for o in meshes f
 # ---- soft contact shadows (folds, under the collar, between strands) in vertex colours, tinted as in the original.
 # Own rays: Blender's bake starts them exactly on the vertex, where thin strands and folds hit themselves and turn black.
 DARK = {"SKIN": (.80, .56, .60), "HAIR": (.42, .38, .54), "_FACE": None, "_EYE": None,
-        "PR_Kuze_Ramena": (.80, .56, .60), "PR_Latka": (.40, .40, .58), "PR_Saten": (.40, .40, .58), "PR_Prechod": (.45, .45, .62), "PR_": (.80, .77, .86)}  # None: eyes, mouth, brows and lashes stay as they are
+        "PR_Kuze_Ramena": (.80, .56, .60), "PR_Latka": (.26, .27, .46), "PR_Saten": (.26, .27, .46), "PR_Prechod": (.36, .37, .56), "PR_": (.66, .62, .76)}  # None: eyes, mouth, brows and lashes stay as they are
 if "princezna" in SRC:
-    DARK["HAIR"] = (.62, .46, .40)
+    DARK["HAIR"] = (.82, .69, .58)  # blond: brown shadows look like another hair colour
 REACH = {"Hair": .035, "Face": .04, "Hair_Long": .035}
 RAYS = 18
 verts, faces = [], []

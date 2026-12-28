@@ -61,7 +61,7 @@ def image(png):
 
 SHEEN = image(satin())
 # How strongly each cloth shines (0-1).
-GLOSS = {"Latka": .10, "Latka_Podsivka": .06, "Saten": .30, "Kuze": .22, "Vinova": .12, "Ruze": .08, "Kov": .8, "Zlato": .55, "Stribro": .6, "Drahokam": .5, "Kuze_Bot": .3}
+GLOSS = {"Smetana": .05, "Puncocha": .06, "Prechod": .10, "Latka": .10, "Latka_Podsivka": .06, "Saten": .30, "Kuze": .22, "Vinova": .12, "Ruze": .08, "Kov": .8, "Zlato": .55, "Stribro": .6, "Drahokam": .5, "Kuze_Bot": .3}
 
 # ---- materials: skin, eyes and hair as in the reference, cloth with soft shading so that the folds stay visible
 plain = lambda s: re.sub(r"(\.\d+)$|^(GV|PR)_| \(Instance\)", "", re.sub(r"\.\d+$", "", s))
@@ -77,7 +77,7 @@ for m in doc["materials"]:
         toon.update(shadeColorFactor=[.80, .56, .60], shadingShiftFactor=-.05, shadingToonyFactor=.5, parametricRimColorFactor=[0, 0, 0])
     elif PRINCESS and name not in rmat:
         base = pbr.get("baseColorFactor", [1, 1, 1, 1])
-        toon["shadeColorFactor"] = [round(c * k, 4) for c, k in zip(base, (.50, .50, .62))]
+        toon["shadeColorFactor"] = [round(c * k, 4) for c, k in zip(base, (.42, .42, .58))]
     elif name in CLOTH:
         pbr["baseColorFactor"], toon["shadeColorFactor"] = [*CLOTH[name][0], 1], CLOTH[name][1]
     elif name in rmat:
@@ -89,7 +89,7 @@ for m in doc["materials"]:
         if "HAIR" in name:
             toon.update(shadeColorFactor=[.42, .38, .54], shadingShiftFactor=0, shadingToonyFactor=.3)
             if PRINCESS:
-                toon["shadeColorFactor"] = [.62, .46, .40]
+                toon["shadeColorFactor"] = [.72, .56, .46]
             toon.update(matcapTexture={"index": SHEEN}, matcapFactor=[.13, .12, .16])
         elif "Body" in name:
             toon.update(shadeColorFactor=[.80, .56, .60], shadingShiftFactor=-.05, shadingToonyFactor=.5)
@@ -114,8 +114,9 @@ def group(name, shapes):
 
 
 rs = ref["extensions"]["VRMC_springBone"]
-# The dress over the body: hair lies on it, not in it (measured: distance of the cloth from the reference's balls).
-THICK = {"J_Bip_C_Spine": .065, "J_Bip_C_UpperChest": .055, "J_Bip_C_Neck": .012, "UpperArm": .055, "LowerArm": .01 if PRINCESS else .075}
+# The dress over the body. Only a part of its thickness: with all of it the shoulders pushed the long hair out to the sides
+# instead of letting it hang down her back.
+THICK = {"J_Bip_C_Spine": .035, "J_Bip_C_UpperChest": .025, "J_Bip_C_Neck": .012, "LowerArm": .01 if PRINCESS else .075}
 
 
 def dressed(c):
@@ -143,7 +144,7 @@ def spring(name, chain, use, radius, stiff, gravity, drag):
 for i in range(18):
     spring("skirt", [f"Skirt_Base_{i:02d}_{j}" for j in range(4)] + [f"Skirt_Base_{i:02d}_3_end"], [legs], .02, 3.5, .05, .6)
 for i in range(10):
-    spring("long hair", [f"Hair_Cage_{i:02d}_{j}" for j in range(3)] + [f"Hair_Cage_{i:02d}_2_end"], [upper], .04, 1.1, .1, .45)  # a lock is 3 to 5 cm thick around its bones
+    spring("long hair", [f"Hair_Cage_{i:02d}_{j}" for j in range(3)] + [f"Hair_Cage_{i:02d}_2_end"], [upper], .01, 1.1, .8, .45)
 for s in rs["springs"]:
     if "Hair" in rn[s["joints"][0]["node"]]:
         springs.append({"name": "hair", "colliderGroups": [upper], "joints": [{**j, "node": at[rn[j["node"]]], "gravityPower": .12, "dragForce": .5} for j in s["joints"]]})

@@ -47,7 +47,7 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
 
   // A press is a touch; held or moved it picks her up.
   const { held } = p1;
-  const tell = (kind, part) => window.dispatchEvent(new CustomEvent('aira-touch', { detail: { kind, part } }));
+  const tell = (kind, part, hard) => window.dispatchEvent(new CustomEvent('aira-touch', { detail: { kind, part, hard } }));
   let press = null;
   const lift = () => {
     clearTimeout(press.timer);
@@ -103,6 +103,8 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
     for (const [name, side] of [['left', 'l'], ['right', 'r'], ['up', 't']]) root.style.setProperty(`--${name}`, `${pad?.[side] ?? 0}px`);
     window.dispatchEvent(new Event('resize'));
   });
+
+  bridge?.onImpact?.((hard) => { held.impact(hard); tell('impact', held.part, hard); });
 
   window.addEventListener('contextmenu', (e) => { if (state.over && !e.target.closest('input, textarea')) { e.preventDefault(); bridge?.menu(); } });
 

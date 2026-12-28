@@ -100,17 +100,18 @@ function move(step) {
   });
 }
 
-/** Dropped in the air: she falls to the bottom of that screen and bounces a little. */
+/** Dropped in the air: she falls to the bottom of that screen. The page hears how hard she hits it: 0-1, 1 = from two fifths of the screen. */
 function fall(gravity = 4200) {
   const b = clampToDisplay(character());
   const floor = ground(b);
+  const hard = Math.min(1, (floor - b.y) / (0.4 * screen.getDisplayMatching(b).workArea.height));
   let y = b.y;
   let v = 0;
   win.setBounds(outer(b));
   return move((dt) => {
     v += gravity * dt;
     y += v * dt;
-    if (y >= floor) { y = floor; v = v > 500 && gravity > 3000 ? -0.22 * v : 0; }
+    if (y >= floor) { y = floor; v = 0; if (gravity > 3000 && hard > 0.02) win.webContents.send('impact', hard); }
     win.setBounds(outer({ ...b, y: Math.round(y) }));
     return y === floor && v === 0;
   });

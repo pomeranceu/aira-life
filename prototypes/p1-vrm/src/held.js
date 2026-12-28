@@ -7,6 +7,7 @@ const GYRATION = 0.35; // m, how much a body resists turning
 const DAMPING = 1.6; // 1/s
 const MASS_ABOVE_HIPS = 0.1; // m, centre of mass
 const HANGS_BY_CLOTHES = -0.3; // m, the same when she is held by the body: the legs hang, she does not turn over
+const TILT = 60; // degrees from upright, further she does not turn
 const TAP = 0.75; // s, one press of a button
 const KNEES = 66; // degrees, at the lowest
 const LEAN = 62;
@@ -95,6 +96,23 @@ export class Held {
   /** Her feet have just touched the ground: the knees take the fall. */
   landed() { this.bendTo = 0.8; setTimeout(() => { this.bendTo = 0; }, 170); }
 
+  /** Falls on the ground, `hard` 0-1: goes down on her knees, stays there the longer the harder it was, and gets up. */
+  impact(hard) { this.hit = { hard: 0.2 + 0.8 * hard, t: 0 }; }
+
+  /** How deep she is after a fall now (0-1); `hit.dizzy` = shakes her head while she gets up. */
+  absorb(dt) {
+    if (!this.hit) return 0;
+    const { hard } = this.hit;
+    const t = this.hit.t += dt;
+    const stay = 0.1 + 0.75 * hard * hard;
+    const up = 0.35 + 0.9 * hard;
+    const k = THREE.MathUtils.clamp((t - 0.09 - stay) / up, 0, 1);
+    this.hit.dizzy = hard > 0.6 ? Math.sin(Math.PI * k) * hard : 0;
+    if (k === 1) { this.hit = null; return 0; }
+    const jolt = 0.12 * Math.exp(-9 * t) * Math.sin(38 * t); // the body shakes from the blow
+    return hard * (Math.min(1, t / 0.09) * (1 - k * k * (3 - 2 * k)) + jolt);
+  }
+
   /** Down to something low by `metres` (0 = up again): bends her knees and leans forward. Returns how far forward her shoulder goes. */
   stoop(metres) {
     const hips = this.state.vrm.humanoid.getNormalizedBoneNode('hips').position.y * this.state.vrm.scene.scale.x;
@@ -113,8 +131,10 @@ export class Held {
     this.leapt = long ? Math.min(1, (this.leapt ?? 0) + dt / long) : 0;
     this.air = (this.air ?? 0) + ((long ? 1 : 0) - (this.air ?? 0)) * (1 - Math.exp(-14 * dt));
     if (long) this.bendTo = 0;
-    const deep = Math.max(this.bend * 50, this.low * KNEES);
-    const lean = this.low * LEAN;
+    const hit = this.absorb(dt);
+    const low = Math.max(this.low, hit * hit * 0.75); // from high up also forward, nearly on her hands
+    const deep = Math.max(this.bend * 50, this.low * KNEES, hit * KNEES);
+    const lean = low * LEAN;
     const hips = this.state.vrm.humanoid.getNormalizedBoneNode('hips').position.y;
     this.state.vrm.scene.position.y = deep < 0.5 ? 0 : -(1 - Math.cos(rad(deep))) * hips * 0.9 * this.state.vrm.scene.scale.x * (1 - this.air);
     if (deep < 0.5 && this.air < 0.01) return;
@@ -122,9 +142,9 @@ export class Held {
     const blend = (bone, q, w) => { if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(q, w)); };
     const swing = (bone, x) => { if (start.has(bone)) start.set(bone, euler(x).multiply(start.get(bone))); };
     const w = Math.min(1, deep / 12) * (1 - this.air);
-    blend('hips', euler(lean * 0.55), Math.min(1, this.low * 5));
+    blend('hips', euler(lean * 0.55), Math.min(1, low * 5));
     for (const side of ['left', 'right']) {
-      blend(`${side}UpperLeg`, euler(-deep - lean * 0.55, (side === 'left' ? 1 : -1) * 8 * this.low), w);
+      blend(`${side}UpperLeg`, euler(-deep - lean * 0.55, (side === 'left' ? 1 : -1) * (8 * this.low + 16 * hit)), w);
       blend(`${side}LowerLeg`, euler(2 * deep), w);
       blend(`${side}Foot`, euler(-deep), w);
     }
@@ -138,8 +158,9 @@ export class Held {
     blend('rightLowerLeg', euler(12 + 62 * tuck), a);
     for (const side of ['left', 'right']) {
       blend(`${side}Foot`, euler(32 * (1 - k)), a);
-      swing(`${side}UpperArm`, 38 * this.bend * (1 - a) - (30 + 45 * Math.sin(Math.PI * k)) * a); // back before the jump, forward in it
+      swing(`${side}UpperArm`, 38 * this.bend * (1 - a) - (30 + 45 * Math.sin(Math.PI * k)) * a - 48 * hit); // back before the jump, forward in it and to the ground after a fall
     }
+    if (hit && this.hit && start.has('head')) start.set('head', start.get('head').clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(20 * hit), rad(16 * this.hit.dizzy * Math.sin(this.hit.t * 13)), 0))));
     if (start.has('spine')) start.set('spine', start.get('spine').clone().multiply(euler(22 * this.bend * (1 - a) + 10 * a + lean * 0.45)));
   }
 
@@ -252,6 +273,11 @@ export class Held {
         this.speed += (-pull * (reach / (reach * reach + GYRATION * GYRATION)) * Math.sin(lean + this.angle - s.rotation.z) - DAMPING * this.speed) * (dt / steps);
         this.speed = THREE.MathUtils.clamp(this.speed, -14, 14);
         this.angle += this.speed * (dt / steps);
+        const over = Math.abs(this.angle) - rad(TILT);
+        if (over > 0) { // never upside down: stopped softly, thrown back a little
+          this.angle = Math.sign(this.angle) * (rad(TILT) + Math.min(over, rad(6)));
+          if (this.speed * this.angle > 0) this.speed *= -0.25;
+        }
       }
       // The grabbed spot stays under the mouse whatever the body does.
       const inside = s.worldToLocal(now);

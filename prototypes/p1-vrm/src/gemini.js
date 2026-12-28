@@ -25,6 +25,7 @@ export class GeminiLive extends LivePanel {
     super(core);
     this.waiting = new Map(); // tool call id -> resolve
     this.model = 0;
+    $('live-option').addEventListener('change', () => this.sample());
     core.onTalk = (m) => {
       if (m.type === 'wake' && this.active && !this.awake) this.wake(m.text);
       if (m.type === 'life.block') core.walker?.getInWay();
@@ -41,6 +42,23 @@ export class GeminiLive extends LivePanel {
   }
 
   hush() { this.core.onFlush({ gen: null }); this.sentence = null; }
+
+  /** The chosen voice introduces itself: a recording (tools/voices), so it is instant and costs no connection. */
+  async sample() {
+    const voice = $('live-option').value;
+    this.hush();
+    try {
+      const res = await fetch(`./voices/${voice}.mp3`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const audio = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(await res.arrayBuffer());
+      if ($('live-option').value !== voice) return; // already the next one
+      this.hush();
+      this.core.schedule({ ...this.newSentence(), text: 'Ahoj, takhle teď zním, líbí se ti to?', cues: [] }, Int16Array.from(audio.getChannelData(0), (v) => v * 32767));
+      this.core.byteMarks.length = 0;
+    } catch (err) {
+      console.warn('[voice] no sample', voice, err);
+    }
+  }
 
   leave() {
     if (this.brief && !this.active) { this.attempt = null; this.ws?.close(1000); this.ws = null; }

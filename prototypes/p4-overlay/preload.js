@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('aira', {
   screens: (id) => ipcRenderer.invoke('screens', Number(id)),
   onCursor: (fn) => ipcRenderer.on('cursor', (_e, x, y) => fn(x, y)),
   onPad: (fn) => ipcRenderer.on('pad', (_e, p) => fn(p)),
+  onImpact: (fn) => ipcRenderer.on('impact', (_e, hard) => fn(Number(hard))),
   onPanel: (fn) => ipcRenderer.on('panel', (_e, p) => fn(p)),
   stage: () => ipcRenderer.invoke('stage'),
   spot: (x, y) => ipcRenderer.invoke('spot', Number(x), Number(y)),
