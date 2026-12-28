@@ -79,6 +79,7 @@ public final class CoreGateway extends WebSocketServer {
     private final ConversationEngine engine;
     private final ToolBroker broker;
     private final DesktopTools.Lines memoryNotes;
+    private final Hand hand = new Hand(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")).resolveSibling("icons.ps1"), m -> sendJsonIf(() -> true, m));
     private DesktopTools.Lists lists;
     private DesktopTools.ShowDraft draft;
     /**
@@ -316,11 +317,17 @@ public final class CoreGateway extends WebSocketServer {
     }
 
     private void registerDesktopTools(Path home, AiraPaths paths) throws java.io.IOException {
-        broker.register(new DesktopTools.OpenApp());
+        broker.register(new DesktopTools.OpenApp(hand));
+
         broker.register(DesktopTools.openUrl());
-        AppControl.tools(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1"))).forEach(broker::register);
+        AppControl.tools(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")), hand).forEach(broker::register);
+        broker.register(hand.new Show(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1"))));
         Files.createDirectories(paths.workspace());
         Path desktop = Path.of(System.getProperty("aira.p5.desktop", javax.swing.filechooser.FileSystemView.getFileSystemView().getHomeDirectory().getPath()));
+        broker.register(new DesktopTools.OpenFile(java.util.List.of(desktop, javax.swing.filechooser.FileSystemView.getFileSystemView().getDefaultDirectory().toPath(), Path.of(System.getProperty("user.home"), "Downloads")), f -> {
+            hand.toIcon(f.getFileName().toString(), true, null);
+            DesktopTools.openWith(f);
+        }));
         Path notepad = Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")).resolveSibling("notepad.ps1");
         draft = new DesktopTools.ShowDraft(paths.workspace(), desktop, DesktopTools.notepadDraft(notepad));
         broker.register(draft);
@@ -333,8 +340,10 @@ public final class CoreGateway extends WebSocketServer {
 
     /** Runs a tool the window's model asked for, through the same broker (checks, approval, audit). */
     private void toolCall(JsonNode m) {
+        long t0 = System.nanoTime();
         var result = broker.execute(new cz.aira.ai.api.AiTypes.ToolCallRequest(m.path("name").asText(), m.path("args")),
                 new cz.aira.core.cancellation.CancellationToken());
+        trace.log("live.tool", "name", m.path("name").asText(), "ok", result.success(), "ms", (System.nanoTime() - t0) / 1_000_000);
         sendJson(Map.of("type", "tool.result", "id", m.path("id").asText(), "ok", result.success(), "content", result.content()));
     }
 
@@ -516,10 +525,16 @@ public final class CoreGateway extends WebSocketServer {
                 case "chat.send" -> engine.submit(m.path("text").asText(""), TurnSource.TEXT);
                 case "chat.own" -> { // she speaks up on her own; never while asleep
                     if (m.path("call").asBoolean()) attention.wake(); // the call button works without a microphone too
-                    if (!windowBrain || attention.awake()) engine.speakUp(m.path("text").asText(""));
+                    if (!windowBrain || attention.awake() || m.path("asleep").asBoolean()) engine.speakUp(m.path("text").asText(""));
                 }
                 case "life" -> engine.live(attention.awake(), m.path("level").asInt(2), act -> sendJson(Map.of("type", "life.done", "act", act)));
+                case "tease" -> toolCalls.execute(() -> { // Gemini Live has no Life in the core
+                    String act = m.path("act").asText();
+                    sendJson(Map.of("type", "tease.done", "act", act, "ok", Life.TEASES.contains(act) && tease(act)));
+                });
                 case "eyes" -> eyes.open(m.path("on").asBoolean(false));
+                case "hand" -> hand.use(m.path("on").asBoolean(false));
+                case "point.done" -> hand.arrived(m.path("id").asText(), m.path("ok").asBoolean());
                 case "chat.new" -> engine.newConversation();
                 case "turn.stop" -> engine.interrupt();
                 case "speech.played" -> played.played(m.path("gen").asLong(), m.path("bytes").asLong());

@@ -8,6 +8,7 @@ const SHOTS = {
   'victoria-rubin': ['stance-hands-front', 0.5, 16, 0.62, 0.17, '#9be3c4', '#2f7d7a'],
   'avatar-sample-a': ['thinking-chin', 0.5, 12, 0.62, 0.17, '#f3c08d', '#a2564f'],
   'avatar-sample-b': ['dance-rumba', 0.6, 0, 0.72, 0.17, '#b48cf2', '#4a2f86'],
+  lilith: ['stance-hands-front', 0.5, 14, 0.8, 0.19, '#c08aa0', '#3a1526'],
   flow: ['dance-uprock', 0.3, 0, 1.02, 0.2, '#ffb3d0', '#c9508a'],
   shino: ['greeting-wave-bow', 0.6, 0, 0.62, 0.17, '#ffd98a', '#d27a35'],
   shuera: ['sit-down', 0.45, -18, 0.85, 0.2, '#ffb59e', '#b9506a'],

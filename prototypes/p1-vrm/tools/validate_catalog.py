@@ -80,8 +80,10 @@ def validate(cat, data_dir=DATA, check_files=True):
             p(f"{i}: needs at least one tag")
         source = e.get("source", "")
         kind = source.partition(":")[0]
-        if kind not in {"pose", "vrm", "mixamo", "vrma", "keys"}:
+        if kind not in {"pose", "vrm", "mixamo", "vrma", "keys", "bvh", "moves"}:
             p(f"{i}: unknown source {source}")
+        if kind == "moves" and source[6:] not in cat.get("moves", {}):
+            problems.append(f"{e.get('id')}: unknown moves {source}")
         if kind == "pose" and source[5:] not in poses:
             p(f"{i}: pose {source[5:]} not defined")
         if layer == "gesture" and e.get("mask") not in masks:

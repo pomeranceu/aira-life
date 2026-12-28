@@ -32,6 +32,8 @@ final class Life {
     private static final int TOLD = 8;
     private static final int SPOKEN_ALONE = 3;
     private static final long ASLEEP_GAP_MS = 10 * 60_000;
+    private static final long FREE_ASLEEP_GAP_MS = 110_000;
+    private static final long FREE_LOOK_GAP_MS = 90_000;
     private static final long TEASE_GAP_MS = 4 * 60_000;
     private static final long LOOK_GAP_MS = 3 * 60_000;
     static final List<String> TEASES = List.of("grab_cursor", "get_in_way");
@@ -65,16 +67,17 @@ final class Life {
         lastActs.clear();
     }
 
-    private boolean maySpeak(boolean awake, long nowMs) { return awake ? spokenAlone < SPOKEN_ALONE : nowMs - spokeAt > ASLEEP_GAP_MS; }
+    /** {@code free} = level 3: only the page's pace holds her back. */
+    private boolean maySpeak(boolean awake, boolean free, long nowMs) { return free ? awake || nowMs - spokeAt > FREE_ASLEEP_GAP_MS : awake ? spokenAlone < SPOKEN_ALONE : nowMs - spokeAt > ASLEEP_GAP_MS; }
 
     /** What she can choose from now. The small model would only talk: nothing twice in a row, silence at most twice. */
     synchronized List<String> choices(boolean awake, boolean body, boolean web, boolean tease, boolean eyes, long nowMs) {
         List<String> out = new ArrayList<>(List.of("nothing"));
-        if (maySpeak(awake, nowMs)) out.add("speak");
+        if (maySpeak(awake, tease, nowMs)) out.add("speak");
         if (body) out.add("move");
         if (web) out.add("read");
-        if (eyes && maySpeak(awake, nowMs) && nowMs - lookedAt > LOOK_GAP_MS) out.add("look");
-        if (tease && maySpeak(awake, nowMs) && nowMs - teasedAt > TEASE_GAP_MS) out.addAll(TEASES);
+        if (eyes && maySpeak(awake, tease, nowMs) && nowMs - lookedAt > (tease ? FREE_LOOK_GAP_MS : LOOK_GAP_MS)) out.add("look");
+        if (tease && maySpeak(awake, true, nowMs) && nowMs - teasedAt > TEASE_GAP_MS) out.addAll(TEASES);
         int n = lastActs.size();
         if (n >= 1 && out.size() > 1 && (!lastActs.get(n - 1).equals("nothing") || n >= 2 && lastActs.get(n - 2).equals("nothing"))) out.remove(lastActs.get(n - 1));
         return out;

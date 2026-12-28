@@ -50,13 +50,27 @@ function clampToDisplay(b) {
 }
 
 // Settings open beside her: the window grows to the side with room (and up, when she is small); she stays where she is.
-const PANEL_W = 460;
-const PANEL_H = 640;
+const PANEL_W = 760;
+const PANEL_H = 780;
 let panel = null; // { side, width, extra } while the settings are open
+
+// See-through room around her: { l, t, r, b } in px, so that nothing of her is cut off at the edge of the window. At the sides
+// always, all around while she swings from the mouse or jumps (`air`). Not together with the settings.
+let pad = null;
+const outer = (b) => (pad ? { x: b.x - pad.l, y: b.y - pad.t, width: b.width + pad.l + pad.r, height: b.height + pad.t + pad.b } : b);
+/** The window around her place `b`, with that room. */
+function around(b, room) {
+  const side = Math.round(b.width * 0.4);
+  pad = room === null ? null : { l: side, t: 0, r: side, b: 0, ...room };
+  tellPad(b);
+  win.setBounds(outer(b));
+}
+function tellPad(b = character()) { win.webContents.send('pad', pad && { ...pad, width: b.width, height: b.height }); }
 
 /** Her own part of the window. */
 function character() {
   const b = win.getBounds();
+  if (pad) return { x: b.x + pad.l, y: b.y + pad.t, width: b.width - pad.l - pad.r, height: b.height - pad.t - pad.b };
   if (!panel) return b;
   return { x: b.x + (panel.side === 'left' ? panel.width : 0), y: b.y + panel.extra, width: b.width - panel.width, height: b.height - panel.extra };
 }
@@ -82,16 +96,16 @@ function move(step) {
 
 /** Dropped in the air: she falls to the bottom of that screen and bounces a little. */
 function fall() {
-  const b = clampToDisplay(win.getBounds());
+  const b = clampToDisplay(character());
   const floor = ground(b);
   let y = b.y;
   let v = 0;
-  win.setBounds(b);
+  win.setBounds(outer(b));
   return move((dt) => {
     v += 4200 * dt;
     y += v * dt;
     if (y >= floor) { y = floor; v = v > 500 ? -0.22 * v : 0; }
-    win.setBounds({ ...b, y: Math.round(y) });
+    win.setBounds(outer({ ...b, y: Math.round(y) }));
     return y === floor && v === 0;
   });
 }
@@ -99,15 +113,40 @@ function fall() {
 /** Walks along the bottom to `x`, `speed` in px/s. False when interrupted. */
 function walk(x, speed) {
   if (panel || state.dragging || !win.isVisible() || !(speed > 0)) return false;
-  const b = win.getBounds();
+  const b = character();
   let at = b.x;
   const y = ground(b);
   return move((dt) => {
     const left = x - at;
     at = Math.abs(left) <= speed * dt ? x : at + Math.sign(left) * speed * dt;
-    win.setBounds({ ...b, x: Math.round(at), y });
+    win.setBounds(outer({ ...b, x: Math.round(at), y }));
     return at === x;
   });
+}
+
+/** Jumps to a place in the air (to touch something there) and stays until `land`. False when interrupted. */
+function hop(x, y) {
+  if (panel || state.dragging || !win.isVisible() || ![x, y].every(Number.isFinite)) return false;
+  moving?.(false);
+  const from = character();
+  around(from, { t: 40, air: true });
+  const far = Math.hypot(x - from.x, y - from.y);
+  const long = Math.min(0.9, 0.25 + far / 2200);
+  const arc = Math.abs(x - from.x) > from.width ? Math.min(260, far * 0.15) : 0; // to the other screen
+  let k = 0;
+  return move((dt) => {
+    k = Math.min(1, k + dt / long);
+    const e = 1 - (1 - k) ** 2; // slows down on the way up, as a jump does
+    win.setBounds(outer({ ...from, x: Math.round(from.x + (x - from.x) * e), y: Math.round(from.y + (y - from.y) * e - arc * Math.sin(Math.PI * k)) }));
+    return k === 1;
+  });
+}
+
+/** Down to the ground, then the window has only its usual room again. */
+async function land() {
+  await fall();
+  if (state.dragging || win.isDestroyed()) return; // caught in the air
+  around(character());
 }
 
 // Above everything. The lower levels ("floating") are kept just under the taskbar, and with a taskbar that hides itself
@@ -121,19 +160,21 @@ function place(at, open = Boolean(panel)) {
   if (!TEST) b.y = ground(b); // gravity
   if (!open) {
     panel = null;
-    win.setBounds(b);
     win.webContents.send('panel', null);
+    around(b);
     return;
   }
   const area = screen.getDisplayMatching(b).workArea;
+  const width = Math.min(PANEL_W, area.width - b.width);
   const left = b.x - area.x;
   const right = area.x + area.width - b.x - b.width;
-  const side = left >= PANEL_W || left >= right ? 'left' : 'right';
-  if (side === 'left') b.x = Math.max(b.x, area.x + PANEL_W); else b.x = Math.min(b.x, area.x + area.width - b.width - PANEL_W);
+  const side = left >= width || left >= right ? 'left' : 'right';
+  if (side === 'left') b.x = Math.max(b.x, area.x + width); else b.x = Math.min(b.x, area.x + area.width - b.width - width);
   const extra = Math.max(0, Math.min(PANEL_H, area.height) - b.height);
   b.y = Math.max(b.y, area.y + extra);
-  panel = { side, width: PANEL_W, extra };
-  win.setBounds({ x: side === 'left' ? b.x - PANEL_W : b.x, y: b.y - extra, width: b.width + PANEL_W, height: b.height + extra });
+  around(b, null);
+  panel = { side, width, extra };
+  win.setBounds({ x: side === 'left' ? b.x - width : b.x, y: b.y - extra, width: b.width + width, height: b.height + extra });
   win.webContents.send('panel', panel);
 }
 
@@ -141,14 +182,36 @@ function place(at, open = Boolean(panel)) {
 function getInWay() {
   if (panel || state.dragging || !win.isVisible()) return;
   moving?.(false);
-  const was = win.getBounds();
+  const was = character();
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  win.setBounds({ ...was, x: Math.round(area.x + (area.width - was.width) / 2), y: area.y + area.height - was.height });
-  const there = win.getBounds();
+  around({ ...was, x: Math.round(area.x + (area.width - was.width) / 2), y: area.y + area.height - was.height });
+  const there = character();
   setTimeout(() => {
-    const b = win.getBounds();
-    if (!panel && !state.dragging && b.x === there.x && b.y === there.y) win.setBounds(was);
+    const b = character();
+    if (!panel && !state.dragging && b.x === there.x && b.y === there.y) around(was);
   }, 8000);
+}
+
+// What the user set in the window survives a restart.
+const SAVED = path.join(DATA, 'app', 'window.json');
+function saved() { try { return JSON.parse(fs.readFileSync(SAVED, 'utf8')); } catch { return {}; } }
+function save() {
+  if (TEST || !win || win.isDestroyed()) return;
+  try { fs.writeFileSync(SAVED, JSON.stringify({ bounds: character(), quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop() })); } catch (e) { console.error(e); }
+}
+
+/** Tells the page where the cursor is over its window. */
+function followCursor() {
+  let out = true;
+  setInterval(() => {
+    if (win.isDestroyed() || !win.isVisible()) return;
+    const p = screen.getCursorScreenPoint();
+    const b = win.getBounds();
+    const inside = p.x >= b.x && p.y >= b.y && p.x < b.x + b.width && p.y < b.y + b.height;
+    if (!inside && out) return;
+    out = !inside;
+    win.webContents.send('cursor', inside ? p.x - b.x : -1, inside ? p.y - b.y : -1);
+  }, 25);
 }
 
 function setIgnore(ignore) {
@@ -175,13 +238,18 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false,
       sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
-  onTop(true);
+  const before = TEST ? {} : saved();
+  if ([before.bounds?.x, before.bounds?.y, before.bounds?.width, before.bounds?.height].every(Number.isFinite)) place(before.bounds);
+  onTop(before.top !== false);
+  win.webContents.setAudioMuted(before.quiet === true);
+  followCursor();
   win.setIgnoreMouseEvents(true, { forward: true });
   if (TEST) win.loadURL(VIEWER); else loadWhenServed();
-  win.webContents.on('did-start-loading', () => { if (panel) place(character(), false); }); // a new character reloads the page
+  win.webContents.on('did-start-loading', () => { drop(); if (panel) place(character(), false); }); // a new character reloads the page
   // Only her own page runs in this window; everything else belongs to the user's browser.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${new URL(VIEWER).origin}/`)) e.preventDefault(); });
+  win.on('close', save);
   win.on('closed', () => app.quit());
 }
 
@@ -225,12 +293,20 @@ let calling = false;
 ipcMain.on('calling', (_e, on) => { calling = Boolean(on); });
 ipcMain.on('menu', () => menu(calling).popup({ window: win }));
 ipcMain.handle('stage', () => {
-  const b = win.getBounds();
+  const b = character();
   const d = screen.getDisplayMatching(b);
   return { x: b.x, left: d.workArea.x, right: d.workArea.x + d.workArea.width - b.width, cursorHere: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id === d.id };
 });
+ipcMain.handle('spot', (_e, x, y) => {
+  const here = character();
+  const p = Number.isFinite(x) && Number.isFinite(y) ? screen.screenToDipPoint({ x: Math.round(x), y: Math.round(y) }) : { x: here.x, y: here.y };
+  const d = screen.getDisplayNearestPoint(p);
+  return { x: p.x, y: p.y, same: d.id === screen.getDisplayMatching(here).id, here, area: d.workArea };
+});
+ipcMain.handle('hop', (_e, x, y) => hop(Math.round(x), Math.round(y)));
+ipcMain.handle('land', () => land());
 ipcMain.handle('walk', (_e, x, speed) => walk(Math.round(x), speed));
-ipcMain.handle('state', () => ({ quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop() }));
+ipcMain.handle('state', () => ({ quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop(), size: character().height / screenHeight() }));
 ipcMain.on('set', (_e, what, on) => {
   if (what === 'quiet') win.webContents.setAudioMuted(on);
   if (what === 'top') onTop(on);
@@ -239,6 +315,7 @@ ipcMain.on('set', (_e, what, on) => {
   if (what === 'walk') moving?.(false);
   if (what === 'block') getInWay();
   if (what === 'quit') app.quit();
+  if (['quiet', 'top', 'home'].includes(what)) save();
 });
 ipcMain.on('show', () => win.showInactive());
 ipcMain.on('hide', () => win.hide());
@@ -263,34 +340,47 @@ ipcMain.on('hit', (_e, over) => {
 });
 
 // Drag: the page reports press/release on the character; the window follows the cursor meanwhile.
-ipcMain.on('drag-start', () => {
+ipcMain.on('drag-start', (_e, room) => {
   moving?.(false);
+  if (state.drag) clearInterval(state.drag.timer);
   const c = screen.getCursorScreenPoint();
-  const b = win.getBounds();
+  const b = character();
   state.dragging = true;
   setIgnore(false);
-  state.drag = { dx: c.x - b.x, dy: c.y - b.y, timer: setInterval(() => {
+  const side = (k) => Math.min(2000, Math.max(0, Math.round(Number(room?.[k]) || 0)));
+  if (!panel) around(b, { l: side('l'), t: side('t'), r: side('r'), b: side('b'), air: true });
+  const at = panel ? win.getBounds() : b;
+  const follow = () => {
     const p = screen.getCursorScreenPoint();
-    win.setBounds({ ...win.getBounds(), x: p.x - state.drag.dx, y: p.y - state.drag.dy });
-  }, 8) };
+    win.setBounds(outer({ ...at, x: p.x - state.drag.dx, y: p.y - state.drag.dy }));
+  };
+  state.drag = { dx: c.x - at.x, dy: c.y - at.y, timer: setInterval(follow, 8) };
+  follow();
 });
-ipcMain.on('drag-end', () => {
+ipcMain.on('drag-end', () => drop());
+function drop() {
   if (!state.drag) return;
   clearInterval(state.drag.timer);
   state.drag = null;
   state.dragging = false;
-  if (panel || TEST) place(character()); else fall(); // half off-screen -> pulled back
   setIgnore(!state.hit);
-});
+  if (panel || TEST) { place(character()); save(); return; } // half off-screen -> pulled back
+  land().then(() => { if (!state.dragging) save(); });
+}
 
 // Resize around the bottom centre (the feet stay where they are).
-function resizeBy(factor) {
+function resizeTo(to) {
   const b = character();
-  const height = Math.round(b.height * factor);
+  const height = Math.round(Math.max(MIN_H, to));
   const width = Math.round(height * ASPECT);
   place({ x: Math.round(b.x + (b.width - width) / 2), y: b.y + b.height - height, width, height });
   state.resizes += 1;
+  save();
 }
+const resizeBy = (factor) => resizeTo(character().height * factor);
+const screenHeight = () => screen.getDisplayMatching(character()).workArea.height;
+ipcMain.on('size', (_e, part) => { if (Number.isFinite(part)) resizeTo(Math.min(1, part) * screenHeight()); });
+ipcMain.on('ready', () => { if (!panel) tellPad(); }); // the page has just loaded
 ipcMain.on('resize-by', (_e, factor) => resizeBy(Math.min(1.5, Math.max(0.66, Number(factor) || 1))));
 ipcMain.on('report', (_e, r) => { state.renderer = r; });
 

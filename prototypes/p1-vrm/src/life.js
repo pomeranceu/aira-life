@@ -59,6 +59,30 @@ export function relaxedClip(vrm, name = 'Neutral', overrides = {}) {
   return clip;
 }
 
+/** A movement written by hand: `keys` = [[second, pose], ...], a pose as in relaxedClip. Angles are eased from key to key, so a full turn works. */
+export function movesClip(vrm, name, keys) {
+  const FPS = 30;
+  const last = keys[keys.length - 1][0];
+  const times = Array.from({ length: Math.round(last * FPS) + 1 }, (_, i) => i / FPS);
+  const at = (part, rest) => times.flatMap((t) => {
+    const n = Math.max(1, keys.findIndex(([s]) => s >= t));
+    const [[s0, a], [s1, b]] = [keys[n - 1], keys[n]];
+    const k = smooth(THREE.MathUtils.clamp((t - s0) / (s1 - s0), 0, 1));
+    const [from, to] = [a[part] ?? rest, b[part] ?? rest];
+    return [from.map((v, i) => v + (to[i] - v) * k)];
+  });
+  const still = relaxedClip(vrm, name);
+  const hips = vrm.humanoid.getNormalizedBoneNode('hips');
+  const tracks = [...still.userData.humanBones].map((bone) => {
+    const values = at(bone, RELAXED[bone] ?? [0, 0, 0]).flatMap((e) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...e.map(deg))).toArray());
+    return new THREE.QuaternionKeyframeTrack(`${vrm.humanoid.getNormalizedBoneNode(bone).name}.quaternion`, times, values);
+  });
+  tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, times, at('hipsPosition', [0, 1, 0]).flat().map((v) => v * hips.position.y)));
+  const clip = new THREE.AnimationClip(name, last, tracks);
+  clip.userData = { humanBones: still.userData.humanBones };
+  return clip;
+}
+
 // Posture offsets in degrees (normalized rig: +X pitch = chin down/lean forward, +Y yaw = turn to the
 // model's left, +Z roll = tilt towards the model's right). Kept small: these are attitudes, not poses.
 const POSTURES = {
@@ -200,6 +224,20 @@ export class Life {
     if (this.gestures) {
       this.gestures.update(dt);
       this.gestures.apply(start);
+    }
+
+    this.held?.pose(start);
+
+    // 1c. A wide skirt: hanging arms stay outside it (a hand reaching forward or up is left alone).
+    if (this.armsOut && !this.held?.busy && !this.held?.aim) {
+      for (const [bone, side] of [['leftUpperArm', 1], ['rightUpperArm', -1]]) {
+        const q = start.get(bone);
+        if (!q) continue;
+        const d = new THREE.Vector3(side, 0, 0).applyQuaternion(q);
+        const less = this.armsOut - Math.atan2(d.x * side, -d.y);
+        const hanging = Math.max(0, -d.y) * Math.max(0, 1 - Math.abs(d.z) * 1.5);
+        if (less > 0) start.set(bone, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * less * hanging).multiply(q));
+      }
     }
 
     // 2. Breathing and micro motion: slow, small, never large enough to read as "moving".

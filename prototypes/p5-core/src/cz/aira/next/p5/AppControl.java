@@ -26,7 +26,7 @@ final class AppControl {
 
     private AppControl() { }
 
-    static List<Tool> tools(Path script) {
+    static List<Tool> tools(Path script, Hand hand) {
         return List.of(
                 new Action(script, "spotify_play", "Pustí ve Spotify konkrétní skladbu, interpreta, album nebo playlist. Bez query pokračuje v tom, co tam bylo.",
                         Tool.RiskTier.LOW, Map.of("query", "Skladba a interpret, nebo název playlistu, jen slova k hledání.")) {
@@ -44,24 +44,30 @@ final class AppControl {
                         Tool.RiskTier.LOW, Map.of("app", "Název otevřené aplikace."), "app") {
                     @Override ObjectNode request(JsonNode a) { return ask("look").put("app", a.path("app").asText()); }
                 },
-                new Confirmed(script, "app_click", "Klikne v okně otevřené aplikace na tlačítko nebo položku podle názvu. Uživatel to potvrdí v okně.",
+                new Confirmed(script, hand, "app_click", "Klikne v okně otevřené aplikace na tlačítko nebo položku podle názvu. Uživatel to potvrdí v okně.",
                         Map.of("app", "Název otevřené aplikace.", "control", "Název tlačítka nebo položky, jak je v okně."), "app", "control"),
-                new Confirmed(script, "app_type", "Napíše text do pole v okně otevřené aplikace, neodešle ho. Uživatel to potvrdí v okně.",
+                new Confirmed(script, hand, "app_type", "Napíše text do pole v okně otevřené aplikace, neodešle ho. Uživatel to potvrdí v okně.",
                         Map.of("app", "Název otevřené aplikace.", "text", "Text k napsání.", "control", "Název pole, když jich je víc."), "app", "text"),
-                new Confirmed(script, "app_close", "Zavře okno otevřené aplikace. Uživatel to potvrdí v okně. Ne pro text nebo seznam, který jsi sama otevřela.",
+                new Confirmed(script, hand, "app_close", "Zavře okno otevřené aplikace. Uživatel to potvrdí v okně. Ne pro text nebo seznam, který jsi sama otevřela.",
                         Map.of("app", "Název otevřené aplikace, např. Steam."), "app"));
     }
 
     private static ObjectNode ask(String what) { return JSON.createObjectNode().put("do", what); }
 
     static Tool.ToolResult run(Path script, ObjectNode request, CancellationToken token) throws IOException {
+        JsonNode answer = answer(script, request, token);
+        return new Tool.ToolResult(answer.path("ok").asBoolean(), answer.path("text").asText());
+    }
+
+    /** {ok, text} and for a control that was found also {at: {x, y, w, h}}. */
+    static JsonNode answer(Path script, ObjectNode request, CancellationToken token) throws IOException {
         Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script.toString())
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();
         if (token != null) token.onCancel(p::destroyForcibly);
         try (var in = p.getOutputStream()) { in.write(JSON.writeValueAsBytes(request)); }
         JsonNode answer = JSON.readTree(p.getInputStream().readAllBytes());
         if (answer == null || !answer.has("ok")) throw new IOException("ovládání aplikací neodpovědělo");
-        return new Tool.ToolResult(answer.path("ok").asBoolean(), answer.path("text").asText());
+        return answer;
     }
 
     private abstract static class Action implements Tool {
@@ -104,10 +110,12 @@ final class AppControl {
 
     /** Finds the control before the user is asked, and then uses exactly the one that was shown. */
     private static final class Confirmed extends Action {
-        private final Map<JsonNode, String> shown = new ConcurrentHashMap<>();
+        private final Map<JsonNode, JsonNode> shown = new ConcurrentHashMap<>();
+        private final Hand hand;
 
-        Confirmed(Path script, String name, String description, Map<String, String> fields, String... required) {
+        Confirmed(Path script, Hand hand, String name, String description, Map<String, String> fields, String... required) {
             super(script, name, description, RiskTier.MEDIUM, fields, required);
+            this.hand = hand;
         }
 
         @Override ObjectNode request(JsonNode a) {
@@ -117,24 +125,27 @@ final class AppControl {
 
         @Override public String describeAction(JsonNode a) throws ToolException {
             JsonNode args = checked(a);
-            ToolResult found;
+            JsonNode answer;
             try {
-                found = run(script, request(args).put("close", name().equals("app_close")).put("do", "find"), null);
+                answer = answer(script, request(args).put("close", name().equals("app_close")).put("do", "find"), null);
             } catch (IOException e) {
                 throw new ToolException("Okno se nepodařilo přečíst.");
             }
-            if (!found.success()) throw new ToolException(found.content());
-            shown.put(args, found.content());
-            if (name().equals("app_close")) return "Zavřít okno „" + found.content() + "“";
+            String found = answer.path("text").asText();
+            if (!answer.path("ok").asBoolean()) throw new ToolException(found);
+            shown.put(args, answer);
+            if (name().equals("app_close")) return "Zavřít okno „" + found + "“";
             String app = " (" + args.path("app").asText() + ")";
-            return name().equals("app_type") ? "Napsat do pole „" + found.content() + "“" + app + ": " + args.path("text").asText()
-                    : "Kliknout na „" + found.content() + "“" + app;
+            return name().equals("app_type") ? "Napsat do pole „" + found + "“" + app + ": " + args.path("text").asText()
+                    : "Kliknout na „" + found + "“" + app;
         }
 
         @Override public ToolResult execute(JsonNode a, CancellationToken token) throws ToolException, IOException {
-            String control = shown.remove(a);
+            JsonNode control = shown.remove(a);
             if (control == null) throw new ToolException("Akce nebyla potvrzená.");
-            return run(script, request(a).put("control", control), token);
+            hand.to(control.path("at"), true, token);
+            if (token != null && token.isCancelled()) throw new ToolException("Přerušeno, nic se neudělalo.");
+            return run(script, request(a).put("control", control.path("text").asText()), token);
         }
     }
 }

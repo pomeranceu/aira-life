@@ -83,20 +83,16 @@ export class CloudBrain extends LivePanel {
     this.core.say(text);
   }
 
-  speakUp(note, call = false) { this.core.send({ type: 'chat.own', text: note, call }); }
+  speakUp(note, call = false, asleep = false) { this.core.send({ type: 'chat.own', text: note, call, asleep }); }
 
   /** In English she decides for herself what to do in a quiet moment (core: Life.java, one short request each time). */
-  maybeSpeak() {
-    if (this.lang !== 'en') { super.maybeSpeak(); return; }
-    const now = performance.now();
-    if (!this.active || !this.ready || this.core.speakingSince || this.thinking || this.userTalks) { this.quietFrom = now; return; }
-    if (this.level() < 2 || this.deciding > now) return;
-    if (now - this.quietFrom < Math.min(300, PERSONAS[$('live-persona').value].quiet * (this.unanswered + 1)) * 1000) return;
-    this.unanswered++;
-    this.quietFrom = now;
-    this.deciding = now + 30000; // until life.done
+  ownAct() {
+    if (this.lang !== 'en') { super.ownAct(); return; }
+    this.deciding = performance.now() + 30000; // until life.done
     this.core.send({ type: 'life', level: this.level() });
   }
+
+  maybeSpeak() { if (!(this.deciding > performance.now())) super.maybeSpeak(); }
 
   /** The user is talking or being transcribed right now. */
   hearing() { return this.userTalks; }
@@ -137,7 +133,7 @@ export class CloudBrain extends LivePanel {
     this.say(`Zkouším, jestli ${this.service()} odpoví…`);
     const m = await new Promise((resolve) => {
       this.onPicked = resolve;
-      this.core.send({ type: 'brain.pick', key: $('live-key').value.trim(), models: [chosen] });
+      this.core.send({ type: 'brain.pick', key: $(this.key().name).value.trim(), models: [chosen] });
       setTimeout(() => resolve({}), 15000);
     });
     if (m.refused) return null;
@@ -156,7 +152,7 @@ export class CloudBrain extends LivePanel {
     const persona = $('live-persona').value;
     this.core.mood = PERSONAS[persona].mood;
     this.lang = languageOf(model);
-    this.core.send({ type: 'brain.set', model, lang: this.lang, rival: rivalNote(persona, this.lang), key: model === LOCAL ? '' : $('live-key').value.trim(),
+    this.core.send({ type: 'brain.set', model, lang: this.lang, rival: rivalNote(persona, this.lang), key: model === LOCAL ? '' : $(this.key().name).value.trim(),
       prompt: this.lang === 'en' ? englishPrompt(persona, { memory, log: this.log, model: model === LOCAL ? 'Qwen, running right on this computer' : `${model} through ${this.service()}` })
         : systemPrompt(persona, { memory, log: this.log, tools: true, body: true, model: `${model} přes ${this.service()}` }) });
     this.showVoices(this.lang);

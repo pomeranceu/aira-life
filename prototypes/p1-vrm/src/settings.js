@@ -2,6 +2,7 @@
 // The controls are moved here with their ids and handlers; cards only click through to the hidden <select> they mirror.
 import { $ } from './panel.js';
 import { PERSONAS, eyesOpen } from './personas.js';
+import { noticing } from './senses.js';
 
 const TABS = [
   ['look', 'Postava', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0'],
@@ -94,16 +95,32 @@ export function buildSettings(bridge, core) {
     core.live?.sendEyes();
     if (core.live?.active) core.live.connect(); // her instructions say whether she can see
   });
-  const walk = toggle(localStorage.getItem('live-walk') !== 'off', (on) => localStorage.setItem('live-walk', on ? 'on' : 'off'));
+  const walk = toggle(localStorage.getItem('live-walk') !== 'off', (on) => { localStorage.setItem('live-walk', on ? 'on' : 'off'); core.live?.sendEyes(); });
+  const notice = toggle(noticing(), (on) => localStorage.setItem('live-notice', on ? 'on' : 'off'));
   const quiet = toggle(false, (on) => bridge?.set('quiet', on));
   const top = toggle(true, (on) => bridge?.set('top', on));
-  const LEVELS = { 1: 'Sama nedělá nic, čeká na tebe.', 2: 'Promluví nebo se pohne, na nic ti nesahá.',
-    3: 'Navíc čte web a zlobí: popadne ti kurzor nebo si stoupne před okna. Nic nezavře. Jen s anglickým mozkem.' };
+  const LEVELS = { 1: 'Sama nedělá nic, čeká na tebe.', 2: 'Občas promluví a všimne si, co děláš. Na nic ti nesahá.',
+    3: 'Ozývá se pořád a zlobí: popadne ti kurzor nebo si stoupne před okna. Nic nezavře.' };
   const levels = cards($('live-own'), 'levels', (o) => [el('strong', { textContent: `${o.value} · ${o.textContent}` }), el('small', { textContent: LEVELS[o.value] })]);
-  $('live-forget-key').className = $('live-forget-log').className = 'plain';
+  $('live-forget-log').className = 'plain';
+  const keys = [...document.querySelectorAll('.key')];
+  for (const b of document.querySelectorAll('.key button')) b.className = 'plain';
   $('live-forget-log').textContent = 'Smazat';
-  $('live-forget-key').textContent = 'Zapomenout';
   const button = (text, onclick, className = 'plain') => el('button', { type: 'button', textContent: text, onclick, className });
+
+  // How she is seen survives a restart too.
+  // In the app the size is that of the window (a part of the screen's height), so she is never cut off at its edge.
+  if (bridge) {
+    Object.assign($('scale'), { min: 0.25, max: 1, oninput: null, onchange: () => bridge.size($('scale').value) });
+    localStorage.removeItem('view-scale');
+  }
+  for (const id of bridge ? ['turn', 'look'] : ['scale', 'turn', 'look']) {
+    const saved = localStorage.getItem(`view-${id}`);
+    if (saved !== null) { $(id).value = saved; for (const e of ['input', 'change']) $(id).dispatchEvent(new Event(e)); }
+    $(id).addEventListener('change', () => localStorage.setItem(`view-${id}`, $(id).value));
+  }
+  for (const b of zoom.children) b.addEventListener('click', () => localStorage.setItem('view-frame', b.dataset.frame));
+  [...zoom.children].find((b) => b.dataset.frame === localStorage.getItem('view-frame'))?.click();
 
   const pages = {
     look: [section('Kdo to je', faces),
@@ -111,11 +128,12 @@ export function buildSettings(bridge, core) {
     nature: [section('Jaká je', natures),
       section('Co smí sama od sebe', levels),
       section('Schopnosti', row('Vidí tvoji obrazovku', 'Obrázek čte jen tenhle počítač a neukládá se. Online mozek dostane krátký popis.', eyes),
-        row('Chodí po obrazovce', 'Občas se projde dole po ploše. Od úrovně 2.', walk))],
+        row('Dojde si k věcem', 'Než něco otevře, dojde k ikoně nebo tlačítku a klikne na ně. Jen tak se neprochází.', walk),
+        row('Všímá si, co děláš', 'Během hovoru ví, do jakého programu přepneš. Jen jeho název, ten dostane i online mozek.', notice))],
     voice: [section('Její hlas', ownVoices ? models : voices),
       section('Zvuk', row('Tichý režim', 'Odpovídá jen textem v bublině.', quiet), row('Mikrofon', $('live-mic'), $('live-level')))],
     brain: [section('Čím myslí', row('Druh', 'Změna znovu načte postavu.', $('live-brain'), true), ...(ownVoices ? [] : [el('div', { className: 'pref-label' }, $('live-option-label')), models])),
-      section('Přístup', row($('live-key-label'), 'Uloží se jen v tomhle počítači.', el('div', { className: 'inline' }, $('live-key'), $('live-forget-key')), true))],
+      section('Klíče', ...keys, el('small', { textContent: 'Uloží se jen v tomhle počítači. Místní model klíč nepotřebuje.' }))],
     talk: [section('Poslední rozhovor', $('live-log'), $('live-chat')), section('Historie', row('Smazat rozhovor', 'Zapomene, o čem jste mluvili.', $('live-forget-log')))],
     window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Pozice', 'Stojí vždycky dole, zvednutá spadne.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
       section('Aplikace', row('Schovat', 'Vrátí ji ikona u hodin.', button('Schovat', () => bridge?.hide())), row('Ukončit', 'Vypne postavu i jádro.', button('Ukončit', () => bridge?.set('quit', true), 'plain danger')))],
@@ -179,7 +197,7 @@ export function buildSettings(bridge, core) {
       root.classList.add('settings');
       sessionStorage.setItem('settings-open', '1'); // choosing a character reloads the page
       bridge?.set('panel', true);
-      bridge?.state().then((s) => { quiet.checked = s.quiet; top.checked = s.top; });
+      bridge?.state().then((s) => { quiet.checked = s.quiet; top.checked = s.top; $('scale').value = s.size; });
     },
     close() { root.classList.remove('settings'); sessionStorage.removeItem('settings-open'); bridge?.set('panel', false); },
     shown: () => root.classList.contains('settings'),
@@ -187,6 +205,6 @@ export function buildSettings(bridge, core) {
   };
   if (sessionStorage.getItem('settings-open')) api.open();
   // "Chybí klíč" used to be said while the field for it was hidden.
-  new MutationObserver(() => { if (/^(Chybí klíč|Tohle není)/.test(status.textContent)) { api.open('brain'); $('live-key').focus(); } }).observe(status, { childList: true });
+  new MutationObserver(() => { if (/^(Chybí klíč|Tohle není)/.test(status.textContent)) { api.open('brain'); $(core.live.key().name)?.focus(); } }).observe(status, { childList: true });
   return api;
 }

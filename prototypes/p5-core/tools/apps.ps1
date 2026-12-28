@@ -8,7 +8,11 @@ $A = [Windows.Automation.AutomationElement]
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $in = [Console]::In.ReadToEnd() | ConvertFrom-Json
 
-function Answer($ok, $text) { @{ ok = $ok; text = "$text" } | ConvertTo-Json -Compress; exit 0 }
+function Answer($ok, $text, $el) {
+    $r = @{ ok = $ok; text = "$text" }
+    if ($el) { try { $b = $el.Current.BoundingRectangle; if (-not $b.IsEmpty -and -not $el.Current.IsOffscreen) { $r.at = @{ x = [int]$b.X; y = [int]$b.Y; w = [int]$b.Width; h = [int]$b.Height } } } catch { } } # her hand goes there
+    $r | ConvertTo-Json -Compress; exit 0
+}
 function Plain($s) { (("$s".Normalize('FormD') -replace '\p{M}', '').ToLowerInvariant() -replace '[^\p{L}\p{N}]+', ' ').Trim() }
 function Has($text, $words) { $t = " $(Plain $text)"; foreach ($w in (Plain $words) -split ' ') { if (-not $t.Contains(" $w")) { return $false } }; $true }
 
@@ -219,12 +223,12 @@ try {
                 $c = if ($in.control) { Pick $fields $in.control } elseif ($fields.Count -eq 1) { $fields[0] } else { Pick $fields '?' }
                 $v = $c.el.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
                 if ($v.Current.Value.Length -gt 200 -or $v.Current.Value.Trim().Contains("`n")) { Answer $false 'V poli už je delší text, nepřepíšu ho.' }
-                if ($in.do -eq 'find') { Answer $true $c.name }
+                if ($in.do -eq 'find') { Answer $true $c.name $c.el }
                 $v.SetValue($in.text)
                 Answer $true "Napsáno do pole '$($c.name)'. Nic se neodeslalo."
             }
             $c = Pick @($list | Where-Object { $_.name -and $_.type -in $clickable }) $in.control
-            if ($in.do -eq 'find') { Answer $true $c.name }
+            if ($in.do -eq 'find') { Answer $true $c.name $c.el }
             if (Press $c.el) { Answer $true "Kliknuto na '$($c.name)' v okně '$($p.MainWindowTitle)'." }
             Answer $false "Na '$($c.name)' se takhle kliknout nedá."
         }

@@ -1,0 +1,148 @@
+"""Step 2 of 2: python vrm.py body.glb reference.vrm out.vrm - skeleton names, face expressions, toon materials and springs (VRM 1.0)."""
+import json
+import math
+import re
+import struct
+import sys
+import zlib
+
+
+def read(path):
+    b = open(path, "rb").read()
+    n = struct.unpack("<I", b[12:16])[0]
+    return json.loads(b[20:20 + n]), b[28 + n:]
+
+
+SRC, REF, OUT = sys.argv[1:]
+doc, data = read(SRC)
+ref, _ = read(REF)
+at = {n["name"]: i for i, n in enumerate(doc["nodes"])}
+rn = [n.get("name") for n in ref["nodes"]]
+v = ref["extensions"]["VRMC_vrm"]
+face = next(i for i, n in enumerate(doc["nodes"]) if "mesh" in n and doc["meshes"][n["mesh"]]["primitives"][0].get("targets"))
+rface = next(m for m in ref["meshes"] if m["primitives"][0].get("targets"))
+names = lambda m: (m.get("extras") or m["primitives"][0]["extras"])["targetNames"]
+here, there = names(doc["meshes"][doc["nodes"][face]["mesh"]]), names(rface)
+preset = {}
+for k, e in v["expressions"]["preset"].items():
+    e = {**e, "morphTargetBinds": [{**t, "node": face, "index": here.index(there[t["index"]])} for t in e["morphTargetBinds"]]}
+    preset[k] = e
+meta = {k: x for k, x in v["meta"].items() if k != "thumbnailImage"}
+doc.setdefault("extensions", {})["VRMC_vrm"] = {"specVersion": "1.0", "meta": {**meta, "name": "Lilith"}, "lookAt": v["lookAt"], "expressions": {"preset": preset},
+                                               "humanoid": {"humanBones": {k: {"node": at[rn[b["node"]]]} for k, b in v["humanoid"]["humanBones"].items()}}}
+
+
+def satin(size=128):
+    """PNG of a ball with a soft window light and a faint edge light: the sheen of cloth and hair (matcap)."""
+    rows = b""
+    for j in range(size):
+        rows += b"\0"
+        for i in range(size):
+            x, y = 2 * (i + .5) / size - 1, 1 - 2 * (j + .5) / size
+            r = min(1, (x * x + y * y) ** .5)
+            v = math.exp(-((x + .30) / .20) ** 2 - ((y - .30) / .50) ** 2) + .30 * math.exp(-((x - .55) / .16) ** 2 - ((y - .1) / .6) ** 2) + .25 * max(0, r - .75) / .25
+            rows += bytes(int(255 * min(1, v) * k) for k in (.96, .94, 1))
+    part = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows, 9)) + part(b"IEND", b"")
+
+
+def image(png):
+    global data
+    data += b"\0" * (-len(data) % 4)
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(png)})
+    data += png + b"\0" * (-len(png) % 4)
+    doc["buffers"][0]["byteLength"] = len(data)
+    doc["images"].append({"bufferView": len(doc["bufferViews"]) - 1, "mimeType": "image/png", "name": "satin"})
+    doc["textures"].append({"source": len(doc["images"]) - 1})
+    return len(doc["textures"]) - 1
+
+
+SHEEN = image(satin())
+# How strongly each cloth shines (0-1).
+GLOSS = {"Latka": .10, "Latka_Podsivka": .06, "Saten": .30, "Kuze": .22, "Vinova": .12, "Ruze": .08, "Kov": .8}
+
+# ---- materials: skin, eyes and hair as in the reference, cloth with soft shading so that the folds stay visible
+plain = lambda s: re.sub(r"(\.\d+)$|^GV_| \(Instance\)", "", re.sub(r"\.\d+$", "", s))
+rmat = {plain(m["name"]): m["extensions"]["VRMC_materials_mtoon"] for m in ref["materials"]}
+CLOTH = {"Latka": ([.017, .015, .021], [.005, .004, .007]), "Latka_Podsivka": ([.014, .012, .017], [.004, .003, .005]), "Saten": ([.032, .028, .038], [.008, .007, .010]),
+         "Kuze": ([.016, .014, .018], [.004, .003, .004]), "Vinova": ([.220, .014, .036], [.070, .004, .012]), "Ruze": ([.330, .030, .055], [.090, .007, .014]), "Kov": ([.720, .700, .780], [.200, .190, .240])}
+for m in doc["materials"]:
+    name, pbr = plain(m["name"]), m["pbrMetallicRoughness"]
+    tex = pbr.get("baseColorTexture")
+    toon = {"specVersion": "1.0", "transparentWithZWrite": m.get("alphaMode") == "BLEND", "renderQueueOffsetNumber": 0, "shadeColorFactor": [.5, .45, .5], "shadingShiftFactor": -.1, "shadingToonyFactor": .35,
+            "giEqualizationFactor": .9, "parametricRimColorFactor": [.05, .045, .06], "parametricRimFresnelPowerFactor": 4, "parametricRimLiftFactor": 0, "rimLightingMixFactor": 1, "outlineWidthMode": "none"}
+    if name in CLOTH:
+        pbr["baseColorFactor"], toon["shadeColorFactor"] = [*CLOTH[name][0], 1], CLOTH[name][1]
+    elif name in rmat:
+        r = rmat[name]
+        toon.update({k: r[k] for k in ("shadeColorFactor", "shadingShiftFactor", "shadingToonyFactor", "transparentWithZWrite", "renderQueueOffsetNumber") if k in r})
+        toon["parametricRimColorFactor"] = [0, 0, 0]
+        if "SKIN" in name:
+            pbr["baseColorFactor"] = [1, .945, .92, 1]
+        if "HAIR" in name:
+            toon.update(shadeColorFactor=[.42, .38, .54], shadingShiftFactor=0, shadingToonyFactor=.3)
+            toon.update(matcapTexture={"index": SHEEN}, matcapFactor=[.13, .12, .16])
+        elif "Body" in name:
+            toon.update(shadeColorFactor=[.80, .56, .60], shadingShiftFactor=-.05, shadingToonyFactor=.5)
+        elif "SKIN" in name:  # the face: a soft side shadow only, hard ones get blotchy
+            toon.update(shadeColorFactor=[.84, .60, .64], shadingShiftFactor=.3, shadingToonyFactor=.5)
+    if name in GLOSS:
+        toon.update(matcapTexture={"index": SHEEN}, matcapFactor=[GLOSS[name]] * 3)
+    if tex:
+        toon["shadeMultiplyTexture"] = {"index": tex["index"]}
+    pbr["metallicFactor"] = 0
+    print("material", name, m.get("alphaMode"), "reference" if name in rmat else "cloth" if name in CLOTH else "default")
+    m["extensions"] = {"VRMC_materials_mtoon": toon, "KHR_materials_unlit": {}}
+
+# ---- springs
+colliders, groups = [], []
+
+
+def group(name, shapes):
+    groups.append({"name": name, "colliders": list(range(len(colliders), len(colliders) + len(shapes)))})
+    colliders.extend({"node": at[n], "shape": s} for n, s in shapes)
+    return len(groups) - 1
+
+
+rs = ref["extensions"]["VRMC_springBone"]
+THICK = {"J_Bip_C_Spine": .035, "J_Bip_C_UpperChest": .03, "UpperArm": .03, "LowerArm": .035}  # the dress over the body: hair lies on it, not in it
+
+
+def dressed(c):
+    name = rn[c["node"]]
+    ball = c["shape"]["sphere"]
+    return name, {"sphere": {**ball, "radius": ball["radius"] + next((t for k, t in THICK.items() if k in name), 0)}}
+
+
+upper = group("upper", [dressed(c) for c in rs["colliders"]] + [("J_Bip_C_Hips", {"sphere": {"offset": [0, .02, 0], "radius": .17}}), ("J_Bip_C_Hips", {"sphere": {"offset": [0, -.12, 0], "radius": .21}})])
+
+
+def child(bone):
+    """Offset of the next bone, in the bone's own axes."""
+    return next(doc["nodes"][c]["translation"] for c in doc["nodes"][at[bone]]["children"] if doc["nodes"][c].get("name", "").startswith("J_Bip"))
+
+
+legs = group("legs", [(f"J_Bip_{s}_{b}", {"capsule": {"offset": [0, 0, 0], "radius": r, "tail": child(f"J_Bip_{s}_{b}")}}) for s in "LR" for b, r in (("UpperLeg", .10), ("LowerLeg", .06))])
+springs = []
+
+
+def spring(name, chain, use, radius, stiff, gravity, drag):
+    springs.append({"name": name, "colliderGroups": use, "joints": [{"node": at[n], "hitRadius": radius, "stiffness": stiff, "gravityPower": gravity, "gravityDir": [0, -1, 0], "dragForce": drag} for n in chain]})
+
+
+for i in range(18):
+    spring("skirt", [f"Skirt_Base_{i:02d}_{j}" for j in range(4)] + [f"Skirt_Base_{i:02d}_3_end"], [legs], .02, 3.5, .05, .6)
+for i in range(10):
+    spring("long hair", [f"Hair_Cage_{i:02d}_{j}" for j in range(3)] + [f"Hair_Cage_{i:02d}_2_end"], [upper], .02, 1.1, .1, .45)
+for s in rs["springs"]:
+    if "Hair" in rn[s["joints"][0]["node"]]:
+        springs.append({"name": "hair", "colliderGroups": [upper], "joints": [{**j, "node": at[rn[j["node"]]], "gravityPower": .12, "dragForce": .5} for j in s["joints"]]})
+doc["extensions"]["VRMC_springBone"] = {"specVersion": "1.0", "colliders": colliders, "colliderGroups": groups, "springs": springs}
+doc["extensionsUsed"] = sorted({*doc.get("extensionsUsed", []), "VRMC_vrm", "VRMC_springBone", "VRMC_materials_mtoon", "KHR_materials_unlit"})
+
+doc["extras"] = {"armsOut": 31, "bakedShade": True}  # degrees; the skirt is wider than hanging arms (life.js)
+text = json.dumps(doc, separators=(",", ":")).encode()
+text += b" " * (-len(text) % 4)
+with open(OUT, "wb") as f:
+    f.write(struct.pack("<4sII", b"glTF", 2, 28 + len(text) + len(data)) + struct.pack("<I4s", len(text), b"JSON") + text + struct.pack("<I4s", len(data), b"BIN\0") + data)
+print("written", round((28 + len(text) + len(data)) / 1e6, 1), "MB,", len(springs), "springs")

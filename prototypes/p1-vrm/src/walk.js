@@ -2,42 +2,94 @@
 // speed of her feet. Gravity (always at the bottom, falls when dropped) is the app's as well.
 import { $ } from './panel.js';
 
-const EVERY = [60, 180]; // s of standing between two walks
-const QUIET = 15; // s without a word before she sets off
-const FAR = 500; // px; a shorter walk looked like half a step
+const STANDS = ['idle', 'relaxed', 'listening', 'speaking', 'thinking'];
 const SIDE = 78; // degrees; a full 90 would hide her face
 const FOOT_SPEED = 1.5; // m/s of "Walking.fbx" at 1 m hip height (measured on the standing foot, 2026-12-28)
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 export class Walker {
-  /** `mayWalk(quiet)`: allowed now, nobody has spoken for `quiet` seconds. */
-  constructor(bridge, mayWalk) {
+  constructor(bridge) {
     this.bridge = bridge;
     this.walking = false;
-    this.rest();
-    setInterval(() => {
-      if (performance.now() < this.next || !mayWalk(QUIET) || !this.free()) return;
-      this.rest();
-      this.stroll();
-    }, 1000);
   }
 
-  rest() { this.next = performance.now() + (EVERY[0] + Math.random() * (EVERY[1] - EVERY[0])) * 1000; }
-
-  /** Standing with nothing to do, seen whole, and the user does not have the mouse on her. */
-  free() {
+  /** Standing with nothing to do and seen whole; `asked` = the user wants it, so the mouse may be on her. */
+  free(asked = false) {
     const p = window.__p1;
     const d = p?.director;
-    return Boolean(d) && !this.walking && d.state === 'idle' && !d.oneShot && !p.overlay?.over && !p.overlay?.dragging
-      && !document.documentElement.classList.contains('settings') && $('stage').clientHeight / p.pxPerMetre() > 1.2;
+    return Boolean(d) && !this.walking && STANDS.includes(d.state) && (asked || !d.oneShot && !p.overlay?.over) && !p.overlay?.dragging
+      && !document.documentElement.classList.contains('settings') && (p.pad?.full[1] ?? $('stage').clientHeight) / p.pxPerMetre() > 1.2;
   }
 
-  /** Somewhere else on this screen, at least a few steps away. */
-  async stroll() {
-    const s = await this.bridge.stage();
-    const room = s.right - s.left;
-    const options = [s.left + Math.random() * room, s.left, s.right].filter((x) => Math.abs(x - s.x) >= Math.min(FAR, room / 2));
-    if (options.length) await this.to(options[0]);
+  /** To a place on the screen (physical px): walks under it, jumps up, touches it, and goes back.
+   * `card` = the thing cannot be seen: she takes out a card with its name beside her and taps that. `arrived(ok)` = her hand is there. */
+  async point({ x: px, y: py, card, click = Boolean(card) }, arrived) {
+    const p = window.__p1;
+    if (!this.free(true) || localStorage.getItem('live-walk') === 'off') { arrived(false); return; }
+    this.walking = true;
+    const { director: d, life: { held } } = p;
+    const look = p.life.lookMode;
+    let { x: tx, y: ty, same, here, area } = await this.bridge.spot(px, py);
+    const floor = area.y + area.height - here.height;
+    // Beside the thing, on the side with room, so that she does not stand in front of it.
+    const place = (side) => {
+      const arm = held.arm(side);
+      const y = Math.round(Math.min(floor, Math.max(area.y - 20, ty - arm.y + arm.reach * 0.3)));
+      const up = Math.min(arm.reach * 0.96, Math.abs(ty - (y + arm.y)));
+      const across = Math.max(Math.sqrt(arm.reach ** 2 - up ** 2), arm.reach * 0.85) * (side === 'right' ? 1 : -1);
+      return { side, x: Math.round(tx + across - arm.x), y };
+    };
+    let to = place('right'); // facing the user, her right arm is on the left of the screen
+    if (to.x + here.width > area.x + area.width + here.width * 0.3) to = place('left');
+    if (card) {
+      let arm = held.arm('right');
+      const right = here.x + arm.x - arm.reach > area.x + 80;
+      if (!right) arm = held.arm('left');
+      tx = here.x + arm.x + arm.reach * (right ? -0.98 : 0.98);
+      ty = here.y + arm.y - arm.reach * 0.2;
+      to = { side: right ? 'right' : 'left', x: here.x, y: here.y };
+    }
+    let ok = true;
+    if (same && Math.abs(to.x - here.x) > 40) ok = await this.to(to.x, 1.9);
+    this.walking = true;
+    if (ok) {
+      d.auto = false;
+      const spot = () => ({ x: tx - window.screenX, y: ty - window.screenY });
+      const eyes = setInterval(() => { const s = spot(); p.pointer((s.x / innerWidth) * 2 - 1, 1 - (s.y / innerHeight) * 2); }, 50);
+      held.point(to.side, spot);
+      ok = await this.bridge.hop(to.x, to.y);
+      const note = card && ok && this.mark('card', spot(), card);
+      await wait(note ? 450 : 250);
+      if (ok && click) {
+        held.tap();
+        await wait(170);
+        this.mark('ring', spot());
+        note?.classList.add('gone');
+      }
+      arrived(ok);
+      await wait(click ? 650 : 3500);
+      clearInterval(eyes);
+      held.point(to.side, null);
+      p.look(look);
+      if (ok) await this.bridge.land();
+      d.auto = true;
+    } else arrived(false);
+    this.walking = false;
+    if (!ok || !this.free(true)) return; // the user took her: she stays where they put her
+    if (same) { if (Math.abs(to.x - here.x) > 40) await this.to(here.x, 1.2); } else {
+      this.walking = true;
+      if (await this.bridge.hop(here.x, here.y)) await this.bridge.land();
+      this.walking = false;
+    }
+  }
+
+  mark(className, { x, y }, textContent = '') {
+    const r = Object.assign(document.createElement('div'), { className, textContent });
+    r.style.left = `${x}px`;
+    r.style.top = `${y}px`;
+    if (className === 'ring') r.onanimationend = () => r.remove(); else setTimeout(() => r.remove(), 1600);
+    document.body.append(r);
+    return r;
   }
 
   /** In front of what the user does, and back after a while. */

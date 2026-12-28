@@ -90,7 +90,7 @@ export class Director {
   }
 
   enterBase(state, fade) {
-    if (this.walking && ['idle', 'listening', 'thinking', 'speaking'].includes(state)) return;
+    if (this.walking && ['idle', 'relaxed', 'listening', 'thinking', 'speaking'].includes(state)) return;
     const any = () => true;
     if (state === 'sitting') {
       const enter = this.pick('sit:enter', any, { ignoreCooldown: true });

@@ -47,9 +47,9 @@
       </form>
       <details>
         <summary>Klíč a historie</summary>
-        <label><span id="live-key-label">Klíč</span> <input id="live-key" type="password" autocomplete="off"></label>
+        <div class="key"><label for="gemini-key">Klíč Gemini</label><input id="gemini-key" type="password" autocomplete="off"><button type="button" data-save>Zapamatovat</button><button type="button" data-forget>Odstranit</button></div>
+        <div class="key"><label for="nvidia-key">Klíč NVIDIA</label><input id="nvidia-key" type="password" autocomplete="off"><button type="button" data-save>Zapamatovat</button><button type="button" data-forget>Odstranit</button></div>
         <div class="chips">
-          <button id="live-forget-key" type="button">Zapomenout klíč</button>
           <button id="live-forget-log" type="button">Smazat rozhovor</button>
         </div>
       </details>

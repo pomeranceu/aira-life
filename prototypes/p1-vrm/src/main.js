@@ -8,7 +8,7 @@ import { buildClips, completeClip, repeatClip, upperBodyClip } from './clips.js'
 import { asVrm1, borrowClips, characterMenu, faceForward } from './avatar.js';
 import { loadBvhClip, loadMixamoClip } from './mixamo.js';
 import { startHarness } from './harness.js';
-import { Life, VISEMES, relaxedClip } from './life.js';
+import { Life, VISEMES, movesClip, relaxedClip } from './life.js';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { Director } from './director.js';
 import { SpeechPlayer } from './speech.js';
@@ -57,11 +57,17 @@ const findClip = (name) => (name === '' ? state.relaxed : state.clips.find((c) =
 function resize() {
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
+  if (!w || !h) return; // for a moment while the settings open: a camera of no size gives NaN, and her head stayed lost
   // Pixel ratio again on every resize: moving the window to a monitor with another scale (DPI) changes it.
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  const p = state.pad; // the window is larger while she swings; she stays as big and where she was
+  if (p) camera.setViewOffset(...p.full, -p.l, -(p.t + p.top), w, h);
+  else {
+    camera.clearViewOffset();
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
 }
 window.addEventListener('resize', resize);
 // A DPI change alone (same CSS size on a monitor with another scale) fires no resize event.
@@ -73,7 +79,7 @@ resize();
 canvas.addEventListener('pointermove', (e) => {
   if (!state.life) return;
   const r = canvas.getBoundingClientRect();
-  state.life.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  if (r.width && r.height) state.life.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
 });
 
 // Toon look: same textures, three-step ramp; the original PBR materials stay available.
@@ -202,6 +208,7 @@ async function resolveCatalog(catalog, vrm) {
     const ref = rest.join(':');
     if (kind === 'keys') e.clip = null;
     else if (kind === 'pose') e.clip = ref === 'neutral' ? state.relaxed : relaxedClip(vrm, e.id, catalog.data.poses[ref]);
+    else if (kind === 'moves') e.clip = movesClip(vrm, e.id, catalog.data.moves[ref]);
     else if (kind === 'vrm') e.clip = findClip(ref);
     else if (kind === 'mixamo') e.clip = findClip(`Mixamo: ${ref}`);
     else if (kind === 'bvh') {
@@ -250,11 +257,11 @@ async function connectCore(port, token) {
     setInterval(() => { reply.textContent = core.text; }, 200);
     $('core-send').onclick = () => { core.say($('core-text').value); $('core-text').value = ''; };
     $('core-stop').onclick = () => core.stop();
-    const TOOL_LABEL = { web_search: 'Hledám na internetu', web_read: 'Čtu stránku', look_at_screen: 'Dívám se na obrazovku', avatar_action: 'Pohyb těla',
+    const TOOL_LABEL = { web_search: 'Hledám na internetu', web_read: 'Čtu stránku', look_at_screen: 'Dívám se na obrazovku', open_file: 'Otevírám soubor', avatar_action: 'Pohyb těla',
       list_allowed_directory: 'Prohlížím složku', search_files: 'Hledám soubory', read_text_file: 'Čtu soubor', create_text_file: 'Vytvářím soubor',
       open_application: 'Otevírám aplikaci', open_url: 'Otevírám stránku', show_draft: 'Píšu návrh', remember: 'Ukládám do paměti',
       list_edit: 'Upravuji seznam', task_add: 'Zapisuji úkol', task_list: 'Čtu úkoly', task_done: 'Odškrtávám úkol', obs_scene: 'Přepínám scénu v OBS', spotify_play: 'Pouštím Spotify', video_search: 'Hledám videa', media_control: 'Ovládám přehrávač',
-      app_look: 'Dívám se do okna aplikace', app_click: 'Klikám v aplikaci', app_type: 'Píšu do aplikace', music_play: 'Pouštím hudbu',
+      app_look: 'Dívám se do okna aplikace', app_click: 'Klikám v aplikaci', show_where: 'Ukazuju', app_type: 'Píšu do aplikace', music_play: 'Pouštím hudbu',
       music_stop: 'Vypínám hudbu', youtube_open: 'Otevírám YouTube' };
     core.onActivity = (m) => {
       const label = TOOL_LABEL[m.tool] ?? m.tool;
@@ -378,6 +385,12 @@ async function load() {
   await resolveCatalog(state.catalog, vrm);
   state.mixer = new THREE.AnimationMixer(vrm.scene);
   state.life = new Life(vrm, camera);
+  state.life.armsOut = THREE.MathUtils.degToRad(gltf.parser.json.extras?.armsOut ?? 0); // tools/gothic/vrm.py
+  if (gltf.parser.json.extras?.bakedShade) vrm.scene.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.isMToonMaterial) {
+    m.ignoreVertexColor = false;
+    m.fragmentShader = m.fragmentShader.replaceAll('rgb *= vColor;', 'rgb *= vColor.rgb;'); // three made vColor a vec4, three-vrm 3 does not know
+    m.needsUpdate = true;
+  } });
   state.gestures = new GestureLayer(vrm);
   state.life.gestures = state.gestures;
   state.director = new Director({ mixer: state.mixer, catalog: state.catalog, gestures: state.gestures, life: state.life });
@@ -441,7 +454,9 @@ async function load() {
   frame('full');
   if (OVERLAY) {
     const { startOverlay } = await import('./overlay.js');
-    state.overlay = startOverlay({ renderer, controls, canvas });
+    const { Held } = await import('./held.js');
+    state.held = state.life.held = new Held({ state, scene, camera, canvas, shadow });
+    state.overlay = startOverlay({ renderer, controls, canvas, state });
   }
   // The character runs from here on, whatever happens with the core or the audio (P5 fix: the load used to
   // wait for the core connection, which waited for an AudioContext the browser keeps suspended until a click).
@@ -491,6 +506,7 @@ function step(dt) {
   state.speech.update();
   state.life.update(dt);
   state.vrm.update(dt);
+  state.held?.update(dt);
   state.twist.update();
 }
 let lastFrame = 0;
@@ -608,7 +624,8 @@ window.__p1 = {
   look: (mode) => { state.life.lookMode = mode; },
   turn: (deg) => { state.vrm.scene.rotation.y = state.facing + THREE.MathUtils.degToRad(deg); },
   /** CSS pixels of one metre where she stands. */
-  pxPerMetre: () => canvas.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.distanceTo(controls.target)),
+  get pad() { return state.pad; },
+  pxPerMetre: () => (state.pad?.full[1] ?? canvas.clientHeight) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.distanceTo(controls.target)),
   blink: (on) => { state.life.autoBlink = on; },
   hold: (name, value) => state.life.hold(name, value),
   clipNames: () => ['', ...state.clips.map((c) => c.name)],

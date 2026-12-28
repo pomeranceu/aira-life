@@ -34,11 +34,13 @@ final class DesktopTools {
 
     /** Opens what is in the Start menu (programs, Store apps, Steam games). */
     static final class OpenApp extends Simple {
+        private final Hand hand;
         private Map<String, String> apps; // name -> AppID
 
-        OpenApp() {
+        OpenApp(Hand hand) {
             super("open_application", "Otevře aplikaci nebo hru nainstalovanou v počítači uživatele. Když název nesedí přesně, "
                     + "vrátí podobné názvy; pak zavolej znovu s přesným názvem.", "name", "Název aplikace nebo hry, např. Discord.");
+            this.hand = hand;
         }
 
         @Override public ToolResult execute(JsonNode a, CancellationToken token) throws ToolException, IOException {
@@ -49,6 +51,8 @@ final class DesktopTools {
                 return new ToolResult(false, "Nic se neotevřelo, odpovídá víc aplikací: " + String.join(", ", found.subList(0, Math.min(8, found.size()))));
             }
             String id = all.get(found.get(0));
+            hand.toIcon(found.get(0), true, token);
+            if (token != null && token.isCancelled()) throw new ToolException("Přerušeno, nic se neotevřelo.");
             if (id.startsWith("steam://")) openUri(URI.create(id));
             else new ProcessBuilder("explorer.exe", "shell:AppsFolder\\" + id).start();
             return ToolResult.ok("Spouští se: " + found.get(0));
@@ -69,6 +73,43 @@ final class DesktopTools {
             }
             if (out.isEmpty()) throw new IOException("seznam aplikací se nenačetl");
             return apps = out;
+        }
+    }
+
+    interface Opener { void open(Path file) throws IOException; }
+
+    static void openWith(Path file) throws IOException { java.awt.Desktop.getDesktop().open(file.toFile()); }
+
+    /** Opens the user's own document by its name in the program Windows has for it. Only kinds that cannot run anything. */
+    static final class OpenFile extends Simple {
+        private static final java.util.regex.Pattern DOCUMENT = java.util.regex.Pattern.compile("(?i).+\\.(txt|md|pdf|docx?|odt|rtf|xlsx?|csv|ods|pptx?|odp|png|jpe?g|gif|webp|bmp|mp3|wav|flac|ogg|m4a|mp4|mkv|avi|mov|webm)");
+        private static final int DEPTH = 5;
+        private final List<Path> folders;
+        private final Opener opener;
+
+        OpenFile(List<Path> folders, Opener opener) {
+            super("open_file", "Otevře existující soubor uživatele (dokument, text, obrázek, hudbu, video) z plochy, Dokumentů nebo Stažených podle názvu. "
+                    + "Pro nový prázdný dokument použij show_draft.", "name", "Název souboru nebo slova z něj, klidně bez přípony.");
+            this.folders = folders;
+            this.opener = opener;
+        }
+
+        @Override public ToolResult execute(JsonNode a, CancellationToken token) throws ToolException, IOException {
+            String wanted = text(a, "name");
+            Map<String, Path> files = new LinkedHashMap<>();
+            for (Path folder : folders) if (Files.isDirectory(folder)) Files.walkFileTree(folder, java.util.Set.of(), DEPTH, new java.nio.file.SimpleFileVisitor<>() {
+                @Override public java.nio.file.FileVisitResult visitFile(Path f, java.nio.file.attribute.BasicFileAttributes at) {
+                    if (DOCUMENT.matcher(f.getFileName().toString()).matches()) files.putIfAbsent(f.getFileName().toString(), f);
+                    return token != null && token.isCancelled() ? java.nio.file.FileVisitResult.TERMINATE : java.nio.file.FileVisitResult.CONTINUE;
+                }
+                @Override public java.nio.file.FileVisitResult visitFileFailed(Path f, IOException e) { return java.nio.file.FileVisitResult.CONTINUE; }
+            });
+            List<String> found = files.keySet().stream().filter(f -> words(f.replaceFirst("\\.\\w+$", "")).equals(words(wanted))).toList();
+            if (found.size() != 1) found = match(files.keySet(), wanted);
+            if (found.isEmpty()) return new ToolResult(false, "Takový soubor na ploše, v Dokumentech ani ve Stažených není.");
+            if (found.size() > 1) return new ToolResult(false, "Nic se neotevřelo, odpovídá víc souborů: " + String.join(", ", found.subList(0, Math.min(8, found.size()))) + ". Zeptej se, který.");
+            opener.open(files.get(found.get(0)));
+            return ToolResult.ok("Otevírá se soubor " + found.get(0) + ".");
         }
     }
 
@@ -118,7 +159,7 @@ final class DesktopTools {
 
         ShowDraft(Path folder, Path desktop, DraftView view) {
             super("show_draft", "Píše a upravuje souvislý text (e-mail, zprávu, dopis, poznámku) v Poznámkovém bloku; umí ho i uložit na plochu a zavřít. Nic neodesílá. Ne pro seznamy položek. "
-                    + "Úprava otevřeného textu (doplnit jméno, změnit větu, zkrátit) = pošli znovu celý text i se změnou.", null, null);
+                    + "Nový prázdný textový dokument = jen new=true, bez textu. Úprava otevřeného textu (doplnit jméno, změnit větu, zkrátit) = pošli znovu celý text i se změnou.", null, null);
             this.folder = folder;
             this.desktop = desktop;
             this.view = view;
@@ -147,8 +188,9 @@ final class DesktopTools {
             String wanted = plain(a.path("text").asText("").replace("\\n", "\n"));
             boolean save = a.path("save_to_desktop").asBoolean();
             boolean close = a.path("close").asBoolean();
-            boolean fresh = current == null || a.path("new").asBoolean() && !wanted.isEmpty() || open().isEmpty() && !wanted.isEmpty();
-            if (wanted.isEmpty() && (current == null || !save && !close)) throw new ToolException("Chybí text, nic se nenapsalo.");
+            boolean blank = a.path("new").asBoolean() && wanted.isEmpty() && !save && !close;
+            boolean fresh = current == null || blank || a.path("new").asBoolean() && !wanted.isEmpty() || open().isEmpty() && !wanted.isEmpty();
+            if (!blank && wanted.isEmpty() && (current == null || !save && !close)) throw new ToolException("Chybí text, nic se nenapsalo.");
             if (fresh) current = folder.resolve("koncept-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss-SSS")) + ".txt");
             String before = fresh ? "" : plain(Files.readString(current));
             String after = wanted.isEmpty() ? before : wanted;
@@ -160,6 +202,7 @@ final class DesktopTools {
                 if (!wanted.isEmpty()) return ToolResult.failed("Uživatel text mezitím sám přepsal, nechala jsem jeho verzi a nic nezměnila. Ať úpravu řekne znovu.");
                 after = plain(Files.readString(current));
             }
+            if (blank) return ToolResult.ok("Prázdný textový dokument je otevřený.");
             String done = wanted.isEmpty() ? "" : fresh ? "Text je napsaný na obrazovce. " : "Text na obrazovce je změněný. ";
             if (save) done += "Uloženo na plochu jako „" + toDesktop(desktop, "e-mail", after, saved).getFileName() + "“. ";
             if (close) {
@@ -527,7 +570,7 @@ final class DesktopTools {
     }
 
     /** A LOW-risk tool with at most one required text argument. */
-    private abstract static class Simple implements Tool {
+    abstract static class Simple implements Tool {
         private final String name;
         private final String description;
         private final String field;

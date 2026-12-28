@@ -24,7 +24,7 @@ export const REACTIONS = {
 
 /** Timing rules (seconds). Deterministic cycles instead of random intervals. */
 export const RULES = {
-  idleActionAfter: 25, idleActionCooldown: 40, // stretching only after a long idle
+  idleActionAfter: 10, idleActionCooldown: 16, // she keeps doing little things
   idleVariantEvery: [32, 41, 36], // stance changes while idle
   backchannelEvery: [6, 8.5, 5.5, 7.5], // small nods while listening
   sentenceGap: 2.5, // minimum time between two sentence gestures while speaking

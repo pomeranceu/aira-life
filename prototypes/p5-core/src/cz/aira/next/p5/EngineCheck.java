@@ -144,6 +144,11 @@ public final class EngineCheck {
         check(cheeky.decided(lj.readTree(felt.formatted("grab_cursor")), cheeky.choices(true, true, true, true, false, 0), 0, "").equals("grab_cursor") && !cheeky.choices(true, true, true, true, false, 60_000).contains("get_in_way")
                 && cheeky.choices(true, true, true, true, false, 300_000).contains("get_in_way"), "život: zlobí nejvýš jednou za 4 minuty");
         check(aira.choices(true, true, true, false, false, 7).contains("speak"), "život: po odpovědi zase mluví");
+        Life lively = new Life(lifeFile.resolveSibling("zivot4.json"));
+        for (int i = 0; i < 5; i++) lively.decided(lj.readTree(felt.formatted("speak")), lively.choices(true, false, false, true, false, i), i, "");
+        lively.decided(lj.readTree(felt.formatted("nothing")), List.of("nothing"), 5, "");
+        check(lively.choices(true, false, false, true, false, 6).contains("speak") && !lively.choices(false, false, false, true, false, 6).contains("speak")
+                && lively.choices(false, false, false, true, false, 120_000).contains("speak"), "život: úroveň 3 mluví dál i bez odpovědi");
         String again = new Life(lifeFile).told();
         check(again.contains("happy") && again.indexOf("exam") == again.lastIndexOf("exam") && again.contains("exam"), "život: přežije restart, deník bez opakování: " + again);
         Files.writeString(lifeFile, "{rozbité");
@@ -165,8 +170,30 @@ public final class EngineCheck {
         mail.execute(lj.readTree("{\"save_to_desktop\":true}"), go);
         rewritten[0] = true;
         check(!mail.execute(lj.readTree("{\"text\":\"other\"}"), go).success() && mail.open().equals("mine"), "text: co přepsal uživatel, zůstane");
+        rewritten[0] = false;
+        check(mail.execute(lj.readTree("{\"new\":true}"), go).success() && mail.open().isEmpty(), "text: nový prázdný dokument napoprvé");
+        try (var made = Files.list(draftDir)) { for (Path f : made.filter(f -> f.toFile().length() == 0).toList()) Files.delete(f); }
+        Path docs = Files.createDirectories(draftDir.resolveSibling(draftDir.getFileName() + "-soubory"));
+        for (String n : List.of("Životopis 2026.docx", "smlouva byt.pdf", "smlouva auto.pdf", "smlouva.exe")) Files.writeString(docs.resolve(n), "x");
+        List<String> opened = new java.util.ArrayList<>();
+        var openFile = new DesktopTools.OpenFile(List.of(docs), f -> opened.add(f.getFileName().toString()));
+        check(openFile.execute(lj.readTree("{\"name\":\"zivotopis\"}"), go).success() && opened.equals(List.of("Životopis 2026.docx")), "soubor: podle části názvu " + opened);
+        check(!openFile.execute(lj.readTree("{\"name\":\"smlouva\"}"), go).success() && opened.size() == 1, "soubor: víc možností se neotevře, program nikdy");
+        check(!openFile.execute(lj.readTree("{\"name\":\"neexistuje\"}"), go).success(), "soubor: neznámý");
+        try (var made = Files.list(docs)) { for (Path f : made.toList()) Files.delete(f); }
+        Files.delete(docs);
         try (var made = Files.list(draftDir)) { List<Path> all = made.toList(); check(all.size() == 2, "text: úprava nedělá další soubory"); for (Path f : all) Files.delete(f); }
         Files.delete(draftDir);
+        var icons = lj.readTree("[{\"name\":\"Steam\",\"x\":1,\"seen\":true},{\"name\":\"Subnautica\",\"x\":2,\"seen\":true},{\"name\":\"Subnautica 2\",\"x\":3,\"seen\":true},{\"name\":\"Claude\",\"x\":4,\"seen\":false}]");
+        check(Hand.find(icons, "Steam").path("x").asInt() == 1 && Hand.find(icons, "subnautica").path("x").asInt() == 2, "ruka: ikona podle názvu");
+        check(Hand.find(icons, "Claude") == null && Hand.find(icons, "Discord") == null && Hand.find(icons, "sub") == null, "ruka: zakrytá, chybějící ani nejasná ikona ne");
+        List<Map<String, Object>> pointed = new java.util.ArrayList<>();
+        Hand[] hand = new Hand[1];
+        hand[0] = new Hand(Path.of("neni"), m -> { pointed.add(m); hand[0].arrived((String) m.get("id"), true); return true; });
+        var place = lj.readTree("{\"x\":100,\"y\":50,\"w\":40,\"h\":20}");
+        check(!hand[0].to(place, true, go) && pointed.isEmpty(), "ruka: vypnutá nikam nechodí");
+        hand[0].use(true);
+        check(hand[0].to(place, true, go) && pointed.get(0).get("x").equals(120) && pointed.get(0).get("y").equals(60) && !hand[0].to(lj.readTree("{}"), true, go), "ruka: jde doprostřed prvku");
         for (String s : List.of("Okay, this is pretty nice. Can you stop?", "Just stop it. Stop it all.")) check(Utterances.stopsDance(s), "konec tance: " + s);
         check(Utterances.tellsName("Okay, my name is Tom Black.").equals("Tom Black") && Utterances.tellsName("My name is Thomas and I am tired.").equals("Thomas") && Utterances.tellsName("Write my name.").isEmpty(), "jméno uživatele");
         check(Utterances.wantsOwnName("Write there my name.") && !Utterances.wantsOwnName("Do you know my name?"), "chce svoje jméno do textu");

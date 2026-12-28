@@ -2,7 +2,7 @@
 // WebSocket; the core (CoreLink) only runs tools. Speech goes through CoreLink.schedule, so the mouth, state and
 // sentence gestures follow the audio clock exactly as with the local voice.
 import { LivePanel, $ } from './panel.js';
-import { PERSONAS, systemPrompt } from './personas.js';
+import { PERSONAS, eyesOpen, systemPrompt } from './personas.js';
 import { GEMINI_VOICES } from './voices.js';
 
 const URL_ = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=';
@@ -25,7 +25,11 @@ export class GeminiLive extends LivePanel {
     super(core);
     this.waiting = new Map(); // tool call id -> resolve
     this.model = 0;
-    core.onTalk = (m) => { if (m.type === 'wake' && this.active && !this.awake) this.wake(m.text); };
+    core.onTalk = (m) => {
+      if (m.type === 'wake' && this.active && !this.awake) this.wake(m.text);
+      if (m.type === 'life.block') core.walker?.getInWay();
+      if (m.type === 'tease.done') this.teased(m);
+    };
     core.onTool = (m) => (m.type === 'tools.specs' ? this.onSpecs?.(m) : this.waiting.get(m.id)?.(m));
     core.scheduleAhead = 0.2; // measured: chunks over the internet left ~20 ms gaps with the local 0.08 s
   }
@@ -37,6 +41,31 @@ export class GeminiLive extends LivePanel {
   }
 
   speakUp(note) { this.ws.send(JSON.stringify({ realtimeInput: { text: note } })); }
+
+  /** Level 3 is the same as with the text models (core: Life.java), only picked here: this model is asked for nothing but words. */
+  ownAct() {
+    const now = performance.now();
+    const can = ['speak', 'speak', 'speak'];
+    if (this.core.capabilities().actions.length) can.push('move');
+    if (eyesOpen() && now - (this.looked ?? -1e9) > 90000) can.push('look', 'look', 'look');
+    if (this.level() === 3 && now - (this.teasedAt ?? now - 180000) > 240000) can.push('grab_cursor', 'get_in_way');
+    const act = can[Math.floor(Math.random() * can.length)];
+    if (act === 'move') {
+      const all = this.core.capabilities().actions;
+      this.core.onAvatarCommand({ id: 'own', action: all[Math.floor(Math.random() * all.length)].id, now: true, reply() {} });
+    } else if (act === 'look') {
+      this.looked = now;
+      this.speakUp('(Je ticho a zajímá tě, co uživatel dělá. Zavolej look_at_screen a pak k tomu sama od sebe řekni jednu nebo dvě krátké věty, naplno ve své povaze: zvědavě, škádlivě nebo s nápadem. Nevyjmenovávej, co tam je, a nikdy nečti nahlas soukromé zprávy, jména ani čísla.)');
+    } else if (act === 'speak') super.ownAct();
+    else { this.teasedAt = now; this.core.send({ type: 'tease', act }); }
+  }
+
+  teased({ act, ok }) {
+    if (!this.ready) return;
+    if (!ok) { super.ownAct(); return; } // a game over the whole screen, a held button
+    this.speakUp(act === 'grab_cursor' ? '(Právě jsi uživateli na dvě vteřiny popadla kurzor myši a zase ho pustila, protože chceš pozornost. Jedna krátká věta, naplno ve své povaze.)'
+      : '(Právě jdeš doprostřed obrazovky, přímo před to, co uživatel dělá, protože chceš pozornost. Jedna krátká věta, naplno ve své povaze.)');
+  }
 
   /** Someone is making a sound right now. */
   hearing() { return performance.now() - (this.lastLoud ?? 0) < 1500; }
@@ -85,7 +114,7 @@ export class GeminiLive extends LivePanel {
         $('live-level').value = level;
         const now = performance.now();
         if (level > 0.03) this.lastLoud = now;
-        if (this.core.speakingSince) this.quietSince = now;
+        if (this.core.speakingSince && !this.unanswered) this.quietSince = now; // her own remarks do not keep the microphone open
         if (this.ready && this.awake && now - this.quietSince > AWAKE_MS) this.sleep();
         if (!this.awake) data.fill(0);
         if (this.ready && this.ws.readyState === 1) {

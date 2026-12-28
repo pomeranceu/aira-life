@@ -2,6 +2,7 @@
 // Everything drives the same controls as the call window; the settings are in settings.js.
 import { $ } from './panel.js';
 import { buildSettings } from './settings.js';
+import { Senses } from './senses.js';
 import { Walker } from './walk.js';
 
 const BUBBLE_STAYS = 5000; // ms after her last word
@@ -28,8 +29,7 @@ export function startDesktop(core) {
   form.innerHTML = '<input aria-label="Napsat zprávu" placeholder="Napiš jí…" autocomplete="off"><button>Poslat</button>';
   document.body.append($('core-approval')); // must be seen also with the settings closed
   const settings = buildSettings(bridge, core);
-  if (bridge) core.walker = new Walker(bridge, (quiet) => localStorage.getItem('live-walk') !== 'off' && core.live?.level() >= 2 && !core.speakingSince
-    && (!core.live.active || !core.live.thinking && !core.live.hearing?.() && performance.now() - core.live.quietFrom > quiet * 1000) && form.hidden && $('core-approval').hidden);
+  if (bridge) core.walker = new Walker(bridge);
 
   const actions = {
     call: () => $('live-call').click(),
@@ -48,7 +48,9 @@ export function startDesktop(core) {
     b.onclick = actions[name];
     bar.append(b);
   }
+  new Senses(core, (text) => { core.text = text; }).watchQuit(bar.querySelector('[data-name=quit]'));
   window.dispatchEvent(new Event('resize')); // the bar's style made the canvas lower: without this she looks squashed
+  bridge?.ready();
   bridge?.onCommand((name) => actions[name]?.());
   form.onsubmit = (e) => {
     e.preventDefault();

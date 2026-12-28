@@ -8,6 +8,7 @@
 <data> = D:\\AI\\AIRA-Next-data, or the AIRA_NEXT_DATA environment variable.
 """
 import base64
+import ctypes
 import functools
 import hashlib
 import http.server
@@ -30,6 +31,7 @@ MOUNTS = {"models": os.path.join(DATA, "models"), "animations": os.path.join(DAT
 
 DOWNLOAD_LOCK = threading.Lock()
 FACES = os.environ.get("AIRA_LIFE_FACES", r"D:\AI\AIRA-Life-data\faces")
+OWN_MODELS = os.path.join(os.path.dirname(FACES), "models")  # characters only AIRA Life has
 
 
 def face(wanted):
@@ -63,7 +65,22 @@ def face(wanted):
     return None
 
 
-NAMES = {"flow": "Sakura · růžovláska", "shino": "Mio · s copánky", "shuera": "Kira · krátkovláska"}
+NAMES = {"lilith": "Lilith · gotička", "flow": "Sakura · růžovláska", "shino": "Mio · s copánky", "shuera": "Kira · krátkovláska"}
+
+
+def foreground():
+    """The program whose window is in front, only its name ("chrome"); "" when unknown."""
+    user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    user.GetForegroundWindow.restype = kernel.OpenProcess.restype = ctypes.c_void_p
+    pid = ctypes.c_ulong()
+    user.GetWindowThreadProcessId(ctypes.c_void_p(user.GetForegroundWindow()), ctypes.byref(pid))
+    process = ctypes.c_void_p(kernel.OpenProcess(0x1000, False, pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return ""
+    name, size = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+    found = kernel.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size))
+    kernel.CloseHandle(process)
+    return os.path.splitext(os.path.basename(name.value))[0] if found else ""
 
 
 def characters():
@@ -71,7 +88,7 @@ def characters():
     with open(os.path.join(HERE, "characters.json"), encoding="utf-8") as f:
         known = json.load(f)
     folder = MOUNTS["models"]
-    on_disk = {d for d in os.listdir(folder) if os.path.isfile(os.path.join(folder, d, d + ".vrm"))}
+    on_disk = {d for f in (folder, OWN_MODELS) if os.path.isdir(f) for d in os.listdir(f) if os.path.isfile(os.path.join(f, d, d + ".vrm"))}
     listed = [{"id": c["id"], "label": c["label"], "size": c["size"], "downloaded": c["id"] in on_disk} for c in known]
     own = on_disk - {c["id"] for c in known} - {"esper-zero"}
     return [{"id": "esper-zero", "label": "Aira · stříbrovláska", "downloaded": True}] + listed + [
@@ -108,7 +125,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = posixpath.normpath(urllib.parse.unquote(urllib.parse.urlsplit(path).path))
         parts = [p for p in path.split("/") if p and p not in (".", "..")]
         if parts and parts[0] in MOUNTS:
+            own = parts[0] == "models" and os.path.join(OWN_MODELS, *parts[1:])
             base, parts = MOUNTS[parts[0]], parts[1:]
+            if own and os.path.isfile(own):
+                return own
         else:
             base = HERE
         return os.path.join(base, *parts)
@@ -117,6 +137,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """/animations/vrma/index.json is generated: the .vrma files in that folder (custom animations)."""
         if urllib.parse.urlsplit(self.path).path == "/models/index.json":
             self._json(characters())
+            return
+        if urllib.parse.urlsplit(self.path).path == "/foreground":
+            if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):  # not through a foreign name
+                self.send_error(403)
+                return
+            self._json({"app": foreground()})
             return
         parts = urllib.parse.urlsplit(self.path).path.split("/")
         if len(parts) == 4 and parts[1] == "models" and parts[3] == "face":

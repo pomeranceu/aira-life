@@ -1,13 +1,13 @@
 // P4: the viewer as a desktop overlay inside the Electron window (prototypes/p4-overlay), ?overlay=1.
 //
 // Click-through: the window ignores the mouse by default (Electron setIgnoreMouseEvents(true, {forward:
-// true}) still delivers mousemove). After every render the alpha of the one pixel under the cursor is read
+// true})). After every render the alpha of the one pixel under the cursor is read
 // back; when it belongs to the character the window starts taking the mouse, when it is transparent the
 // mouse goes to whatever is below. Left drag on the character moves the window, Ctrl + wheel resizes it.
 // `window.aira` is the preload bridge of the Electron app; without it (plain browser) nothing happens.
 const ALPHA_HIT = 40; // 0..255; anti-aliased hair edges below this count as background
 
-export function startOverlay({ renderer, controls, canvas }) {
+export function startOverlay({ renderer, controls, canvas, state: p1 }) {
   document.documentElement.classList.add('overlay');
   controls.enabled = false; // the mouse moves the window here, not the camera
   const bridge = window.aira;
@@ -15,8 +15,13 @@ export function startOverlay({ renderer, controls, canvas }) {
   const px = new Uint8Array(4);
   const state = { x: -1, y: -1, over: false, dragging: false, checks: 0, hits: 0 };
 
-  window.addEventListener('mousemove', (e) => { state.x = e.clientX; state.y = e.clientY; });
-  document.addEventListener('mouseleave', () => { state.x = -1; });
+  // The app reports the cursor: the mouse moves Electron forwards to a click-through window stopped after a while in other
+  // programs, and clicks on her went to the window below (2026-12-28).
+  if (bridge) bridge.onCursor((x, y) => { state.x = x; state.y = y; });
+  else {
+    window.addEventListener('mousemove', (e) => { state.x = e.clientX; state.y = e.clientY; });
+    document.addEventListener('mouseleave', () => { state.x = -1; });
+  }
 
   // Called by main.js right after renderer.render (drawing buffer still valid).
   window.__overlayAfterRender = () => {
@@ -40,20 +45,64 @@ export function startOverlay({ renderer, controls, canvas }) {
     }
   };
 
+  // A press is a touch; held or moved it picks her up.
+  const { held } = p1;
+  const tell = (kind, part) => window.dispatchEvent(new CustomEvent('aira-touch', { detail: { kind, part } }));
+  let press = null;
+  const lift = () => {
+    clearTimeout(press.timer);
+    state.dragging = true;
+    document.documentElement.classList.add('hanging');
+    const { full } = p1.pad ?? { full: [canvas.clientWidth, canvas.clientHeight] };
+    const pad = p1.pad ?? { l: 0, t: 0 };
+    const { side, up, down } = held.grab(press.x, press.y, press.sx, press.sy);
+    const top = p1.pad?.top ?? canvas.offsetTop;
+    const x = press.x - pad.l; // in her own part of the window
+    const y = press.y - pad.t;
+    const room = (px) => Math.max(0, Math.ceil(px));
+    const space = { l: room(side - x), r: room(side - (full[0] - x)), t: Math.max(90, room(up - y)), b: room(down - (full[1] + top - y)) };
+    // Her words stay above the spot she hangs by.
+    document.documentElement.style.setProperty('--grip-x', `${x + space.l}px`);
+    document.documentElement.style.setProperty('--grip-y', `${y + space.t}px`);
+    bridge?.dragStart(space);
+    tell('grab', held.part);
+  };
   canvas.addEventListener('pointerdown', (e) => {
     state.downs = (state.downs ?? 0) + 1; // test evidence: presses that reached the character window
     if (e.button !== 0 || !state.over) return;
-    state.dragging = true;
     canvas.setPointerCapture(e.pointerId);
-    bridge?.dragStart();
+    press = { x: e.clientX, y: e.clientY, sx: e.screenX, sy: e.screenY, timer: setTimeout(lift, 300) };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!press) return;
+    if (!state.dragging && Math.hypot(e.screenX - press.sx, e.screenY - press.sy) > 5) lift();
+    held.move(e.screenX, e.screenY);
   });
   const endDrag = () => {
-    if (!state.dragging) return;
-    state.dragging = false;
-    bridge?.dragEnd();
+    if (!press) return;
+    clearTimeout(press.timer);
+    if (state.dragging) {
+      state.dragging = false;
+      document.documentElement.classList.remove('hanging');
+      held.release();
+      bridge?.dragEnd();
+      tell('drop', held.part);
+    } else tell('touch', held.at(press.x, press.y).part);
+    press = null;
   };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
+
+  // The see-through room around her changes (p4-overlay/main.js); she stays as big and where she was.
+  bridge?.onPad((pad) => {
+    const root = document.documentElement;
+    const top = document.getElementById('bar') ? 40 : 0; // the bubble's strip (style.css)
+    p1.pad = pad && { ...pad, full: [pad.width, pad.height - top], top };
+    root.classList.toggle('padded', Boolean(pad));
+    root.classList.toggle('held', Boolean(pad?.air));
+    for (const [name, side] of [['left', 'l'], ['right', 'r'], ['up', 't']]) root.style.setProperty(`--${name}`, `${pad?.[side] ?? 0}px`);
+    window.dispatchEvent(new Event('resize'));
+  });
 
   window.addEventListener('contextmenu', (e) => { if (state.over && !e.target.closest('input, textarea')) { e.preventDefault(); bridge?.menu(); } });
 

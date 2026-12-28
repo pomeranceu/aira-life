@@ -32,6 +32,20 @@ const BODY_ACTIONS = {
   bow: { entry: 'thanks-bow', description: 'ukloní se' },
   greet_bow: { entry: 'greeting-wave-bow', description: 'zamává a ukloní se na pozdrav' },
   celebrate: { tag: 'action:celebrate', description: 'zajásá s rukama nahoře' },
+  curtsy: { entry: 'curtsy', description: 'udělá pukrle' },
+  twirl: { entry: 'twirl', description: 'zatočí se dokola' },
+  hop: { entry: 'hop', description: 'radostně poskočí' },
+  fix_hair: { entry: 'fix-hair', description: 'upraví si vlasy' },
+  pout: { entry: 'pout', description: 'založí ruce a uraženě se odvrátí' },
+  touch_toes: { entry: 'touch-toes', description: 'předkloní se a dotkne se špiček' },
+  yawn: { entry: 'yawn', description: 'zívne s rukou před pusou' },
+  look_behind: { entry: 'look-behind', description: 'ohlédne se za sebe' },
+  lean_in: { entry: 'lean-in', description: 'zvědavě se nakloní k uživateli' },
+  look_at_hands: { entry: 'look-at-hands', description: 'prohlédne si ruce a nehty' },
+  turn_around: { entry: 'turn-around', description: 'otočí se zády, ohlédne se a vrátí se' },
+  sway: { entry: 'sway', description: 'pohupuje se ze strany na stranu s rukama za zády' },
+  tiptoe: { entry: 'tiptoe', description: 'zhoupne se na špičky' },
+  look_around: { entry: 'look-around', description: 'rozhlédne se kolem' },
   sit_down: { posture: 'sitting', description: 'sedne si a zůstane sedět' },
   lie_down: { posture: 'lying', description: 'lehne si na bok a schoulí se' },
   lie_on_tummy: { posture: 'tummy', description: 'lehne si na bříško a opře se o lokty' },
@@ -496,6 +510,7 @@ export class CoreLink {
         break;
       case 'tool.activity': this.mark('tool', { tool: m.tool, phase: m.phase, ms: m.ms }); this.onActivity?.(m); break;
       case 'history.result': this.onHistory?.(m); break;
+      case 'point': if (this.walker) this.walker.point(m, (ok) => this.send({ type: 'point.done', id: m.id, ok })); else this.send({ type: 'point.done', id: m.id, ok: false }); break;
       case 'tools.specs':
       case 'tool.result': this.onTool?.(m); break;
       case 'barge': this.mark('barge', { stopMs: m.stopMs }); break;
