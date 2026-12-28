@@ -48,7 +48,7 @@ export function startDesktop(core) {
     b.onclick = actions[name];
     bar.append(b);
   }
-  new Senses(core, (text) => { core.text = text; }).watchQuit(bar.querySelector('[data-name=quit]'));
+  new Senses(core).watchQuit(bar.querySelector('[data-name=quit]'));
   window.dispatchEvent(new Event('resize')); // the bar's style made the canvas lower: without this she looks squashed
   bridge?.ready();
   bridge?.onCommand((name) => actions[name]?.());

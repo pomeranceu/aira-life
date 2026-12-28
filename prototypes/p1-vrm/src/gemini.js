@@ -40,6 +40,13 @@ export class GeminiLive extends LivePanel {
     this.core.setState('thinking', 'text sent');
   }
 
+  hush() { this.core.onFlush({ gen: null }); this.sentence = null; }
+
+  leave() {
+    if (this.brief && !this.active) { this.attempt = null; this.ws?.close(1000); this.ws = null; }
+    super.leave();
+  }
+
   speakUp(note) { this.ws.send(JSON.stringify({ realtimeInput: { text: note } })); }
 
   /** Level 3 is the same as with the text models (core: Life.java), only picked here: this model is asked for nothing but words. */
@@ -90,6 +97,7 @@ export class GeminiLive extends LivePanel {
 
   async call() {
     if (!this.takeKey()) return;
+    this.leave();
     this.active = true;
     this.awake = true;
     this.welcomed = false;
@@ -141,7 +149,7 @@ export class GeminiLive extends LivePanel {
     this.say('Připojuju se…');
     this.sendEyes();
     const { tools, memory } = await this.specs();
-    if (this.attempt !== attempt || !this.active) return;
+    if (this.attempt !== attempt || !this.online) return;
     const body = this.core.capabilities().actions;
     const functions = [{ name: 'avatar_action', description: `Pohne tvým tělem na obrazovce: ${body.map((a) => `${a.id} = ${a.description}`).join('; ')}.`,
       parameters: { type: 'object', properties: { action: { type: 'string', enum: body.map((a) => a.id) } }, required: ['action'] } },
@@ -159,16 +167,17 @@ export class GeminiLive extends LivePanel {
       inputAudioTranscription: {}, outputAudioTranscription: {},
     } }));
     ws.onclose = (e) => {
-      if (this.ws !== ws || !this.active) return;
+      if (this.ws !== ws || !this.online) return;
       if (/quota/i.test(e.reason) && this.model < MODELS.length - 1) { this.model++; this.connect(); return; }
+      if (this.brief) { this.leave(); return; }
       this.hangUp(/quota/i.test(e.reason) ? 'Google: vyčerpaný limit klíče. Zkus to za chvíli, případně až zítra.' : `Spojení skončilo (${e.code}). ${e.reason}`);
     };
     let queue = Promise.resolve(); // Blob frames resolve asynchronously; audio must stay in order
     ws.onmessage = (e) => {
       queue = queue.then(async () => {
         const m = JSON.parse(typeof e.data === 'string' ? e.data : await e.data.text());
-        if (this.ws === ws && this.active) this.receive(m, tools.length > 0);
-      }).catch((err) => { if (this.ws === ws && this.active) this.hangUp(`Chyba: ${err.message}`); });
+        if (this.ws === ws && this.online) this.receive(m, tools.length > 0);
+      }).catch((err) => { if (this.ws !== ws) return; if (this.brief) this.leave(); else if (this.active) this.hangUp(`Chyba: ${err.message}`); });
     };
   }
 
@@ -177,7 +186,7 @@ export class GeminiLive extends LivePanel {
       this.ready = true;
       this.greeting = hasTools ? 'Mluv, poslouchá tě.' : 'Mluv, poslouchá tě. Počítač ale neovládá, jádro AIRY neběží.';
       this.calm();
-      if (!this.welcomed) { this.welcomed = true; this.welcome(); }
+      if (this.active && !this.welcomed) { this.welcomed = true; this.welcome(); }
     }
     if (m.goAway) { this.connect(); return; }
     for (const call of m.toolCall?.functionCalls ?? []) this.runTool(call);

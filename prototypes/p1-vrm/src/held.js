@@ -8,6 +8,8 @@ const DAMPING = 1.6; // 1/s
 const MASS_ABOVE_HIPS = 0.1; // m, centre of mass
 const HANGS_BY_CLOTHES = -0.3; // m, the same when she is held by the body: the legs hang, she does not turn over
 const TAP = 0.75; // s, one press of a button
+const KNEES = 66; // degrees, at the lowest
+const LEAN = 62;
 const rad = THREE.MathUtils.degToRad;
 const PARTS = { head: ['head', 'neck'], leftArm: ['leftUpperArm', 'leftLowerArm', 'leftHand'], rightArm: ['rightUpperArm', 'rightLowerArm', 'rightHand'],
   leftLeg: ['leftUpperLeg', 'leftLowerLeg', 'leftFoot'], rightLeg: ['rightUpperLeg', 'rightLowerLeg', 'rightFoot'], body: ['hips', 'spine', 'chest', 'upperChest'] };
@@ -93,24 +95,36 @@ export class Held {
   /** Her feet have just touched the ground: the knees take the fall. */
   landed() { this.bendTo = 0.8; setTimeout(() => { this.bendTo = 0; }, 170); }
 
+  /** Down to something low by `metres` (0 = up again): bends her knees and leans forward. Returns how far forward her shoulder goes. */
+  stoop(metres) {
+    const hips = this.state.vrm.humanoid.getNormalizedBoneNode('hips').position.y * this.state.vrm.scene.scale.x;
+    let s = 0;
+    while (s < 1 && 0.9 * hips * (1 - Math.cos(rad(KNEES * s))) + 0.45 * hips * (1 - Math.cos(rad(LEAN * s))) < metres) s += 0.05;
+    this.lowTo = Math.min(1, s);
+    return 0.45 * hips * Math.sin(rad(LEAN * this.lowTo));
+  }
+
   /** Crouches, swings her arms, flies with one leg in front and gives in the knees when she lands. */
   jump(start, dt) {
     const to = this.bendTo ?? 0;
     this.bend = (this.bend ?? 0) + (to - (this.bend ?? 0)) * (1 - Math.exp(-(to ? 11 : 7) * dt));
+    this.low = (this.low ?? 0) + ((this.lowTo ?? 0) - (this.low ?? 0)) * (1 - Math.exp(-5 * dt));
     const long = this.state.pad?.leap;
     this.leapt = long ? Math.min(1, (this.leapt ?? 0) + dt / long) : 0;
     this.air = (this.air ?? 0) + ((long ? 1 : 0) - (this.air ?? 0)) * (1 - Math.exp(-14 * dt));
     if (long) this.bendTo = 0;
-    const deep = this.bend * 50;
+    const deep = Math.max(this.bend * 50, this.low * KNEES);
+    const lean = this.low * LEAN;
     const hips = this.state.vrm.humanoid.getNormalizedBoneNode('hips').position.y;
-    this.state.vrm.scene.position.y = this.bend < 0.01 ? 0 : -(1 - Math.cos(rad(deep))) * hips * 0.9 * this.state.vrm.scene.scale.x * (1 - this.air);
-    if (this.bend < 0.01 && this.air < 0.01) return;
+    this.state.vrm.scene.position.y = deep < 0.5 ? 0 : -(1 - Math.cos(rad(deep))) * hips * 0.9 * this.state.vrm.scene.scale.x * (1 - this.air);
+    if (deep < 0.5 && this.air < 0.01) return;
     const euler = (x, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(x), 0, rad(z)));
     const blend = (bone, q, w) => { if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(q, w)); };
     const swing = (bone, x) => { if (start.has(bone)) start.set(bone, euler(x).multiply(start.get(bone))); };
-    const w = Math.min(1, this.bend * 4) * (1 - this.air);
+    const w = Math.min(1, deep / 12) * (1 - this.air);
+    blend('hips', euler(lean * 0.55), Math.min(1, this.low * 5));
     for (const side of ['left', 'right']) {
-      blend(`${side}UpperLeg`, euler(-deep), w);
+      blend(`${side}UpperLeg`, euler(-deep - lean * 0.55, (side === 'left' ? 1 : -1) * 8 * this.low), w);
       blend(`${side}LowerLeg`, euler(2 * deep), w);
       blend(`${side}Foot`, euler(-deep), w);
     }
@@ -126,7 +140,7 @@ export class Held {
       blend(`${side}Foot`, euler(32 * (1 - k)), a);
       swing(`${side}UpperArm`, 38 * this.bend * (1 - a) - (30 + 45 * Math.sin(Math.PI * k)) * a); // back before the jump, forward in it
     }
-    if (start.has('spine')) start.set('spine', start.get('spine').clone().multiply(euler(22 * this.bend * (1 - a) + 10 * a)));
+    if (start.has('spine')) start.set('spine', start.get('spine').clone().multiply(euler(22 * this.bend * (1 - a) + 10 * a + lean * 0.45)));
   }
 
   /** In the air on her own: knees bent, toes down, the body leans into the way and the legs stay behind. */

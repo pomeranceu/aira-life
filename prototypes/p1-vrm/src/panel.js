@@ -6,6 +6,7 @@ import { fillVoices } from './voices.js';
 const OWN_WORDS = 3; // level 2: at most this many times before the user answers, each time after a longer quiet
 const LONGEST = 90; // s of quiet at level 3
 const ASLEEP = 120; // s, level 3 while the user is busy with something else
+const BRIEF_MS = 60000; // her brain stays ready this long after a touch without a call
 const LOG_LINES = 30; // kept in this browser and given to the model at the start of a call
 export const $ = (id) => document.getElementById(id);
 
@@ -38,6 +39,7 @@ export class LivePanel {
       const text = $('live-text').value.trim();
       if (!text) return;
       if (!this.ready) { this.say('Nejdřív zavolej.'); return; }
+      if (this.brief) this.warm(); // stays a while longer
       this.sendText(text);
       $('live-text').value = '';
     };
@@ -71,6 +73,45 @@ export class LivePanel {
 
   /** Nobody is talking and nothing is being thought about. */
   canSpeakUp() { return Boolean(this.active && this.ready && !this.core.speakingSince && !this.thinking && !this.hearing?.() && (this.awake || this.level() === 3)); }
+
+  /** In a call, or for a moment without one: only her voice, no microphone. */
+  get online() { return this.active || this.brief; }
+
+  /** Gets her brain ready without a call; false when it cannot be (no key, no internet). */
+  async warm() {
+    clearTimeout(this.leaving);
+    if (!this.active) this.leaving = setTimeout(() => this.leave(), BRIEF_MS);
+    if (this.ready) return true;
+    if (!this.online) {
+      if (!this.hasKey()) return false;
+      this.brief = true;
+      this.connect();
+    }
+    for (const t0 = performance.now(); !this.ready && this.online && performance.now() - t0 < 8000;) await new Promise((r) => { setTimeout(r, 50); });
+    if (!this.ready) this.leave();
+    return this.ready;
+  }
+
+  hasKey() { return Boolean($(this.key().name).value.trim()); }
+
+  leave() {
+    clearTimeout(this.leaving);
+    if (!this.brief) return;
+    this.brief = false;
+    if (!this.active) this.ready = false;
+  }
+
+  /** The user did something to her: she answers aloud, with or without a call. `urgent` = also over her own words; `still()` = it is still going on. */
+  async react(note, { urgent = false, still = () => true } = {}) {
+    if (!urgent && (this.core.speakingSince || this.thinking)) return;
+    if (!await this.warm() || !still()) return;
+    this.quietFrom = performance.now();
+    if (this.core.speakingSince || this.thinking) await this.hush();
+    this.speakUp(note[this.lang === 'en' ? 'en' : 'cs'], false, true);
+  }
+
+  /** Stops her in the middle of a sentence. */
+  hush() { this.core.stop(); }
 
   /** She reacts to something at once: {cs, en} stage direction. */
   own(note) {
@@ -173,7 +214,7 @@ export class LivePanel {
     ctx.createMediaStreamSource(raw).connect(node);
   }
 
-  say(text) { $('live-status').textContent = text; }
+  say(text) { if (!this.brief) $('live-status').textContent = text; }
 
   /** Tools and memory from the core; empty when it does not answer. */
   specs() {

@@ -44,13 +44,24 @@ export class Walker {
     let { x: tx, y: ty } = s;
     const { here, area } = s;
     const floor = area.y + area.height - here.height;
+    // Near enough: only the hand goes there. The window never slides with her standing still.
+    const middle = here.x + here.width / 2;
+    const near = [tx < middle ? 'right' : 'left'].find((side) => {
+      const arm = held.arm(side);
+      return Math.hypot(here.x + arm.x - tx, here.y + arm.y - ty) < arm.reach && (next || Math.abs(tx - middle) > arm.reach * 0.6);
+    });
+    if (next && !near && held.lowTo) { held.point(next.side, null); held.stoop(0); await wait(700); }
     // Beside the thing, on the side with room, so that she does not stand in front of it.
     const place = (side) => {
       const arm = held.arm(side);
       const y = Math.round(Math.min(floor, Math.max(area.y - 20, ty - arm.y + arm.reach * 0.3)));
       const up = Math.min(arm.reach * 0.96, Math.abs(ty - (y + arm.y)));
       const across = Math.max(Math.sqrt(arm.reach ** 2 - up ** 2), arm.reach * 0.6) * 0.88 * (side === 'right' ? 1 : -1);
-      return { side, x: Math.round(tx + across - arm.x), y };
+      // Too low for her arm: she bends down to it, and stands a little farther because she leans forward.
+      const low = Math.max(0, ty - (y + arm.y) - arm.reach * 0.75) / p.pxPerMetre();
+      const forward = low > 0.03 ? held.stoop(low) * Math.sin(THING * Math.PI / 180) * p.pxPerMetre() * (side === 'right' ? 1 : -1) : 0;
+      held.stoop(0);
+      return { side, x: Math.round(tx + across + forward - arm.x), y, low: low > 0.03 ? low : 0 };
     };
     let to = place('right'); // facing the user, her right arm is on the left of the screen
     if (to.x + here.width > area.x + area.width + here.width * 0.3) to = place('left');
@@ -62,12 +73,6 @@ export class Walker {
       ty = here.y + arm.y - arm.reach * 0.2;
       to = { side: right ? 'right' : 'left', x: here.x, y: here.y };
     }
-    // Near enough: only the hand goes there. The window never slides with her standing still.
-    const middle = here.x + here.width / 2;
-    const near = [tx < middle ? 'right' : 'left'].find((side) => {
-      const arm = held.arm(side);
-      return Math.hypot(here.x + arm.x - tx, here.y + arm.y - ty) < arm.reach && (next || Math.abs(tx - middle) > arm.reach * 0.6);
-    });
     if (near) to = { side: near, x: here.x, y: here.y };
     // She always turns to the thing, less when it is right in front of her.
     const own = Number($('turn').value);
@@ -89,7 +94,10 @@ export class Walker {
         if (standing) { held.crouch(0.7); await wait(260); held.crouch(0); }
         ok = await this.bridge.hop(to.x, to.y);
       }
-      else await wait(next ? 250 : 500); // the arm goes up
+      else {
+        if (to.low) held.stoop(to.low);
+        await wait(to.low ? 900 : next ? 250 : 500); // the arm goes there
+      }
       await turned;
       const note = card && ok && this.card(spot(), card);
       await wait(note ? 450 : 200);
@@ -103,6 +111,7 @@ export class Walker {
         this.stay = null;
         clearInterval(eyes);
         held.point(to.side, null);
+        held.stoop(0);
         p.look(look);
         if (ok) await Promise.all([this.bridge.land().then(() => { if (up) held.landed(); }), this.turn(this.angle ?? own, own)]);
         else p.turn(own);

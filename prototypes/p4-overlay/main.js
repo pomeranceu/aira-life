@@ -37,9 +37,11 @@ let tray = null;
 let probe = null;
 const state = { hit: false, ignoring: true, dragging: false, drag: null, resizes: 0, renderer: {} };
 
-// The screen where the user wants her (display id); she leaves it only to touch something elsewhere.
-let homeId = null;
-const homeDisplay = () => screen.getAllDisplays().find((d) => d.id === homeId) ?? screen.getPrimaryDisplay();
+// The screen where the user wants her; she leaves it only to touch something elsewhere. Known by its place on the desktop:
+// Windows gave the displays other ids after a restart of the computer (2026-12-28).
+let homeAt = null;
+const placeOf = (d) => `${d.bounds.x},${d.bounds.y}`;
+const homeDisplay = () => screen.getAllDisplays().find((d) => placeOf(d) === homeAt) ?? screen.getPrimaryDisplay();
 
 // Keep the window inside the work area of the display it is mostly on (never lost off-screen).
 function clampToDisplay(b) {
@@ -221,7 +223,7 @@ const SAVED = path.join(DATA, 'app', 'window.json');
 function saved() { try { return JSON.parse(fs.readFileSync(SAVED, 'utf8')); } catch { return {}; } }
 function save() {
   if (TEST || !win || win.isDestroyed()) return;
-  try { fs.writeFileSync(SAVED, JSON.stringify({ bounds: character(), quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop(), home: homeId })); } catch (e) { console.error(e); }
+  try { fs.writeFileSync(SAVED, JSON.stringify({ bounds: character(), quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop(), home: homeAt })); } catch (e) { console.error(e); }
 }
 
 /** Tells the page where the cursor is over its window. */
@@ -255,19 +257,20 @@ function home() {
 
 function createWindow() {
   const before = TEST ? {} : saved();
-  if (Number.isFinite(before.home)) homeId = before.home;
+  if (typeof before.home === 'string') homeAt = before.home;
   win = new BrowserWindow({
-    ...home(), transparent: true, frame: false, resizable: false, hasShadow: false,
+    ...home(), show: false, transparent: true, frame: false, resizable: false, hasShadow: false,
     minimizable: false, // a click on her taskbar button only shows her, it hid her before
     alwaysOnTop: true, skipTaskbar: false, backgroundColor: '#00000000', title: 'AIRA Life', icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false,
       sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
-  if ([before.bounds?.x, before.bounds?.y, before.bounds?.width, before.bounds?.height].every(Number.isFinite)) place(homeId === null || screen.getDisplayMatching(before.bounds).id === homeDisplay().id ? before.bounds : { ...home(), height: before.bounds.height });
+  if ([before.bounds?.x, before.bounds?.y, before.bounds?.width, before.bounds?.height].every(Number.isFinite)) place(homeAt === null || screen.getDisplayMatching(before.bounds).id === homeDisplay().id ? before.bounds : { ...home(), height: before.bounds.height });
   onTop(before.top !== false);
   win.webContents.setAudioMuted(before.quiet === true);
   followCursor();
   win.setIgnoreMouseEvents(true, { forward: true });
+  win.showInactive(); // does not take the keyboard from a film or a game
   if (TEST) win.loadURL(VIEWER); else loadWhenServed();
   win.webContents.on('did-start-loading', () => { drop(); if (panel) place(character(), false); }); // a new character reloads the page
   // Only her own page runs in this window; everything else belongs to the user's browser.
@@ -337,7 +340,7 @@ ipcMain.handle('state', () => ({ quiet: win.webContents.isAudioMuted(), top: win
 ipcMain.handle('screens', (_e, id) => {
   const all = screen.getAllDisplays().sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
   if (all.some((d) => d.id === id)) {
-    homeId = id;
+    homeAt = placeOf(all.find((d) => d.id === id));
     const here = character();
     if (screen.getDisplayMatching(here).id !== id) {
       const h = home();
@@ -345,7 +348,7 @@ ipcMain.handle('screens', (_e, id) => {
     }
     save();
   }
-  return all.map((d) => ({ id: d.id, width: d.bounds.width, height: d.bounds.height, main: d.id === screen.getPrimaryDisplay().id, home: d.id === (homeId === null ? screen.getDisplayMatching(character()) : homeDisplay()).id }));
+  return all.map((d) => ({ id: d.id, width: d.bounds.width, height: d.bounds.height, main: d.id === screen.getPrimaryDisplay().id, home: d.id === (homeAt === null ? screen.getDisplayMatching(character()) : homeDisplay()).id }));
 });
 ipcMain.on('set', (_e, what, on) => {
   if (what === 'quiet') win.webContents.setAudioMuted(on);
@@ -403,7 +406,7 @@ function drop() {
   clearInterval(state.drag.timer);
   state.drag = null;
   state.dragging = false;
-  homeId = screen.getDisplayMatching(character()).id; // where the user puts her down, she lives
+  homeAt = placeOf(screen.getDisplayMatching(character())); // where the user puts her down, she lives
   setIgnore(!state.hit);
   if (panel || TEST) { place(character()); save(); return; } // half off-screen -> pulled back
   land().then(() => { if (!state.dragging) save(); });

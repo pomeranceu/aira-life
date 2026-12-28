@@ -83,6 +83,11 @@ export class CloudBrain extends LivePanel {
     this.core.say(text);
   }
 
+  /** The core speaks up only when nothing else is running, so it is told a moment after the stop. */
+  hush() { super.hush(); return new Promise((r) => { setTimeout(r, 150); }); }
+
+  hasKey() { return this.core.connected && ($('live-option').value === LOCAL || super.hasKey()); }
+
   speakUp(note, call = false, asleep = false) { this.core.send({ type: 'chat.own', text: note, call, asleep }); }
 
   /** In English she decides for herself what to do in a quiet moment (core: Life.java, one short request each time). */
@@ -101,6 +106,7 @@ export class CloudBrain extends LivePanel {
     const local = $('live-option').value === LOCAL;
     if (!local && !this.takeKey()) return;
     if (!this.core.connected) { this.say('Jádro AIRY neběží, spusť ji znovu zástupcem na ploše.'); return; }
+    this.leave();
     this.active = true;
     $('live-call').textContent = 'Zavěsit';
     await this.connect();
@@ -147,7 +153,8 @@ export class CloudBrain extends LivePanel {
     const chosen = $('live-option').value;
     if (chosen !== LOCAL && !this.takeKey()) { this.hangUp($('live-status').textContent); return; }
     const model = await this.pick();
-    if (!this.active) return;
+    if (!this.online) return;
+    if (!model && this.brief) { this.leave(); return; }
     if (!model) { this.hangUp(`Služba ${this.service()} nepřijala klíč.`); return; }
     const persona = $('live-persona').value;
     this.core.mood = PERSONAS[persona].mood;
