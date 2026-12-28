@@ -1,18 +1,19 @@
 ﻿# Controls running apps for AIRA (AppControl.java): Spotify, the media keys, and named controls of other windows.
-# One JSON request on stdin, one JSON answer {ok, text} on stdout. Uses only what Windows itself offers
+# One JSON request on stdin, one JSON answer {ok, text} on stdout (`press` goes on line by line: find, press, …, end). Uses only what Windows itself offers
 # (UI Automation, media sessions), so the mouse and the keyboard focus stay with the user.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Runtime.WindowsRuntime
 $A = [Windows.Automation.AutomationElement]
 $clock = [Diagnostics.Stopwatch]::StartNew()
-$in = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$in = [Console]::In.ReadLine() | ConvertFrom-Json
 
-function Answer($ok, $text, $el) {
+function Reply($ok, $text, $el) {
     $r = @{ ok = $ok; text = "$text" }
     if ($el) { try { $b = $el.Current.BoundingRectangle; if (-not $b.IsEmpty -and -not $el.Current.IsOffscreen) { $r.at = @{ x = [int]$b.X; y = [int]$b.Y; w = [int]$b.Width; h = [int]$b.Height } } } catch { } } # her hand goes there
-    $r | ConvertTo-Json -Compress; exit 0
+    [Console]::Out.WriteLine(($r | ConvertTo-Json -Compress)); [Console]::Out.Flush()
 }
+function Answer($ok, $text, $el) { Reply $ok $text $el; exit 0 }
 function Plain($s) { (("$s".Normalize('FormD') -replace '\p{M}', '').ToLowerInvariant() -replace '[^\p{L}\p{N}]+', ' ').Trim() }
 function Has($text, $words) { $t = " $(Plain $text)"; foreach ($w in (Plain $words) -split ' ') { if (-not $t.Contains(" $w")) { return $false } }; $true }
 
@@ -31,12 +32,12 @@ function Find-Window($name) {
 }
 function Controls($p) {
     $q = New-Object Windows.Automation.CacheRequest
-    foreach ($x in $A::NameProperty, $A::ControlTypeProperty, $A::IsPasswordProperty, $A::IsEnabledProperty) { $q.Add($x) }
+    foreach ($x in $A::NameProperty, $A::AutomationIdProperty, $A::ControlTypeProperty, $A::IsPasswordProperty, $A::IsEnabledProperty) { $q.Add($x) }
     $on = $q.Activate()
     try { $list = $A::FromHandle($p.MainWindowHandle).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) } finally { $on.Dispose() }
     foreach ($e in $list) {
         $type = try { $e.Cached.ControlType.ProgrammaticName -replace '^ControlType\.', '' } catch { '' }
-        if ($type) { [pscustomobject]@{ el = $e; type = $type; name = "$($e.Cached.Name)".Trim(); secret = $e.Cached.IsPassword; on = $e.Cached.IsEnabled } }
+        if ($type) { [pscustomobject]@{ el = $e; type = $type; name = "$($e.Cached.Name)".Trim(); id = $e.Cached.AutomationId; secret = $e.Cached.IsPassword; on = $e.Cached.IsEnabled } }
     }
 }
 # Browser-like apps build the list only after the first question, so it is asked again until it stops growing.
@@ -58,10 +59,21 @@ function Press($e) {
 }
 $clickable = 'Button', 'Hyperlink', 'MenuItem', 'TabItem', 'ListItem', 'TreeItem', 'DataItem', 'CheckBox', 'RadioButton', 'SplitButton'
 $writable = 'Edit', 'ComboBox', 'Document'
+# A calculator's keys by the character on them, in any language of Windows.
+$keys = @{ '+' = 'plusButton'; '-' = 'minusButton'; '*' = 'multiplyButton'; 'x' = 'multiplyButton'; '×' = 'multiplyButton'; '/' = 'divideButton'; ':' = 'divideButton'; '÷' = 'divideButton'
+    '=' = 'equalButton'; ',' = 'decimalSeparatorButton'; '.' = 'decimalSeparatorButton'; 'C' = 'clearButton'; '%' = 'percentButton'; '(' = 'openParenthesisButton'; ')' = 'closeParenthesisButton' }
+0..9 | ForEach-Object { $keys["$_"] = "num${_}Button" }
+
 # The one control the words mean: the exact name first, else the only name that contains all the words.
-function Pick($list, $words) {
+function Choose($list, $words) {
+    if ($keys.ContainsKey("$words")) { foreach ($c in $list) { if ($c.type -eq 'Button' -and ($c.id -eq $keys["$words"] -or ("$words" -eq 'C' -and $c.id -eq 'clearEntryButton'))) { return @($c) } } }
+    if (-not (Plain $words)) { return @() }
     $hit = @($list | Where-Object { (Plain $_.name) -eq (Plain $words) })
     if (-not $hit) { $hit = @($list | Where-Object { Has $_.name $words }) }
+    $hit
+}
+function Pick($list, $words) {
+    $hit = @(Choose $list $words)
     $names = @($hit.name | Select-Object -Unique)
     if ($names.Count -eq 1) { return $hit[0] }
     $offer = if ($names.Count) { $names } else { @($list.name | Select-Object -Unique) }
@@ -203,6 +215,32 @@ try {
             $w = @($c | Where-Object { $_.type -in $writable -and -not $_.secret } | ForEach-Object name | Select-Object -Unique -First 10)
             $b = @($c | Where-Object { $_.type -in $clickable } | ForEach-Object name | Select-Object -Unique -First 60)
             Answer ($w.Count + $b.Count -gt 0) "Okno '$($p.MainWindowTitle)'. Pole k psaní: $($w -join '; '). Dá se kliknout na: $($b -join '; ')"
+        }
+        press {
+            $p = Find-Window $in.app
+            $list = @(Settled $p)
+            Reply $true $p.MainWindowTitle
+            $c = $null
+            while ($line = [Console]::In.ReadLine()) {
+                $q = $line | ConvertFrom-Json
+                if ($q.end) {
+                    $d = $list | Where-Object { $_.id -eq 'CalculatorResults' } | Select-Object -First 1
+                    Answer $true $(if ($d) { $d.el.Current.Name })
+                }
+                if ($null -ne $q.find) {
+                    $c = $null
+                    foreach ($again in 0, 1) { # a press can change the window
+                        if ($again) { Start-Sleep -Milliseconds 300; $list = @(Controls $p) }
+                        $hit = @(Choose @($list | Where-Object { $_.name -and $_.on -and -not $_.secret -and $_.type -in $clickable }) $q.find)
+                        $live = @($hit | Where-Object { try { $_.el.Current.IsEnabled } catch { $false } })
+                        if ($live) { break }
+                    }
+                    if (@($live.name | Select-Object -Unique).Count -eq 1) { $c = $live[0]; Reply $true $c.name $c.el } else { Pick $(if ($live) { $live } else { @($list | Where-Object { $_.name -and $_.on -and $_.type -in $clickable }) }) $q.find }
+                } elseif ($c -and $q.press -ceq $c.name -and $c.el.Current.Name.Trim() -ceq $c.name) {
+                    if (Press $c.el) { Reply $true $c.name } else { Reply $false "Na '$($c.name)' se takhle kliknout nedá." }
+                } else { Reply $false 'Tlačítko se mezitím změnilo.' }
+            }
+            exit 0
         }
         # find = what a click or a text would hit (shown to the user for approval); the action itself takes the exact name
         { $_ -in 'find', 'click', 'type', 'close' } {

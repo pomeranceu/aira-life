@@ -187,6 +187,9 @@ public final class EngineCheck {
         var icons = lj.readTree("[{\"name\":\"Steam\",\"x\":1,\"seen\":true},{\"name\":\"Subnautica\",\"x\":2,\"seen\":true},{\"name\":\"Subnautica 2\",\"x\":3,\"seen\":true},{\"name\":\"Claude\",\"x\":4,\"seen\":false}]");
         check(Hand.find(icons, "Steam").path("x").asInt() == 1 && Hand.find(icons, "subnautica").path("x").asInt() == 2, "ruka: ikona podle názvu");
         check(Hand.find(icons, "Claude") == null && Hand.find(icons, "Discord") == null && Hand.find(icons, "sub") == null, "ruka: zakrytá, chybějící ani nejasná ikona ne");
+        for (String b : List.of("Odeslat", "Koupit teď", "Smazat zprávu", "OK", "Ano", "Install", "Zavřít", "Potvrdit objednávku", "Delete", "Sdílet", "Souhlasím", "")) check(AppControl.serious("Chrome", b), "tlačítko se ptá: " + b);
+        for (String b : List.of("Pět", "Domů", "Playlisty", "Další", "Nastavení", "Hledat", "Postava", "Přehrát")) check(!AppControl.serious("Chrome", b), "tlačítko rovnou: " + b);
+        check(!AppControl.serious("Kalkulačka", "Vymazat") && !AppControl.serious("Kalkulačka", "Rovná se") && AppControl.serious("Kalkulačka", "Zavřít aplikaci Kalkulačka"), "kalkulačka se ptá jen na zavření");
         List<Map<String, Object>> pointed = new java.util.ArrayList<>();
         Hand[] hand = new Hand[1];
         hand[0] = new Hand(Path.of("neni"), m -> { pointed.add(m); hand[0].arrived((String) m.get("id"), true); return true; });

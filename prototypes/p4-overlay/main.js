@@ -37,6 +37,10 @@ let tray = null;
 let probe = null;
 const state = { hit: false, ignoring: true, dragging: false, drag: null, resizes: 0, renderer: {} };
 
+// The screen where the user wants her (display id); she leaves it only to touch something elsewhere.
+let homeId = null;
+const homeDisplay = () => screen.getAllDisplays().find((d) => d.id === homeId) ?? screen.getPrimaryDisplay();
+
 // Keep the window inside the work area of the display it is mostly on (never lost off-screen).
 function clampToDisplay(b) {
   const area = screen.getDisplayMatching(b).workArea;
@@ -95,16 +99,16 @@ function move(step) {
 }
 
 /** Dropped in the air: she falls to the bottom of that screen and bounces a little. */
-function fall() {
+function fall(gravity = 4200) {
   const b = clampToDisplay(character());
   const floor = ground(b);
   let y = b.y;
   let v = 0;
   win.setBounds(outer(b));
   return move((dt) => {
-    v += 4200 * dt;
+    v += gravity * dt;
     y += v * dt;
-    if (y >= floor) { y = floor; v = v > 500 ? -0.22 * v : 0; }
+    if (y >= floor) { y = floor; v = v > 500 && gravity > 3000 ? -0.22 * v : 0; }
     win.setBounds(outer({ ...b, y: Math.round(y) }));
     return y === floor && v === 0;
   });
@@ -131,20 +135,40 @@ function hop(x, y) {
   const from = character();
   around(from, { t: 40, air: true });
   const far = Math.hypot(x - from.x, y - from.y);
-  const long = Math.min(0.9, 0.25 + far / 2200);
-  const arc = Math.abs(x - from.x) > from.width ? Math.min(260, far * 0.15) : 0; // to the other screen
+  const long = Math.min(1.6, 0.6 + far / 1100);
   let k = 0;
   return move((dt) => {
     k = Math.min(1, k + dt / long);
-    const e = 1 - (1 - k) ** 2; // slows down on the way up, as a jump does
-    win.setBounds(outer({ ...from, x: Math.round(from.x + (x - from.x) * e), y: Math.round(from.y + (y - from.y) * e - arc * Math.sin(Math.PI * k)) }));
+    const e = k * k * (3 - 2 * k);
+    win.setBounds(outer({ ...from, x: Math.round(from.x + (x - from.x) * e), y: Math.round(from.y + (y - from.y) * e) }));
     return k === 1;
   });
 }
 
+/** A real jump from the edge of one screen to `x` on another: pushes off, flies in an arc and lands on its bottom. */
+async function leap(x) {
+  if (panel || state.dragging || !win.isVisible() || !Number.isFinite(x)) return false;
+  moving?.(false);
+  const from = character();
+  const y = ground({ ...from, x });
+  const g = 3.6 * from.height;
+  const top = Math.min(from.y, y) - from.height * 0.2;
+  const up = Math.sqrt((2 * (from.y - top)) / g);
+  const long = up + Math.sqrt((2 * (y - top)) / g);
+  around(from, { t: 40, air: true, leap: long });
+  let t = 0;
+  const done = await move((dt) => {
+    t = Math.min(long, t + dt);
+    win.setBounds(outer({ ...from, x: Math.round(from.x + (x - from.x) * (t / long)), y: Math.round(top + (g * (t - up) ** 2) / 2) }));
+    return t === long;
+  });
+  if (done) around({ ...from, x, y });
+  return done;
+}
+
 /** Down to the ground, then the window has only its usual room again. */
-async function land() {
-  await fall();
+async function land(gravity) {
+  await fall(gravity);
   if (state.dragging || win.isDestroyed()) return; // caught in the air
   around(character());
 }
@@ -197,7 +221,7 @@ const SAVED = path.join(DATA, 'app', 'window.json');
 function saved() { try { return JSON.parse(fs.readFileSync(SAVED, 'utf8')); } catch { return {}; } }
 function save() {
   if (TEST || !win || win.isDestroyed()) return;
-  try { fs.writeFileSync(SAVED, JSON.stringify({ bounds: character(), quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop() })); } catch (e) { console.error(e); }
+  try { fs.writeFileSync(SAVED, JSON.stringify({ bounds: character(), quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop(), home: homeId })); } catch (e) { console.error(e); }
 }
 
 /** Tells the page where the cursor is over its window. */
@@ -223,14 +247,15 @@ function setIgnore(ignore) {
 
 /** Bottom right corner of the chosen display. */
 function home() {
-  const displays = screen.getAllDisplays();
-  const d = displays[Number(arg('display', 0))] ?? screen.getPrimaryDisplay();
+  const d = screen.getAllDisplays()[Number(arg('display', NaN))] ?? homeDisplay();
   const height = Math.round(d.workArea.height * 0.7);
   const width = Math.round(height * ASPECT);
   return { x: d.workArea.x + d.workArea.width - width - 40, y: d.workArea.y + d.workArea.height - height, width, height };
 }
 
 function createWindow() {
+  const before = TEST ? {} : saved();
+  if (Number.isFinite(before.home)) homeId = before.home;
   win = new BrowserWindow({
     ...home(), transparent: true, frame: false, resizable: false, hasShadow: false,
     minimizable: false, // a click on her taskbar button only shows her, it hid her before
@@ -238,8 +263,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false,
       sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
-  const before = TEST ? {} : saved();
-  if ([before.bounds?.x, before.bounds?.y, before.bounds?.width, before.bounds?.height].every(Number.isFinite)) place(before.bounds);
+  if ([before.bounds?.x, before.bounds?.y, before.bounds?.width, before.bounds?.height].every(Number.isFinite)) place(homeId === null || screen.getDisplayMatching(before.bounds).id === homeDisplay().id ? before.bounds : { ...home(), height: before.bounds.height });
   onTop(before.top !== false);
   win.webContents.setAudioMuted(before.quiet === true);
   followCursor();
@@ -300,13 +324,29 @@ ipcMain.handle('stage', () => {
 ipcMain.handle('spot', (_e, x, y) => {
   const here = character();
   const p = Number.isFinite(x) && Number.isFinite(y) ? screen.screenToDipPoint({ x: Math.round(x), y: Math.round(y) }) : { x: here.x, y: here.y };
+  const mine = screen.getDisplayMatching(here);
   const d = screen.getDisplayNearestPoint(p);
-  return { x: p.x, y: p.y, same: d.id === screen.getDisplayMatching(here).id, here, area: d.workArea };
+  return { x: p.x, y: p.y, same: d.id === mine.id, here, area: d.workArea, from: mine.workArea };
 });
 ipcMain.handle('hop', (_e, x, y) => hop(Math.round(x), Math.round(y)));
-ipcMain.handle('land', () => land());
+ipcMain.handle('leap', (_e, x) => leap(Math.round(x)));
+ipcMain.handle('land', () => land(1800)); // from her own jump: softly, on her feet
 ipcMain.handle('walk', (_e, x, speed) => walk(Math.round(x), speed));
 ipcMain.handle('state', () => ({ quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop(), size: character().height / screenHeight() }));
+/** The screens from the left for the settings; `id` = she lives there from now on. */
+ipcMain.handle('screens', (_e, id) => {
+  const all = screen.getAllDisplays().sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+  if (all.some((d) => d.id === id)) {
+    homeId = id;
+    const here = character();
+    if (screen.getDisplayMatching(here).id !== id) {
+      const h = home();
+      place({ ...h, x: h.x + h.width - here.width, y: h.y + h.height - here.height, width: here.width, height: here.height });
+    }
+    save();
+  }
+  return all.map((d) => ({ id: d.id, width: d.bounds.width, height: d.bounds.height, main: d.id === screen.getPrimaryDisplay().id, home: d.id === (homeId === null ? screen.getDisplayMatching(character()) : homeDisplay()).id }));
+});
 ipcMain.on('set', (_e, what, on) => {
   if (what === 'quiet') win.webContents.setAudioMuted(on);
   if (what === 'top') onTop(on);
@@ -363,6 +403,7 @@ function drop() {
   clearInterval(state.drag.timer);
   state.drag = null;
   state.dragging = false;
+  homeId = screen.getDisplayMatching(character()).id; // where the user puts her down, she lives
   setIgnore(!state.hit);
   if (panel || TEST) { place(character()); save(); return; } // half off-screen -> pulled back
   land().then(() => { if (!state.dragging) save(); });

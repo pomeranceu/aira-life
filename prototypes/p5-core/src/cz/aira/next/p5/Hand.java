@@ -26,7 +26,7 @@ import cz.aira.core.cancellation.CancellationToken;
  */
 class Hand {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final int REACH_S = 9;
+    private static final int REACH_S = 16;
     private final Path icons;
     private final Predicate<Map<String, Object>> page;
     private final Map<String, CompletableFuture<Boolean>> going = new ConcurrentHashMap<>();
@@ -59,10 +59,13 @@ class Hand {
     }
 
     /** Goes to a place {x, y, w, h} in screen pixels; returns when she touches it. */
-    boolean to(JsonNode place, boolean click, CancellationToken token) {
+    boolean to(JsonNode place, boolean click, CancellationToken token) { return to(place, click, false, token); }
+
+    /** {@code more} = she stays in the air, the next place comes right away. */
+    boolean to(JsonNode place, boolean click, boolean more, CancellationToken token) {
         if (!on || !place.hasNonNull("x") || place.path("w").asInt() <= 0) return false;
         return go(Map.of("x", place.path("x").asInt() + place.path("w").asInt() / 2,
-                "y", place.path("y").asInt() + place.path("h").asInt() / 2, "click", click), token);
+                "y", place.path("y").asInt() + place.path("h").asInt() / 2, "click", click, "more", more), token);
     }
 
     private boolean go(Map<String, Object> where, CancellationToken token) {

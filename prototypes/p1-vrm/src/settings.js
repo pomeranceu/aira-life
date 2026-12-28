@@ -99,6 +99,18 @@ export function buildSettings(bridge, core) {
   const notice = toggle(noticing(), (on) => localStorage.setItem('live-notice', on ? 'on' : 'off'));
   const quiet = toggle(false, (on) => bridge?.set('quiet', on));
   const top = toggle(true, (on) => bridge?.set('top', on));
+  // Where she lives; one button for each screen, from the left.
+  const screens = el('div', { className: 'segments' });
+  async function drawScreens(id) {
+    const all = await bridge.screens(id);
+    screens.replaceChildren(...all.map((d, i) => {
+      const name = all.length === 2 ? ['Levá', 'Pravá'][i] : `${i + 1}. zleva`;
+      const b = el('button', { type: 'button', textContent: `${name}${d.main ? ' (hlavní)' : ''}`, title: `${d.width} × ${d.height}`, onclick: () => drawScreens(d.id) });
+      b.setAttribute('aria-pressed', String(d.home));
+      return b;
+    }));
+    screens.closest('.pref').hidden = all.length < 2;
+  }
   const LEVELS = { 1: 'Sama nedělá nic, čeká na tebe.', 2: 'Občas promluví a všimne si, co děláš. Na nic ti nesahá.',
     3: 'Ozývá se pořád a zlobí: popadne ti kurzor nebo si stoupne před okna. Nic nezavře.' };
   const levels = cards($('live-own'), 'levels', (o) => [el('strong', { textContent: `${o.value} · ${o.textContent}` }), el('small', { textContent: LEVELS[o.value] })]);
@@ -135,7 +147,7 @@ export function buildSettings(bridge, core) {
     brain: [section('Čím myslí', row('Druh', 'Změna znovu načte postavu.', $('live-brain'), true), ...(ownVoices ? [] : [el('div', { className: 'pref-label' }, $('live-option-label')), models])),
       section('Klíče', ...keys, el('small', { textContent: 'Uloží se jen v tomhle počítači. Místní model klíč nepotřebuje.' }))],
     talk: [section('Poslední rozhovor', $('live-log'), $('live-chat')), section('Historie', row('Smazat rozhovor', 'Zapomene, o čem jste mluvili.', $('live-forget-log')))],
-    window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Pozice', 'Stojí vždycky dole, zvednutá spadne.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
+    window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Obrazovka', 'Tady bydlí. Kvůli věci jinde si tam dojde a vrátí se.', screens, true), row('Pozice', 'Stojí vždycky dole, zvednutá spadne.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
       section('Aplikace', row('Schovat', 'Vrátí ji ikona u hodin.', button('Schovat', () => bridge?.hide())), row('Ukončit', 'Vypne postavu i jádro.', button('Ukončit', () => bridge?.set('quit', true), 'plain danger')))],
   };
 
@@ -197,6 +209,7 @@ export function buildSettings(bridge, core) {
       root.classList.add('settings');
       sessionStorage.setItem('settings-open', '1'); // choosing a character reloads the page
       bridge?.set('panel', true);
+      if (bridge) drawScreens();
       bridge?.state().then((s) => { quiet.checked = s.quiet; top.checked = s.top; $('scale').value = s.size; });
     },
     close() { root.classList.remove('settings'); sessionStorage.removeItem('settings-open'); bridge?.set('panel', false); },

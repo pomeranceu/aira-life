@@ -105,7 +105,8 @@ def group(name, shapes):
 
 
 rs = ref["extensions"]["VRMC_springBone"]
-THICK = {"J_Bip_C_Spine": .035, "J_Bip_C_UpperChest": .03, "UpperArm": .03, "LowerArm": .035}  # the dress over the body: hair lies on it, not in it
+# The dress over the body: hair lies on it, not in it (measured: distance of the cloth from the reference's balls).
+THICK = {"J_Bip_C_Spine": .065, "J_Bip_C_UpperChest": .055, "J_Bip_C_Neck": .012, "UpperArm": .055, "LowerArm": .075}
 
 
 def dressed(c):
@@ -114,7 +115,7 @@ def dressed(c):
     return name, {"sphere": {**ball, "radius": ball["radius"] + next((t for k, t in THICK.items() if k in name), 0)}}
 
 
-upper = group("upper", [dressed(c) for c in rs["colliders"]] + [("J_Bip_C_Hips", {"sphere": {"offset": [0, .02, 0], "radius": .17}}), ("J_Bip_C_Hips", {"sphere": {"offset": [0, -.12, 0], "radius": .21}})])
+upper = group("upper", [dressed(c) for c in rs["colliders"]] + [("J_Bip_C_Hips", {"sphere": {"offset": [0, .02, 0], "radius": .19}}), ("J_Bip_C_Hips", {"sphere": {"offset": [0, -.12, 0], "radius": .23}})])
 
 
 def child(bone):
@@ -133,7 +134,7 @@ def spring(name, chain, use, radius, stiff, gravity, drag):
 for i in range(18):
     spring("skirt", [f"Skirt_Base_{i:02d}_{j}" for j in range(4)] + [f"Skirt_Base_{i:02d}_3_end"], [legs], .02, 3.5, .05, .6)
 for i in range(10):
-    spring("long hair", [f"Hair_Cage_{i:02d}_{j}" for j in range(3)] + [f"Hair_Cage_{i:02d}_2_end"], [upper], .02, 1.1, .1, .45)
+    spring("long hair", [f"Hair_Cage_{i:02d}_{j}" for j in range(3)] + [f"Hair_Cage_{i:02d}_2_end"], [upper], .04, 1.1, .1, .45)  # a lock is 3 to 5 cm thick around its bones
 for s in rs["springs"]:
     if "Hair" in rn[s["joints"][0]["node"]]:
         springs.append({"name": "hair", "colliderGroups": [upper], "joints": [{**j, "node": at[rn[j["node"]]], "gravityPower": .12, "dragForce": .5} for j in s["joints"]]})

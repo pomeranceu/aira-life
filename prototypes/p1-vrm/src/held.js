@@ -7,6 +7,7 @@ const GYRATION = 0.35; // m, how much a body resists turning
 const DAMPING = 1.6; // 1/s
 const MASS_ABOVE_HIPS = 0.1; // m, centre of mass
 const HANGS_BY_CLOTHES = -0.3; // m, the same when she is held by the body: the legs hang, she does not turn over
+const TAP = 0.75; // s, one press of a button
 const rad = THREE.MathUtils.degToRad;
 const PARTS = { head: ['head', 'neck'], leftArm: ['leftUpperArm', 'leftLowerArm', 'leftHand'], rightArm: ['rightUpperArm', 'rightLowerArm', 'rightHand'],
   leftLeg: ['leftUpperLeg', 'leftLowerLeg', 'leftFoot'], rightLeg: ['rightUpperLeg', 'rightLowerLeg', 'rightFoot'], body: ['hips', 'spine', 'chest', 'upperChest'] };
@@ -73,40 +74,138 @@ export class Held {
 
   /** Her arm: the shoulder in her own part of the window (CSS px) and how far it reaches (px). */
   arm(side) {
-    const at = (bone) => this.raw(`${side}${bone}`).getWorldPosition(new THREE.Vector3());
-    const [shoulder, elbow, hand] = [at('UpperArm'), at('LowerArm'), at('Hand')];
+    const shoulder = this.raw(`${side}UpperArm`).getWorldPosition(new THREE.Vector3());
+    const { a, b } = this.lengths(side);
     const r = this.canvas.getBoundingClientRect();
     const p = shoulder.clone().project(this.camera);
     const { l = 0, t = 0 } = this.state.pad ?? {};
-    return { x: r.left - l + ((p.x + 1) / 2) * r.width, y: r.top - t + ((1 - p.y) / 2) * r.height, reach: (shoulder.distanceTo(elbow) + elbow.distanceTo(hand) * 1.5) * this.metre(shoulder.z) };
+    return { x: r.left - l + ((p.x + 1) / 2) * r.width, y: r.top - t + ((1 - p.y) / 2) * r.height, reach: (a + b) * 0.95 * this.metre(shoulder.z) };
   }
 
-  /** Straight arm towards a place on the page; `spot()` = its CSS px now, null = arm down. */
+  /** The finger towards a place on the page; `spot()` = its CSS px now, null = arm down. */
   point(side, spot) { if (spot) this.aim = { side, spot }; else if (this.aim) this.aim.spot = null; }
 
   tap() { this.tapped = 0; }
 
-  aimArm(start) {
+  /** Knees: 1 = down before a jump, 0 = up. */
+  crouch(to) { this.bendTo = to; }
+
+  /** Her feet have just touched the ground: the knees take the fall. */
+  landed() { this.bendTo = 0.8; setTimeout(() => { this.bendTo = 0; }, 170); }
+
+  /** Crouches, swings her arms, flies with one leg in front and gives in the knees when she lands. */
+  jump(start, dt) {
+    const to = this.bendTo ?? 0;
+    this.bend = (this.bend ?? 0) + (to - (this.bend ?? 0)) * (1 - Math.exp(-(to ? 11 : 7) * dt));
+    const long = this.state.pad?.leap;
+    this.leapt = long ? Math.min(1, (this.leapt ?? 0) + dt / long) : 0;
+    this.air = (this.air ?? 0) + ((long ? 1 : 0) - (this.air ?? 0)) * (1 - Math.exp(-14 * dt));
+    if (long) this.bendTo = 0;
+    const deep = this.bend * 50;
+    const hips = this.state.vrm.humanoid.getNormalizedBoneNode('hips').position.y;
+    this.state.vrm.scene.position.y = this.bend < 0.01 ? 0 : -(1 - Math.cos(rad(deep))) * hips * 0.9 * this.state.vrm.scene.scale.x * (1 - this.air);
+    if (this.bend < 0.01 && this.air < 0.01) return;
+    const euler = (x, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(x), 0, rad(z)));
+    const blend = (bone, q, w) => { if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(q, w)); };
+    const swing = (bone, x) => { if (start.has(bone)) start.set(bone, euler(x).multiply(start.get(bone))); };
+    const w = Math.min(1, this.bend * 4) * (1 - this.air);
+    for (const side of ['left', 'right']) {
+      blend(`${side}UpperLeg`, euler(-deep), w);
+      blend(`${side}LowerLeg`, euler(2 * deep), w);
+      blend(`${side}Foot`, euler(-deep), w);
+    }
+    // In the air: pushed off and stretched, knees up in the middle, legs ready for the ground at the end.
+    const k = this.leapt;
+    const tuck = Math.sin(Math.PI * Math.min(1, k * 1.15)) ** 1.5;
+    const a = this.air;
+    blend('leftUpperLeg', euler(-8 - 62 * tuck, 3), a);
+    blend('leftLowerLeg', euler(10 + 70 * tuck), a);
+    blend('rightUpperLeg', euler(14 - 34 * tuck - 14 * k, -3), a);
+    blend('rightLowerLeg', euler(12 + 62 * tuck), a);
+    for (const side of ['left', 'right']) {
+      blend(`${side}Foot`, euler(32 * (1 - k)), a);
+      swing(`${side}UpperArm`, 38 * this.bend * (1 - a) - (30 + 45 * Math.sin(Math.PI * k)) * a); // back before the jump, forward in it
+    }
+    if (start.has('spine')) start.set('spine', start.get('spine').clone().multiply(euler(22 * this.bend * (1 - a) + 10 * a)));
+  }
+
+  /** In the air on her own: knees bent, toes down, the body leans into the way and the legs stay behind. */
+  fly(start, dt) {
+    const up = Boolean(this.state.pad?.air) && !this.state.pad.leap && !this.grip;
+    this.flying = (this.flying ?? 0) + ((up ? 1 : 0) - (this.flying ?? 0)) * (1 - Math.exp(-6 * dt));
+    const x = window.screenX + (this.state.pad?.l ?? 0);
+    const speed = dt > 0 ? THREE.MathUtils.clamp((x - (this.wasAt ?? x)) / dt / 500, -1, 1) : 0;
+    this.wasAt = x;
+    this.drift = (this.drift ?? 0) + (speed - (this.drift ?? 0)) * (1 - Math.exp(-5 * dt));
+    if (this.flying < 0.01) return;
+    this.airTime = (this.airTime ?? 0) + dt;
+    const sway = Math.sin(this.airTime * 2.6);
+    const lean = this.drift * 14;
+    const goal = { hips: [4, 0, -lean], leftUpperLeg: [-24 + 5 * sway, 0, 3 - lean], leftLowerLeg: [52 - 6 * sway, 0, 0], rightUpperLeg: [-6 - 5 * sway, 0, -3 - lean], rightLowerLeg: [26 + 6 * sway, 0, 0],
+      leftFoot: [26, 0, 0], rightFoot: [30, 0, 0] };
+    for (const [bone, a] of Object.entries(goal)) if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(...a.map(rad))), this.flying));
+  }
+
+  /**
+   * The finger goes to the place with a bent elbow (two bones, the elbow hangs down), waits just before it, pushes and lets go.
+   * Pushing goes the way the arm points, as she stands turned to the thing.
+   */
+  aimArm(start, dt) {
     const { side, spot } = this.aim;
-    this.aimed = Math.max(0, Math.min(1, (this.aimed ?? 0) + (spot ? 0.09 : -0.07)));
+    const s = side === 'left' ? 1 : -1;
+    this.aimed = Math.max(0, Math.min(1, (this.aimed ?? 0) + (spot ? dt / 0.6 : -dt / 0.7)));
     if (spot) this.aim.last = spot();
-    else if (!this.aimed) { this.aim = null; return; }
-    const upper = this.state.vrm.humanoid.getNormalizedBoneNode(`${side}UpperArm`);
-    const lower = this.state.vrm.humanoid.getNormalizedBoneNode(`${side}LowerArm`);
+    else if (!this.aimed) { this.aim = this.tip = null; return; }
+    const w = this.aimed * this.aimed * (3 - 2 * this.aimed);
+    const human = this.state.vrm.humanoid;
+    const [upper, lower, hand] = ['UpperArm', 'LowerArm', 'Hand'].map((b) => human.getNormalizedBoneNode(`${side}${b}`));
     const from = upper.getWorldPosition(new THREE.Vector3());
+    const { a, b } = this.lengths(side);
     const r = this.canvas.getBoundingClientRect();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((this.aim.last.x - r.left) / r.width) * 2 - 1, 1 - ((this.aim.last.y - r.top) / r.height) * 2), this.camera);
-    const to = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -from.z - 0.08), new THREE.Vector3());
-    if (!to) return;
-    const turn = upper.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
-    const q = new THREE.Quaternion().setFromUnitVectors(lower.position.clone().normalize(), to.sub(from).normalize().applyQuaternion(turn));
-    const w = this.aimed * this.aimed * (3 - 2 * this.aimed);
-    this.tapped = Math.min(1, (this.tapped ?? 1) + 0.07);
-    const poke = Math.sin(this.tapped * Math.PI) * 38; // the elbow bends and straightens: a tap
-    start.set(`${side}UpperArm`, (start.get(`${side}UpperArm`) ?? new THREE.Quaternion()).clone().slerp(q, w));
-    start.set(`${side}LowerArm`, (start.get(`${side}LowerArm`) ?? new THREE.Quaternion()).clone().slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rad((side === 'left' ? -1 : 1) * (4 + poke)), 0)), w));
-    start.set(`${side}Hand`, (start.get(`${side}Hand`) ?? new THREE.Quaternion()).clone().slerp(new THREE.Quaternion(), w));
+    const place = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -from.z - (a + b) * 0.25), new THREE.Vector3());
+    if (!place) return;
+    // Relative to the shoulder, so that her own movement does not leave the finger behind.
+    place.sub(from);
+    if (this.tip?.side !== side) this.tip = { side, at: place.clone() };
+    const t = this.tapped = Math.min(1, (this.tapped ?? 1) + dt / TAP);
+    const ease = (x) => { const k = THREE.MathUtils.clamp(x, 0, 1); return k * k * (3 - 2 * k); };
+    const push = ease((t - 0.2) / 0.25) * (1 - ease((t - 0.62) / 0.38)) - 0.35 * ease(t / 0.2) * (1 - ease((t - 0.2) / 0.2)); // a little back first
+    this.tip.at.lerp(place, 1 - Math.exp(-6 * dt)); // from one thing to the next without a jerk
+    const to = this.tip.at.clone().multiplyScalar(0.86 + 0.14 * push);
+    const far = THREE.MathUtils.clamp(to.length(), Math.abs(a - b) + 0.02, (a + b) * 0.985);
+    const along = to.clone().normalize();
+    const down = new THREE.Vector3(0, -1, -0.25);
+    down.addScaledVector(along, -down.dot(along)).normalize();
+    const cos = THREE.MathUtils.clamp((a * a + far * far - b * b) / (2 * a * far), -1, 1);
+    const elbow = along.clone().multiplyScalar(a * cos).addScaledVector(down, a * Math.sqrt(1 - cos * cos));
+    const parent = upper.parent.getWorldQuaternion(new THREE.Quaternion());
+    const q1 = new THREE.Quaternion().setFromUnitVectors(lower.position.clone().normalize(), elbow.clone().normalize().applyQuaternion(parent.clone().invert()));
+    const world = parent.multiply(q1);
+    const q2 = new THREE.Quaternion().setFromUnitVectors(hand.position.clone().normalize(), along.clone().multiplyScalar(far).sub(elbow).normalize().applyQuaternion(world.invert()));
+    const blend = (bone, q) => { if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(q, w)); };
+    const euler = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(x), rad(y), rad(z)));
+    blend(`${side}UpperArm`, q1);
+    blend(`${side}LowerArm`, q2);
+    blend(`${side}Hand`, euler(0, 0, s * (8 - 14 * push))); // the wrist gives
+    blend(`${side}IndexProximal`, euler(0, 0, s * (-6 + 6 * push)));
+    blend(`${side}IndexIntermediate`, euler(0, 0, s * -8));
+    blend(`${side}IndexDistal`, euler(0, 0, s * -4));
+    for (const [finger, bend] of [['Middle', 58], ['Ring', 68], ['Little', 72]]) {
+      blend(`${side}${finger}Proximal`, euler(0, 0, -s * bend));
+      blend(`${side}${finger}Intermediate`, euler(0, 0, -s * 82));
+      blend(`${side}${finger}Distal`, euler(0, 0, -s * 45));
+    }
+    // The body goes with it: leans to the thing a little, more when she pushes.
+    for (const [bone, x] of [['spine', 4], ['chest', 3]]) if (start.has(bone)) start.set(bone, start.get(bone).clone().multiply(euler((x + 2 * push) * w, 0, 0)));
+  }
+
+  /** Metres: the upper arm, and from the elbow to the tip of the finger. */
+  lengths(side) {
+    const at = (bone) => this.raw(`${side}${bone}`)?.getWorldPosition(new THREE.Vector3());
+    const [shoulder, elbow, hand, finger] = [at('UpperArm'), at('LowerArm'), at('Hand'), at('IndexDistal')];
+    return { a: shoulder.distanceTo(elbow), b: elbow.distanceTo(hand) + (finger ? hand.distanceTo(finger) * 1.2 : 0.14) };
   }
 
   get busy() { return Boolean(this.grip) || this.weight > 0.01; }
@@ -160,8 +259,10 @@ export class Held {
   }
 
   /** Flailing arms and kicking legs over whatever the body was doing (life.js, `start` = rotations of this frame). */
-  pose(start) {
-    if (this.aim) this.aimArm(start);
+  pose(start, dt) {
+    this.fly(start, dt);
+    this.jump(start, dt);
+    if (this.aim) this.aimArm(start, dt);
     if (this.weight < 0.005) return;
     const t = this.time;
     const e = this.energy;

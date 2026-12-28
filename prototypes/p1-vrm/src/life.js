@@ -60,8 +60,10 @@ export function relaxedClip(vrm, name = 'Neutral', overrides = {}) {
 }
 
 /** A movement written by hand: `keys` = [[second, pose], ...], a pose as in relaxedClip. Angles are eased from key to key, so a full turn works. */
+const SLOW = 1.4; // the user found the written tempo hurried
 export function movesClip(vrm, name, keys) {
   const FPS = 30;
+  keys = keys.map(([t, pose]) => [t * SLOW, pose]);
   const last = keys[keys.length - 1][0];
   const times = Array.from({ length: Math.round(last * FPS) + 1 }, (_, i) => i / FPS);
   const at = (part, rest) => times.flatMap((t) => {
@@ -226,7 +228,7 @@ export class Life {
       this.gestures.apply(start);
     }
 
-    this.held?.pose(start);
+    this.held?.pose(start, dt);
 
     // 1c. A wide skirt: hanging arms stay outside it (a hand reaching forward or up is left alone).
     if (this.armsOut && !this.held?.busy && !this.held?.aim) {

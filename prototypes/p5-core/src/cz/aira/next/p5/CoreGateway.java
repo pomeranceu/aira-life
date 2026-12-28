@@ -320,7 +320,7 @@ public final class CoreGateway extends WebSocketServer {
         broker.register(new DesktopTools.OpenApp(hand));
 
         broker.register(DesktopTools.openUrl());
-        AppControl.tools(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")), hand).forEach(broker::register);
+        AppControl.tools(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")), hand, this::confirm).forEach(broker::register);
         broker.register(hand.new Show(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1"))));
         Files.createDirectories(paths.workspace());
         Path desktop = Path.of(System.getProperty("aira.p5.desktop", javax.swing.filechooser.FileSystemView.getFileSystemView().getHomeDirectory().getPath()));
@@ -347,17 +347,35 @@ public final class CoreGateway extends WebSocketServer {
         sendJson(Map.of("type", "tool.result", "id", m.path("id").asText(), "ok", result.success(), "content", result.content()));
     }
 
+    /** The same question from inside a tool that is LOW risk except for this one step. */
+    private boolean confirm(String action) {
+        CompletableFuture<Boolean> answer = question(java.util.UUID.randomUUID().toString(), "app_click", "MEDIUM", action);
+        try {
+            return answer.get(60, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            return false;
+        } finally {
+            answer.complete(false);
+        }
+    }
+
     /** MEDIUM/HIGH tool call: the window shows the exact action and the user confirms or refuses it. */
     private CompletableFuture<Boolean> askApproval(ApprovalService.ApprovalRequest request) {
+        return question(request.token(), request.toolName(), request.risk().name(), request.actionPreview());
+    }
+
+    private CompletableFuture<Boolean> question(String id, String tool, String risk, String action) {
         CompletableFuture<Boolean> answer = new CompletableFuture<>();
         if (client == null) {
             answer.complete(false);
             return answer;
         }
-        approvals.put(request.token(), answer);
-        answer.whenComplete((v, e) -> approvals.remove(request.token()));
-        sendJson(Map.of("type", "approval.request", "id", request.token(), "tool", request.toolName(),
-                "risk", request.risk().name(), "action", request.actionPreview()));
+        approvals.put(id, answer);
+        answer.whenComplete((v, e) -> approvals.remove(id));
+        sendJson(Map.of("type", "approval.request", "id", id, "tool", tool, "risk", risk, "action", action));
         engine.askToConfirm(); // she waited 34 s in silence for a click the user did not know about
         return answer;
     }
