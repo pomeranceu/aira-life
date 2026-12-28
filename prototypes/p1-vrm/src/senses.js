@@ -1,16 +1,21 @@
 // What she notices without being told: the program the user switches to, the mouse on the power button, a touch, being picked up.
 // The first from level 2 up and in a call. Her brain always finds the words and she says them aloud, also without a call.
+import { $ } from './panel.js';
+
 const EVERY = 1500; // ms between two looks at the program in front
 const SETTLED = 2; // looks in a row: passing through a window is not worth a word
 const APP_GAP = { 2: 300, 3: 50 }; // s between two remarks about programs
 const QUIT_GAP = 15; // s
 const HOVER = 300; // ms on the power button
 
-const PART = { head: { cs: 'na hlavu', by: 'za hlavu', en: 'the head' }, leftArm: { cs: 'na ruku', by: 'za ruku', en: 'the arm' }, rightArm: { cs: 'na ruku', by: 'za ruku', en: 'the arm' },
-  leftLeg: { cs: 'na nohu', by: 'za nohu', en: 'the leg' }, rightLeg: { cs: 'na nohu', by: 'za nohu', en: 'the leg' }, body: { cs: 'na oblečení', by: 'za šaty', en: 'the clothes' } };
+const PART = { head: { cs: 'na hlavu', over: 'po hlavě', by: 'za hlavu', en: 'the head' }, leftArm: { cs: 'na ruku', over: 'po ruce', by: 'za ruku', en: 'the arm' }, rightArm: { cs: 'na ruku', over: 'po ruce', by: 'za ruku', en: 'the arm' },
+  leftLeg: { cs: 'na nohu', over: 'po noze', by: 'za nohu', en: 'the leg' }, rightLeg: { cs: 'na nohu', over: 'po noze', by: 'za nohu', en: 'the leg' }, body: { cs: 'na oblečení', over: 'po šatech', by: 'za šaty', en: 'the clothes' } };
 const HOW_CS = 'Jedna krátká věta, naplno ve své povaze a podle toho, jak se teď cítíš. Nic sexuálního, žádné nástroje.';
 const HOW_EN = 'One short sentence, fully in character and by how you feel now. Nothing sexual, no tools.';
+const PRICKLY = ['tsundere', 'kuudere', 'himedere']; // the first face to being stroked: these mind it, the others laugh
 const TOUCH = {
+  stroke: (p, times) => ({ cs: `(Uživatel po tobě přejíždí myší sem a tam ${p.over}${times > 1 ? ` a nepřestává, už ${times}. krát` : ''}. Lechtá to. Zasměj se, nebo se ohraď, podle své nálady a povahy${times > 2 ? '; už toho začíná být moc' : ''}. ${HOW_CS})`,
+    en: `(The user keeps moving the mouse back and forth over ${p.en}${times > 1 ? ` and does not stop, time ${times} now` : ''}. It tickles. Laugh or protest, by your mood and nature${times > 2 ? '; it is getting too much' : ''}. ${HOW_EN})` }),
   touch: (p) => ({ cs: `(Uživatel ti právě sáhl myší ${p.cs}. Zareaguj na ten dotek: může se ti líbit i nelíbit. ${HOW_CS})`, en: `(The user has just touched you on ${p.en} with the mouse. React to the touch: you may like it or not. ${HOW_EN})` }),
   grab: (p) => ({ cs: `(Uživatel tě chytil ${p.by} a drží tě ve vzduchu! Houpeš se, máváš rukama a kopeš nohama. Chceš dolů. ${HOW_CS})`, en: `(The user has grabbed you by ${p.en} and holds you in the air! You swing, flail and kick. You want down. ${HOW_EN})` }),
   hold: (p) => ({ cs: `(Uživatel tě pořád drží ${p.by} ve vzduchu a nepouští. ${HOW_CS})`, en: `(The user still holds you by ${p.en} in the air and does not let go. ${HOW_EN})` }),
@@ -58,7 +63,16 @@ export class Senses {
     clearTimeout(this.holding);
     const { director } = this.core;
     const calm = () => { clearTimeout(this.calmer); this.calmer = setTimeout(() => director.react('neutral'), 2500); };
-    if (kind === 'touch') {
+    if (kind === 'stroke') {
+      const now = performance.now();
+      this.strokes = now - (this.stroked ?? -1e9) < 20000 ? this.strokes + 1 : 1;
+      this.stroked = now;
+      const minds = this.strokes > 2 || PRICKLY.includes($('live-persona').value);
+      director.react(minds ? 'angry' : 'happy', minds ? 0.5 : 0.9);
+      if (minds) this.core.onAvatarCommand({ id: 'stroke', action: 'shake', now: true, reply() {} });
+      calm();
+      this.say('stroke', 7, TOUCH.stroke(PART[part] ?? PART.body, this.strokes));
+    } else if (kind === 'touch') {
       director.react(part === 'head' ? 'happy' : 'surprised', 0.7);
       calm();
       this.say('touch', 5, TOUCH.touch(PART[part] ?? PART.body));

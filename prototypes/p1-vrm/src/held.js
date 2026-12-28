@@ -10,6 +10,7 @@ const TILT = 60; // degrees from upright, further she does not turn
 const TAP = 0.75; // s, one press of a button
 const KNEES = 66; // degrees, at the lowest
 const LEAN = 62;
+const DOWN = 0.15; // s, from the first touch of the ground to the lowest point
 const rad = THREE.MathUtils.degToRad;
 const PARTS = { head: ['head', 'neck'], leftArm: ['leftUpperArm', 'leftLowerArm', 'leftHand'], rightArm: ['rightUpperArm', 'rightLowerArm', 'rightHand'],
   leftLeg: ['leftUpperLeg', 'leftLowerLeg', 'leftFoot'], rightLeg: ['rightUpperLeg', 'rightLowerLeg', 'rightFoot'], body: ['hips', 'spine', 'chest', 'upperChest'] };
@@ -20,6 +21,22 @@ export class Held {
     this.swing = new THREE.Group();
     scene.add(this.swing);
     this.swing.add(state.vrm.scene);
+    // The skirt does not feel her going down: a hard landing would throw it up to her waist.
+    this.depth = new THREE.Object3D();
+    scene.add(this.depth);
+    const { humanoid, springBoneManager } = state.vrm;
+    const body = new Map(Object.keys(humanoid.humanBones).map((b) => [humanoid.getRawBoneNode(b), b]));
+    state.vrm.scene.updateMatrixWorld(true);
+    const knee = this.raw('leftLowerLeg').getWorldPosition(new THREE.Vector3()).y - 0.05;
+    this.gown = false; // a long dress: a raised knee would go through it
+    for (const joint of springBoneManager?.joints ?? []) {
+      let node = joint.bone;
+      while (node && !body.has(node)) node = node.parent;
+      if (body.get(node) !== 'hips') continue;
+      if (!joint.center) joint.center = this.depth;
+      if ((joint.child ?? joint.bone).getWorldPosition(new THREE.Vector3()).y < knee) this.gown = true;
+    }
+    springBoneManager?.reset();
     this.weight = 0; // of the hanging pose
     this.angle = this.speed = this.time = 0;
     this.energy = 0;
@@ -62,6 +79,7 @@ export class Held {
     this.mouse = { x: screenX, y: screenY, vx: 0, vy: 0, ax: 0, ay: 0 };
     this.wanted = { x: screenX, y: screenY };
     this.free = false;
+    this.dropped = null;
     this.energy = 1;
     this.shadow.visible = false;
     this.perMetre = this.metre(point.z);
@@ -75,7 +93,7 @@ export class Held {
 
   move(screenX, screenY) { if (this.wanted) this.wanted = { x: screenX, y: screenY }; }
 
-  release() { this.free = true; this.grip = null; }
+  release() { this.free = true; this.grip = null; this.dropped = { t: 0 }; }
 
   /** Her arm: the shoulder in her own part of the window (CSS px) and how far it reaches (px). */
   arm(side) {
@@ -108,11 +126,11 @@ export class Held {
     const t = this.hit.t += dt;
     const stay = 0.1 + 0.75 * hard * hard;
     const up = 0.35 + 0.9 * hard;
-    const k = THREE.MathUtils.clamp((t - 0.09 - stay) / up, 0, 1);
+    const k = THREE.MathUtils.clamp((t - DOWN - stay) / up, 0, 1);
     this.hit.dizzy = hard > 0.6 ? Math.sin(Math.PI * k) * hard : 0;
     if (k === 1) { this.hit = null; return 0; }
     const jolt = 0.12 * Math.exp(-9 * t) * Math.sin(38 * t); // the body shakes from the blow
-    return hard * (Math.min(1, t / 0.09) * (1 - k * k * (3 - 2 * k)) + jolt);
+    return hard * (Math.min(1, t / DOWN) * (1 - k * k * (3 - 2 * k)) + jolt);
   }
 
   /** Down to something low by `metres` (0 = up again): bends her knees and leans forward. Returns how far forward her shoulder goes. */
@@ -137,8 +155,11 @@ export class Held {
     const low = Math.max(this.low, hit * hit * 0.75); // from high up also forward, nearly on her hands
     const deep = Math.max(this.bend * 50, this.low * KNEES, hit * KNEES);
     const lean = low * LEAN;
+    const kneel = !this.hit ? 0 : this.gown ? 1 : THREE.MathUtils.clamp((this.hit.hard - 0.45) / 0.2, 0, 1); // from high up she lands on one knee
     const hips = this.state.vrm.humanoid.getNormalizedBoneNode('hips').position.y;
     this.state.vrm.scene.position.y = deep < 0.5 ? 0 : -(1 - Math.cos(rad(deep))) * hips * 0.9 * this.state.vrm.scene.scale.x * (1 - this.air);
+    this.depth.position.y = this.state.vrm.scene.position.y;
+    this.depth.updateMatrixWorld();
     if (deep < 0.5 && this.air < 0.01) return;
     const euler = (x, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(x), 0, rad(z)));
     const blend = (bone, q, w) => { if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(q, w)); };
@@ -146,9 +167,13 @@ export class Held {
     const w = Math.min(1, deep / 12) * (1 - this.air);
     blend('hips', euler(lean * 0.55), Math.min(1, low * 5));
     for (const side of ['left', 'right']) {
-      blend(`${side}UpperLeg`, euler(-deep - lean * 0.55, (side === 'left' ? 1 : -1) * (8 * this.low + 16 * hit)), w);
-      blend(`${side}LowerLeg`, euler(2 * deep), w);
-      blend(`${side}Foot`, euler(-deep), w);
+      const k = side === 'right' || this.gown ? kneel : 0; // the thigh hangs down, the shin lies behind
+      const thigh = 0.4 * deep;
+      const shin = Math.acos(THREE.MathUtils.clamp(2 * Math.cos(rad(deep)) - Math.cos(rad(thigh)), -0.1, 1)) / rad(1);
+      const mix = (a, b) => a + (b - a) * k;
+      blend(`${side}UpperLeg`, euler(-mix(deep, thigh) - lean * 0.55, (side === 'left' ? 1 : -1) * 8 * this.low), w);
+      blend(`${side}LowerLeg`, euler(mix(2 * deep, thigh + shin)), w);
+      blend(`${side}Foot`, euler(-mix(deep, 0.35 * shin)), w);
     }
     // In the air: pushed off and stretched, knees up in the middle, legs ready for the ground at the end.
     const k = this.leapt;
@@ -168,7 +193,7 @@ export class Held {
 
   /** In the air on her own: knees bent, toes down, the body leans into the way and the legs stay behind. */
   fly(start, dt) {
-    const up = Boolean(this.state.pad?.air) && !this.state.pad.leap && !this.grip;
+    const up = Boolean(this.state.pad?.air) && !this.state.pad.leap && !this.grip && !this.dropped;
     this.flying = (this.flying ?? 0) + ((up ? 1 : 0) - (this.flying ?? 0)) * (1 - Math.exp(-6 * dt));
     const x = window.screenX + (this.state.pad?.l ?? 0);
     const speed = dt > 0 ? THREE.MathUtils.clamp((x - (this.wasAt ?? x)) / dt / 500, -1, 1) : 0;
@@ -300,29 +325,68 @@ export class Held {
     }
   }
 
-  /** Flailing arms and kicking legs over whatever the body was doing (life.js, `start` = rotations of this frame). */
+  /** Dropped: her arms fly up and wheel, the legs first kick and then reach for the ground. */
+  fall(start, dt) {
+    const down = Boolean(this.dropped) && Boolean(this.state.pad?.air) && !this.hit;
+    this.falling = (this.falling ?? 0) + ((down ? 1 : 0) - (this.falling ?? 0)) * (1 - Math.exp(-(down ? 14 : 9) * dt));
+    if (!down && this.falling < 0.01) { this.dropped = null; return; }
+    if (!this.dropped) return;
+    const t = this.dropped.t += dt;
+    const up = Math.min(1, t / 0.22); // the air takes the arms up
+    const goal = { hips: [-6, 0, 0], spine: [-10, 0, 0], head: [16, 0, 0] }; // looks down where she is going to land
+    for (const [side, s, shift] of [['left', 1, 0], ['right', -1, 2.2]]) {
+      goal[`${side}UpperArm`] = [18 * Math.sin(t * 15 + shift), -s * (10 + 14 * Math.cos(t * 15 + shift)), s * (-30 + 78 * up + 14 * Math.cos(t * 15 + shift))];
+      goal[`${side}LowerArm`] = [0, -s * (28 + 14 * Math.sin(t * 15 + shift)), s * 16];
+      goal[`${side}Hand`] = [0, 0, s * 18];
+      const kick = Math.sin(t * 11 + (s > 0 ? 0 : Math.PI)) * Math.exp(-2 * t);
+      goal[`${side}UpperLeg`] = [(-34 - 24 * kick) * (this.gown ? 0.3 : 1), 0, s * 9];
+      goal[`${side}LowerLeg`] = [48 + 26 * kick, 0, 0];
+      goal[`${side}Foot`] = [6, 0, 0];
+    }
+    this.blend(start, goal, this.falling);
+  }
+
+  blend(start, goal, w) {
+    for (const [bone, a] of Object.entries(goal)) {
+      if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(a[0]), rad(a[1]), rad(a[2]))), w));
+    }
+  }
+
+  /**
+   * Held by the head (life.js, `start` = rotations of this frame): at first she flails and kicks, never twice the same; tired, she
+   * takes hold of her head with both hands and only her legs still swing, with a fit of kicking now and then or when she is shaken.
+   */
   pose(start, dt) {
     this.fly(start, dt);
+    this.fall(start, dt);
     this.jump(start, dt);
     if (this.aim) this.aimArm(start, dt);
     if (this.weight < 0.005) return;
     const t = this.time;
-    const e = this.energy;
+    const fit = Math.max(0, Math.sin(t * 1.1) * Math.sin(t * 0.37 + 1)) ** 3; // a fit of kicking every few seconds
+    const e = Math.min(1, this.energy + 0.6 * fit);
+    const smooth = (x) => { const k = THREE.MathUtils.clamp(x, 0, 1); return k * k * (3 - 2 * k); };
+    const tired = smooth((0.72 - this.energy) / 0.3);
+    const wave = (speed, shift) => 0.55 * Math.sin(t * speed + shift) + 0.3 * Math.sin(t * speed * 0.61 + shift * 2.3) + 0.25 * Math.sin(t * speed * 1.7 + shift * 0.7);
     const lag = THREE.MathUtils.clamp(this.speed * -7, -28, 28); // limbs trail behind the swing
-    const goal = { spine: [3 + e * 7 * Math.sin(t * 6), e * 8 * Math.sin(t * 4.3), lag * 0.3], chest: [2, e * 6 * Math.sin(t * 4.3 + 0.6), lag * 0.2],
-      head: [e * 7 * Math.sin(t * 5.1), e * 16 * Math.sin(t * 6.7), lag * 0.4] };
+    const goal = { spine: [3 + e * 9 * wave(5, 0), e * 10 * wave(3.7, 1), lag * 0.3], chest: [2, e * 8 * wave(3.7, 1.6), lag * 0.2],
+      head: [e * 8 * wave(4.3, 2), e * 18 * wave(4.9, 3), lag * 0.4] };
+    const hold = {};
     for (const [side, s, shift] of [['left', 1, 0], ['right', -1, 1.9]]) {
-      goal[`${side}UpperArm`] = [e * 30 * Math.cos(t * 10 + shift), -s * (12 + e * 28 * Math.cos(t * 8.3 + shift)), s * (-52 + e * (48 + 34 * Math.sin(t * 11 + shift))) + lag];
-      goal[`${side}LowerArm`] = [0, -s * (18 + e * 32 * (1 + Math.sin(t * 13 + shift))), 0];
-      goal[`${side}Hand`] = [0, 0, s * e * 25 * Math.sin(t * 13 + shift)];
-      const kick = Math.sin(t * 9.5 + (s > 0 ? 0 : Math.PI));
-      goal[`${side}UpperLeg`] = [-10 - e * (14 + 26 * kick), 0, s * (3 + e * 5) + lag * 0.7];
-      goal[`${side}LowerLeg`] = [16 + e * 30 * (1 - Math.sin(t * 9.5 + (s > 0 ? 0.9 : Math.PI + 0.9))), 0, 0];
-      goal[`${side}Foot`] = [28, 0, 0]; // toes hang down
+      goal[`${side}UpperArm`] = [e * 34 * wave(8, shift + 1), -s * (14 + e * 34 * wave(6.7, shift + 2)), s * (-50 + e * (52 + 46 * wave(8.6, shift))) + lag];
+      goal[`${side}LowerArm`] = [0, -s * (20 + e * 42 * (1 + wave(10, shift + 0.8))), 0];
+      goal[`${side}Hand`] = [0, 0, s * e * 28 * wave(11, shift)];
+      const swing = Math.sin(t * (2.4 + 0.4 * s) + shift); // slowly, each leg on its own
+      const kick = wave(8.4, s > 0 ? 0 : Math.PI);
+      goal[`${side}UpperLeg`] = [(-8 - 6 * swing - e * e * (16 + 32 * kick)) * (this.gown ? 0.4 : 1), 0, s * (3 + e * 6) + lag * 0.7];
+      goal[`${side}LowerLeg`] = [16 + 9 * swing + e * e * 34 * (1 + wave(8.4, (s > 0 ? 0 : Math.PI) - 0.9)), 0, 0];
+      goal[`${side}Foot`] = [28 + 8 * swing, 0, 0]; // toes hang down
+      const pull = 5 * Math.sin(t * 3.1 + shift);
+      hold[`${side}UpperArm`] = [0, -s * (24 + pull), s * (52 + pull) + lag * 0.3];
+      hold[`${side}LowerArm`] = [0, -s * 20, s * (104 + pull)];
+      hold[`${side}Hand`] = [0, 0, s * 16];
     }
-    const w = this.weight;
-    for (const [bone, a] of Object.entries(goal)) {
-      if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(a[0]), rad(a[1]), rad(a[2]))), w));
-    }
+    this.blend(start, goal, this.weight);
+    this.blend(start, hold, this.weight * tired * (1 - 0.8 * fit));
   }
 }

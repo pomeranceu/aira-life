@@ -47,7 +47,7 @@ const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.32, 48),
   new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
 shadow.rotation.x = -Math.PI / 2;
 shadow.position.y = 0.002;
-scene.add(shadow);
+if (!OVERLAY) scene.add(shadow); // on the desktop she stands on the edge of the screen: no shadow (the user's wish)
 
 const status = (text) => { $('status').textContent = text; };
 const state = { vrm: null, life: null, mixer: null, director: null, speech: null, clips: [], springs: null,
@@ -110,6 +110,7 @@ function setShading(mode) {
   });
 }
 
+const TIP = 0.07; // m, from the toe bone to the tip of the shoe
 function frame(kind) {
   if (kind === 'chest' || kind === 'chestSide') {
     const c = state.vrm.humanoid.getRawBoneNode(state.vrm.humanoid.getRawBoneNode('upperChest') ? 'upperChest' : 'chest').getWorldPosition(new THREE.Vector3());
@@ -138,8 +139,12 @@ function frame(kind) {
   if (kind === 'full') {
     // Floor to hair for any character height (the head bone sits about 0.35 m below the top of the hair).
     const top = h.y + 0.35 * s;
-    controls.target.set(0, top / 2, 0);
-    camera.position.set(0, top / 2 + 0.02, (top * 0.55) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    const far = (top * 0.55) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    // On the desktop she stands about 2 px above the lower edge of the picture, which is the edge of the screen; elsewhere there is a little floor under her.
+    const toes = state.vrm.humanoid.getRawBoneNode('leftToes')?.getWorldPosition(new THREE.Vector3()).z ?? 0.08;
+    const y = OVERLAY ? (top * 0.55 + 0.02) * (1 - (toes + TIP) / far) - 0.02 : top / 2;
+    controls.target.set(0, y, 0);
+    camera.position.set(0, y + 0.02, far);
     controls.update();
     return;
   }

@@ -7,6 +7,8 @@
 // `window.aira` is the preload bridge of the Electron app; without it (plain browser) nothing happens.
 const ALPHA_HIT = 40; // 0..255; anti-aliased hair edges below this count as background
 
+import { Stroke } from './stroke.js';
+
 export function startOverlay({ renderer, controls, canvas, state: p1 }) {
   document.documentElement.classList.add('overlay');
   controls.enabled = false; // the mouse moves the window here, not the camera
@@ -26,6 +28,7 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
   // Called by main.js right after renderer.render (drawing buffer still valid).
   window.__overlayAfterRender = () => {
     let over = false;
+    state.on = false;
     if (state.x >= 0) {
       const dpr = renderer.getPixelRatio();
       const y = Math.floor(canvas.height - 1 - (state.y - canvas.offsetTop) * dpr); // the bubble's strip is above the canvas
@@ -33,6 +36,7 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
       if (x >= 0 && y >= 0 && x < canvas.width && y < canvas.height) {
         gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
         over = px[3] > ALPHA_HIT;
+        state.on = over; // on her, not on a button
       }
       const el = document.elementFromPoint(state.x, state.y); // buttons, bubble, settings
       over ||= Boolean(el && el !== canvas && el !== document.body && el !== document.documentElement);
@@ -44,6 +48,13 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
       bridge?.setHit(over);
     }
   };
+
+  // The mouse going back and forth over her without a button: stroking.
+  const stroke = new Stroke();
+  setInterval(() => {
+    if (press || state.x < 0 || document.documentElement.classList.contains('settings')) { stroke.stop(); return; }
+    if (stroke.feed(state.x, state.y, state.on, performance.now())) tell('stroke', held.at(state.x, state.y).part);
+  }, 25);
 
   // A press is a touch; held or moved it picks her up.
   const { held } = p1;
@@ -101,7 +112,7 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
   bridge?.onPad((pad) => {
     const root = document.documentElement;
     const top = document.getElementById('bar') ? 40 : 0; // the bubble's strip (style.css)
-    p1.pad = pad && { ...pad, full: [pad.width, pad.height - top - (top && 20)], top }; // 20 = the pill's strip under her feet
+    p1.pad = pad && { ...pad, full: [pad.width, pad.height - top], top };
     root.classList.toggle('padded', Boolean(pad));
     root.classList.toggle('held', Boolean(pad?.air));
     for (const [name, side] of [['left', 'l'], ['right', 'r'], ['up', 't']]) root.style.setProperty(`--${name}`, `${pad?.[side] ?? 0}px`);
