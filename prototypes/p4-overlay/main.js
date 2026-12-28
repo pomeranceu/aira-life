@@ -120,6 +120,13 @@ function menu(inCall) {
 let calling = false;
 ipcMain.on('calling', (_e, on) => { calling = Boolean(on); });
 ipcMain.on('menu', () => menu(calling).popup({ window: win }));
+ipcMain.handle('state', () => ({ quiet: win.webContents.isAudioMuted(), top: win.isAlwaysOnTop() }));
+ipcMain.on('set', (_e, what, on) => {
+  if (what === 'quiet') win.webContents.setAudioMuted(on);
+  if (what === 'top') win.setAlwaysOnTop(on, 'floating');
+  if (what === 'home') win.setBounds(home());
+  if (what === 'quit') app.quit();
+});
 ipcMain.on('show', () => win.showInactive());
 ipcMain.on('hide', () => win.hide());
 

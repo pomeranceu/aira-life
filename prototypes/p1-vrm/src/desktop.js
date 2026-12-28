@@ -1,6 +1,7 @@
 // AIRA Life on the desktop: speech bubble, status pill, button bar, typing and settings around the character (?overlay=1&brain=window).
-// Everything drives the same controls as the call window; the settings are its panel.
+// Everything drives the same controls as the call window; the settings are in settings.js.
 import { $ } from './panel.js';
+import { buildSettings } from './settings.js';
 
 const BUBBLE_STAYS = 5000; // ms after her last word
 const BAR_STAYS = 1500;
@@ -24,17 +25,15 @@ export function startDesktop(core) {
   const form = make('form', 'write', { hidden: true });
   form.innerHTML = '<input aria-label="Napsat zprávu" placeholder="Napiš jí…" autocomplete="off"><button>Poslat</button>';
   document.body.append($('core-approval')); // must be seen also with the settings closed
-  const close = Object.assign(document.createElement('button'), { id: 'panel-close', textContent: 'Hotovo' });
-  $('panel').prepend(close);
+  const settings = buildSettings(bridge);
 
   const actions = {
     call: () => $('live-call').click(),
     chat: () => { form.hidden = !form.hidden; if (!form.hidden) form.firstChild.focus(); },
     stop: () => core.stop(),
-    settings: () => root.classList.toggle('settings'),
+    settings: () => (settings.shown() ? settings.close() : settings.open()),
     hide: () => bridge?.hide(),
   };
-  close.onclick = actions.settings;
   for (const name of Object.keys(ICONS)) {
     const b = document.createElement('button');
     b.dataset.name = name;
@@ -54,7 +53,7 @@ export function startDesktop(core) {
     $('live-chat').requestSubmit();
     form.firstChild.value = $('live-text').value; // kept when she is not in a call yet
   };
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { form.hidden = true; root.classList.remove('settings'); } });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { form.hidden = true; settings.close(); } });
 
   let said = '';
   let until = 0;
@@ -69,6 +68,7 @@ export function startDesktop(core) {
     bubble.hidden = !text || now > until;
     if (window.__p1?.overlay?.over) near = now + BAR_STAYS;
     root.classList.toggle('near', now < near);
+    if (settings.shown()) settings.refresh();
     const live = core.live;
     const status = core.connected ? $('live-status').textContent : 'Vstávám… (první spuštění trvá asi minutu)';
     if (pill.textContent !== status) pill.textContent = status;

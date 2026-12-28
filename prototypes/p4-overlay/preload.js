@@ -11,5 +11,7 @@ contextBridge.exposeInMainWorld('aira', {
   hide: () => ipcRenderer.send('hide'),
   calling: (on) => ipcRenderer.send('calling', Boolean(on)),
   onCommand: (fn) => ipcRenderer.on('command', (_e, name) => fn(String(name))),
+  set: (what, on) => ipcRenderer.send('set', String(what), Boolean(on)),
+  state: () => ipcRenderer.invoke('state'),
   report: (r) => ipcRenderer.send('report', r),
 });

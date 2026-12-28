@@ -29,6 +29,37 @@ MOUNTS = {"models": os.path.join(DATA, "models"), "animations": os.path.join(DAT
 
 
 DOWNLOAD_LOCK = threading.Lock()
+FACES = os.environ.get("AIRA_LIFE_FACES", r"D:\AI\AIRA-Life-data\faces")
+
+
+def face(wanted):
+    """The portrait stored in the character's file (VRM 0 and 1), else FACES/<id>.jpg; (bytes, type) or None."""
+    if not re.fullmatch(r"[\w-]+", wanted):
+        return None
+    try:
+        with open(os.path.join(MOUNTS["models"], wanted, wanted + ".vrm"), "rb") as f:
+            f.seek(12)
+            length = int.from_bytes(f.read(4), "little")
+            f.seek(20)
+            doc = json.loads(f.read(length))
+            ext = doc.get("extensions", {})
+            image = ext.get("VRMC_vrm", {}).get("meta", {}).get("thumbnailImage")
+            texture = ext.get("VRM", {}).get("meta", {}).get("texture")
+            if image is None and isinstance(texture, int) and texture >= 0:
+                image = doc["textures"][texture]["source"]
+            if image is not None:
+                info = doc["images"][image]
+                view = doc["bufferViews"][info["bufferView"]]
+                f.seek(28 + length + view.get("byteOffset", 0))
+                if info.get("mimeType") in ("image/png", "image/jpeg"):
+                    return f.read(view["byteLength"]), info["mimeType"]
+    except (OSError, ValueError, KeyError, IndexError):
+        pass
+    try:
+        with open(os.path.join(FACES, wanted + ".jpg"), "rb") as f:
+            return f.read(), "image/jpeg"
+    except OSError:
+        return None
 
 
 def characters():
@@ -82,6 +113,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """/animations/vrma/index.json is generated: the .vrma files in that folder (custom animations)."""
         if urllib.parse.urlsplit(self.path).path == "/models/index.json":
             self._json(characters())
+            return
+        parts = urllib.parse.urlsplit(self.path).path.split("/")
+        if len(parts) == 4 and parts[1] == "models" and parts[3] == "face":
+            found = face(parts[2])
+            if not found:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", found[1])
+            self.send_header("Content-Length", str(len(found[0])))
+            self.end_headers()
+            self.wfile.write(found[0])
             return
         if urllib.parse.urlsplit(self.path).path == "/animations/vrma/index.json":
             folder = os.path.join(DATA, "animations", "vrma")

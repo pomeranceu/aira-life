@@ -1,0 +1,168 @@
+// AIRA Life's settings: tabs, cards and switches around the controls the call panel already has (index.html, panel.js).
+// The controls are moved here with their ids and handlers; cards only click through to the hidden <select> they mirror.
+import { $ } from './panel.js';
+import { PERSONAS } from './personas.js';
+
+const TABS = [
+  ['look', 'Postava', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0'],
+  ['nature', 'Povaha', 'M12 20s-7-4.6-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.4-7 10-7 10z'],
+  ['voice', 'Hlas', 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3'],
+  ['brain', 'Mozek', 'M12 3l2.200 5.800L20 11l-5.800 2.200L12 19l-2.200-5.800L4 11l5.800-2.200zM19 17v4M17 19h4'],
+  ['talk', 'Rozhovor', 'M4 5h16v11H9l-5 4z'],
+  ['window', 'Okno', 'M4 5h16v14H4zM4 9h16'],
+];
+// Two colours of each personality's card.
+const COLOURS = { tsundere: ['#ff8a7a', '#c2476b'], deredere: ['#ff9ecb', '#e0609a'], yandere: ['#e0567c', '#6d1f4a'], kuudere: ['#9cc7ff', '#4a6fb5'],
+  dandere: ['#c9b6ff', '#7d66c4'], genki: ['#ffc861', '#ec7d3c'], oneesan: ['#8fd8c0', '#3d8f86'], himedere: ['#f5d98a', '#a8842e'] };
+const TAB_KEY = 'settings-tab';
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+/** One line of the settings: what it is, what it does, and its control on the right (or below, when `wide`). */
+function row(title, hint, control, wide = false) {
+  const text = el('div', { className: 'pref-text' }, title);
+  if (typeof title === 'string') { text.replaceChildren(el('strong', { textContent: title })); if (!control.id && !control.textContent) control.setAttribute('aria-label', title); }
+  if (hint) text.append(typeof hint === 'string' ? el('small', { textContent: hint }) : hint);
+  if (control.matches('select, input')) control.setAttribute('aria-label', typeof title === 'string' ? title : title.textContent);
+  return el('div', { className: wide ? 'pref wide' : 'pref' }, text, control);
+}
+
+const section = (title, ...rows) => el('section', {}, el('h3', { textContent: title }), ...rows);
+
+function toggle(checked, onchange) {
+  return Object.assign(el('input', { type: 'checkbox', className: 'switch', checked }), { onchange: (e) => onchange(e.target.checked) });
+}
+
+/** Cards that stand for the options of a select; `draw(option)` returns what a card shows. */
+function cards(select, className, draw) {
+  const box = el('div', { className: `cards ${className}`, role: 'group' });
+  const mark = () => { for (const c of box.children) { const on = c.value === select.value; if (c.getAttribute('aria-pressed') !== String(on)) c.setAttribute('aria-pressed', on); c.disabled = select.disabled; } };
+  const build = () => {
+    box.replaceChildren(...[...select.options].map((o) => {
+      const card = el('button', { type: 'button', value: o.value }, ...draw(o));
+      card.onclick = () => {
+        if (select.value === o.value) return;
+        select.value = o.value;
+        select.dispatchEvent(new Event('change'));
+        mark();
+      };
+      return card;
+    }));
+    mark();
+  };
+  new MutationObserver(build).observe(select, { childList: true, subtree: true, characterData: true });
+  build();
+  box.mark = mark; // code changes a select without any event
+  return box;
+}
+
+function portrait(o) {
+  const name = o.textContent.replace(/ ·.*/, '').replace(/^AIRA \((.*)\)$/, '$1');
+  const face = el('span', { className: 'face' }, name[0]);
+  const img = el('img', { src: `./models/${o.value}/face`, alt: '' });
+  img.onload = () => face.replaceChildren(img);
+  const extra = o.textContent.match(/ · (.*)/)?.[1];
+  return [face, el('strong', { textContent: name }), ...(extra ? [el('small', { textContent: extra })] : [])];
+}
+
+/** Builds the settings; returns { open(tab), close(), shown() }. */
+export function buildSettings(bridge) {
+  const root = document.documentElement;
+  const faces = cards($('live-character'), 'faces', portrait);
+  const natures = cards($('live-persona'), 'natures', (o) => {
+    const dot = el('span', { className: 'dot' });
+    const [a, b] = COLOURS[o.value] ?? ['#8fb4ff', '#5f6fb0'];
+    dot.style.background = `linear-gradient(145deg, ${a}, ${b})`;
+    return [dot, el('strong', { textContent: o.textContent }), el('small', { textContent: PERSONAS[o.value].note })];
+  });
+  const models = cards($('live-option'), 'models', (o) => {
+    const [name, note] = o.textContent.replace(/ \((.*)\)$/, ' · $1').split(/ · (?=[^·]*$)/);
+    return [el('strong', { textContent: name }), ...(note ? [el('small', { textContent: note })] : [])];
+  });
+  const voices = cards($('live-voice'), 'voices', (o) => [el('strong', { textContent: o.textContent })]);
+  const zoom = el('div', { className: 'segments' }, ...document.querySelectorAll('#panel [data-frame]'));
+  const quiet = toggle(false, (on) => bridge?.set('quiet', on));
+  const top = toggle(true, (on) => bridge?.set('top', on));
+  $('live-own').className = 'switch';
+  $('live-forget-key').className = $('live-forget-log').className = 'plain';
+  $('live-forget-log').textContent = 'Smazat';
+  $('live-forget-key').textContent = 'Zapomenout';
+  const noVoice = el('p', { className: 'empty', textContent: 'S mozkem Gemini Live vybíráš hlas v záložce Mozek.' });
+  const button = (text, onclick, className = 'plain') => el('button', { type: 'button', textContent: text, onclick, className });
+
+  const pages = {
+    look: [section('Kdo to je', faces),
+      section('Jak ji vidíš', row('Záběr', '', zoom, true), row('Velikost', '', $('scale')), row('Otočení', '', $('turn')), row('Kam se dívá', '', $('look')))],
+    nature: [section('Jaká je', natures),
+      section('Vlastní život', row('Mluví sama od sebe', 'V tichu se sama rozhodne, co udělá.', $('live-own')))],
+    voice: [section('Její hlas', voices, noVoice),
+      section('Zvuk', row('Tichý režim', 'Odpovídá jen textem v bublině.', quiet), row('Mikrofon', $('live-mic'), $('live-level')))],
+    brain: [section('Čím myslí', row('Druh', 'Změna znovu načte postavu.', $('live-brain'), true), el('div', { className: 'pref-label' }, $('live-option-label')), models),
+      section('Přístup', row($('live-key-label'), 'Uloží se jen v tomhle počítači.', el('div', { className: 'inline' }, $('live-key'), $('live-forget-key')), true))],
+    talk: [section('Poslední rozhovor', $('live-log'), $('live-chat')), section('Historie', row('Smazat rozhovor', 'Zapomene, o čem jste mluvili.', $('live-forget-log')))],
+    window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Pozice', 'Když ti někam uteče.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
+      section('Aplikace', row('Schovat', 'Vrátí ji ikona u hodin.', button('Schovat', () => bridge?.hide())), row('Ukončit', 'Vypne postavu i jádro.', button('Ukončit', () => bridge?.set('quit', true), 'plain danger')))],
+  };
+
+  const tabs = el('nav', { role: 'tablist' });
+  tabs.setAttribute('aria-label', 'Nastavení');
+  const body = el('div', { className: 'pages' });
+  for (const [id, label, icon] of TABS) {
+    const b = el('button', { type: 'button', role: 'tab', id: `tab-${id}`, onclick: () => show(id) });
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>`;
+    b.append(label);
+    b.setAttribute('aria-controls', `page-${id}`);
+    tabs.append(b);
+    const page = el('div', { id: `page-${id}`, role: 'tabpanel' }, ...pages[id]);
+    page.setAttribute('aria-labelledby', b.id);
+    body.append(page);
+  }
+  tabs.onkeydown = (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const list = [...tabs.children];
+    const next = list[(list.indexOf(document.activeElement) + step + list.length) % list.length];
+    next.click();
+    next.focus();
+  };
+  const shut = button('', () => api.close(), 'shut');
+  shut.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  shut.setAttribute('aria-label', 'Zavřít nastavení');
+  const status = $('live-status');
+  const box = el('div', { id: 'prefs' }, el('header', {}, el('div', {}, el('h2', { textContent: 'Nastavení' }), status), $('live-call'), shut), tabs, body);
+  document.body.append(box);
+
+  function show(id) {
+    for (const [t] of TABS) {
+      const on = t === id;
+      $(`tab-${t}`).setAttribute('aria-selected', on);
+      $(`tab-${t}`).tabIndex = on ? 0 : -1;
+      $(`page-${t}`).hidden = !on;
+    }
+    body.scrollTop = 0;
+    localStorage.setItem(TAB_KEY, id);
+  }
+  const saved = localStorage.getItem(TAB_KEY);
+  show(TABS.some(([t]) => t === saved) ? saved : 'look');
+
+  const api = {
+    open(tab) {
+      if (tab) show(tab);
+      root.classList.add('settings');
+      sessionStorage.setItem('settings-open', '1'); // choosing a character reloads the page
+      bridge?.state().then((s) => { quiet.checked = s.quiet; top.checked = s.top; });
+    },
+    close() { root.classList.remove('settings'); sessionStorage.removeItem('settings-open'); },
+    shown: () => root.classList.contains('settings'),
+    refresh() { for (const c of [faces, natures, voices, models]) c.mark(); noVoice.hidden = $('live-voice').options.length > 0; },
+  };
+  if (sessionStorage.getItem('settings-open')) api.open();
+  // "Chybí klíč" used to be said while the field for it was hidden.
+  new MutationObserver(() => { if (/^(Chybí klíč|Tohle není)/.test(status.textContent)) { api.open('brain'); $('live-key').focus(); } }).observe(status, { childList: true });
+  return api;
+}
