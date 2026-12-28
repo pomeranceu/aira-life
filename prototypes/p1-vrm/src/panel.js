@@ -23,6 +23,7 @@ export class LivePanel {
     this.remember('live-persona', 'live-persona');
     this.remember('live-option', optionId);
     this.showKey();
+    $('live-key').onchange = () => { if (this.keyFits()) { localStorage.setItem(this.key().name, $('live-key').value.trim()); this.say('Klíč je uložený.'); } }; // before a switch or restart loses it
     $('live-call').onclick = () => (this.active ? this.hangUp('Hovor skončil.') : this.call());
     $('live-forget-key').onclick = () => { localStorage.removeItem(this.key().name); $('live-key').value = ''; this.say('Klíč je zapomenutý.'); };
     $('live-forget-log').onclick = () => {
@@ -95,11 +96,17 @@ export class LivePanel {
     $('live-key').value = localStorage.getItem(name) || '';
   }
 
+  /** Something is filled in and it is not a key for the other service. */
+  keyFits() {
+    const key = $('live-key').value.trim();
+    return key !== '' && key.startsWith('nvapi-') === (this.key().name === 'nvidia-key');
+  }
+
   /** The key from the panel, saved in this browser; null (and the field opens) without it or with one for the other service. */
   takeKey() {
     const key = $('live-key').value.trim();
     if (!key) { $('live-panel').querySelector('details').open = true; $('live-key').focus(); this.say('Chybí klíč.'); return null; }
-    if (key.startsWith('nvapi-') !== (this.key().name === 'nvidia-key')) { // neither saved nor sent
+    if (!this.keyFits()) { // neither saved nor sent
       $('live-panel').querySelector('details').open = true;
       this.say(`Tohle není ${this.key().label}. Vlož správný, nebo přepni mozek.`);
       return null;
