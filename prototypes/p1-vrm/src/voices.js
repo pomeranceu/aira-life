@@ -14,11 +14,12 @@ export const GEMINI_VOICES = [
 
 // Voices of the text models (services/tts, PRESETS), the ones the user kept (2026-12-26). AIRA's own voice speaks only
 // Czech, so it is offered (and first) only while she speaks Czech; the rest speak both languages.
-const BOTH = [['anna', 'Anna'], ['azelma', 'Azelma'], ['eve', 'Eve'], ['jane', 'Jane']];
+// Every label is "name · how she sounds" (the user's wish, 2026-12-28).
+const BOTH = [['anna', 'Anna · běžný hlas'], ['azelma', 'Azelma · běžný hlas'], ['eve', 'Eve · běžný hlas'], ['jane', 'Jane · běžný hlas']];
 // Made for the user with Qwen3-TTS VoiceDesign and picked from ten (2026-12-26); English only.
-const ANIME = [['anime-shy', 'Stydlivá'], ['anime-sweet', 'Sladká'], ['anime-calm', 'Klidná'], ['anime-princess', 'Princezna'], ['anime-dreamy', 'Snová'], ['anime-sister', 'Starší ségra']];
+const ANIME = [['anime-shy', 'Hina · stydlivá'], ['anime-sweet', 'Momo · sladká'], ['anime-calm', 'Shizuka · klidná'], ['anime-princess', 'Reina · hrdá'], ['anime-dreamy', 'Yume · zasněná'], ['anime-sister', 'Nao · dospělá']];
 export const LOCAL_VOICES = {
-  cs: [group('Česky', [['aira-female-reference', 'AIRA (původní česká)'], ...BOTH])],
+  cs: [group('Česky', [['aira-female-reference', 'Aira · původní česká'], ...BOTH])],
   en: [group('Anime (anglicky)', ANIME), group('Ostatní (anglicky)', BOTH)],
 };
 

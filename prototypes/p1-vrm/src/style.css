@@ -91,25 +91,28 @@ body.live #core-reply, body.live #core-history { display: none; }
 #live-panel details { margin-top: 12px; }
 
 /* AIRA Life on the desktop (desktop.js): bubble in the strip above her, pill at her feet, bar at her side. */
-html.overlay:has(#bar) #stage { top: 40px; height: calc(100% - 40px); }
+html.overlay:has(#bar) #stage { inset: calc(40px + var(--up, 0px)) auto auto var(--left, 0px); width: calc(100% - var(--left, 0px) - var(--right, 0px)); height: calc(100% - 40px - var(--up, 0px)); }
 #bubble, #pill, #write, html.overlay #core-approval { position: fixed; background: rgba(20, 18, 28, 0.94); border: 1px solid rgba(255, 255, 255, 0.12); }
-#bubble { top: 4px; left: 8px; right: 8px; width: fit-content; max-height: 88px; margin: 0 auto; padding: 10px 14px; overflow-y: auto; border-radius: 16px; font-size: 15px; overflow-wrap: anywhere; scrollbar-width: none; }
-#pill { bottom: 6px; left: 50%; max-width: calc(100% - 16px); padding: 4px 12px 4px 26px; border-radius: 999px; transform: translateX(-50%); font-size: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+#bubble { top: calc(4px + var(--up, 0px)); left: calc(8px + var(--left, 0px)); right: calc(8px + var(--right, 0px)); width: fit-content; max-height: 88px; margin: 0 auto; padding: 10px 14px; overflow-y: auto; border-radius: 16px; font-size: 15px; overflow-wrap: anywhere; scrollbar-width: none; }
+#pill { bottom: 6px; left: calc(50% + (var(--left, 0px) - var(--right, 0px)) / 2); max-width: calc(100% - 16px - var(--left, 0px) - var(--right, 0px)); padding: 4px 12px 4px 26px; border-radius: 999px; transform: translateX(-50%); font-size: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 #pill::before { content: ''; position: absolute; left: 11px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #8a8fa3; }
 #pill[data-state=waiting]::before { background: #f0c674; }
 #pill[data-state=on]::before { background: #7fe0a0; }
 #pill[data-state=thinking]::before { background: var(--accent); }
 html.near #pill, #pill[data-state=off] { opacity: 1; }
-#bar { position: fixed; right: 6px; top: 50%; display: grid; gap: 8px; padding: 6px; background: rgba(20, 18, 28, 0.94); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+#bar { position: fixed; right: calc(6px + var(--right, 0px)); top: calc(50% + var(--up, 0px) / 2); display: grid; gap: 8px; padding: 6px; background: rgba(20, 18, 28, 0.94); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 html.near #bar, #bar:focus-within { opacity: 1; pointer-events: auto; }
 #bar button { display: grid; width: 40px; height: 40px; padding: 0; place-items: center; }
 #bar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#write { bottom: 40px; left: 8px; right: 8px; display: flex; gap: 6px; padding: 8px; border-radius: 14px; }
+#write { bottom: 40px; left: calc(8px + var(--left, 0px)); right: calc(8px + var(--right, 0px)); display: flex; gap: 6px; padding: 8px; border-radius: 14px; }
 #write input { flex: 1; min-width: 0; padding: 8px 10px; background: #262a3d; color: var(--text); border: 1px solid #3a3f58; border-radius: 8px; font: inherit; }
-html.overlay #core-approval { bottom: 40px; left: 8px; right: 8px; z-index: 3; padding: 12px 14px; border-radius: 14px; }
+html.overlay #core-approval { bottom: 40px; left: calc(8px + var(--left, 0px)); right: calc(8px + var(--right, 0px)); z-index: 3; padding: 12px 14px; border-radius: 14px; }
 /* Settings (settings.js): tabs on the left, cards and switches on the right. */
 #prefs { position: fixed; inset: 8px; z-index: 2; display: none; grid-template: auto 1fr / 104px 1fr; overflow: hidden; background: linear-gradient(170deg, #221e31, #14121c 45%); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 18px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
 html.settings #prefs { display: grid; }
+html.beside #prefs { width: 444px; }
+html.beside[data-side=left] #prefs { right: auto; }
+html.beside[data-side=right] #prefs { left: auto; }
 #prefs header { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 14px 14px 12px 18px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 #prefs header > div { flex: 1; min-width: 0; }
 #prefs h2 { margin: 0; color: var(--text); font-size: 19px; font-weight: 650; letter-spacing: 0; text-transform: none; }

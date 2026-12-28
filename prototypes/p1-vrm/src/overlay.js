@@ -24,7 +24,7 @@ export function startOverlay({ renderer, controls, canvas }) {
     if (state.x >= 0) {
       const dpr = renderer.getPixelRatio();
       const y = Math.floor(canvas.height - 1 - (state.y - canvas.offsetTop) * dpr); // the bubble's strip is above the canvas
-      const x = Math.floor(state.x * dpr);
+      const x = Math.floor((state.x - canvas.offsetLeft) * dpr);
       if (x >= 0 && y >= 0 && x < canvas.width && y < canvas.height) {
         gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
         over = px[3] > ALPHA_HIT;

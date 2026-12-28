@@ -83,7 +83,10 @@ export function buildSettings(bridge) {
     const [name, note] = o.textContent.replace(/ \((.*)\)$/, ' · $1').split(/ · (?=[^·]*$)/);
     return [el('strong', { textContent: name }), ...(note ? [el('small', { textContent: note })] : [])];
   });
-  const voices = cards($('live-voice'), 'voices', (o) => [el('strong', { textContent: o.textContent })]);
+  const voices = cards($('live-voice'), 'voices', (o) => {
+    const [name, ...notes] = o.textContent.split(' · ');
+    return [el('strong', { textContent: name }), el('small', { textContent: notes.join(' · ') })];
+  });
   const zoom = el('div', { className: 'segments' }, ...document.querySelectorAll('#panel [data-frame]'));
   const quiet = toggle(false, (on) => bridge?.set('quiet', on));
   const top = toggle(true, (on) => bridge?.set('top', on));
@@ -150,14 +153,25 @@ export function buildSettings(bridge) {
   const saved = localStorage.getItem(TAB_KEY);
   show(TABS.some(([t]) => t === saved) ? saved : 'look');
 
+  // The app makes room beside her; in a plain browser the settings cover the window.
+  bridge?.onPanel((p) => {
+    root.classList.toggle('beside', Boolean(p));
+    root.dataset.side = p?.side ?? '';
+    root.style.setProperty('--left', `${p?.side === 'left' ? p.width : 0}px`);
+    root.style.setProperty('--right', `${p?.side === 'right' ? p.width : 0}px`);
+    root.style.setProperty('--up', `${p?.extra ?? 0}px`);
+    window.dispatchEvent(new Event('resize'));
+  });
+
   const api = {
     open(tab) {
       if (tab) show(tab);
       root.classList.add('settings');
       sessionStorage.setItem('settings-open', '1'); // choosing a character reloads the page
+      bridge?.set('panel', true);
       bridge?.state().then((s) => { quiet.checked = s.quiet; top.checked = s.top; });
     },
-    close() { root.classList.remove('settings'); sessionStorage.removeItem('settings-open'); },
+    close() { root.classList.remove('settings'); sessionStorage.removeItem('settings-open'); bridge?.set('panel', false); },
     shown: () => root.classList.contains('settings'),
     refresh() { for (const c of [faces, natures, voices, models]) c.mark(); noVoice.hidden = $('live-voice').options.length > 0; },
   };

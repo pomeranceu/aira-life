@@ -49,6 +49,39 @@ function clampToDisplay(b) {
   };
 }
 
+// Settings open beside her: the window grows to the side with room (and up, when she is small); she stays where she is.
+const PANEL_W = 460;
+const PANEL_H = 640;
+let panel = null; // { side, width, extra } while the settings are open
+
+/** Her own part of the window. */
+function character() {
+  const b = win.getBounds();
+  if (!panel) return b;
+  return { x: b.x + (panel.side === 'left' ? panel.width : 0), y: b.y + panel.extra, width: b.width - panel.width, height: b.height - panel.extra };
+}
+
+/** Puts her there, with the settings beside her when `open`. */
+function place(at, open = Boolean(panel)) {
+  const b = clampToDisplay(at);
+  if (!open) {
+    panel = null;
+    win.setBounds(b);
+    win.webContents.send('panel', null);
+    return;
+  }
+  const area = screen.getDisplayMatching(b).workArea;
+  const left = b.x - area.x;
+  const right = area.x + area.width - b.x - b.width;
+  const side = left >= PANEL_W || left >= right ? 'left' : 'right';
+  if (side === 'left') b.x = Math.max(b.x, area.x + PANEL_W); else b.x = Math.min(b.x, area.x + area.width - b.width - PANEL_W);
+  const extra = Math.max(0, Math.min(PANEL_H, area.height) - b.height);
+  b.y = Math.max(b.y, area.y + extra);
+  panel = { side, width: PANEL_W, extra };
+  win.setBounds({ x: side === 'left' ? b.x - PANEL_W : b.x, y: b.y - extra, width: b.width + PANEL_W, height: b.height + extra });
+  win.webContents.send('panel', panel);
+}
+
 function setIgnore(ignore) {
   if (state.ignoring === ignore) return;
   state.ignoring = ignore;
@@ -75,6 +108,7 @@ function createWindow() {
   win.setAlwaysOnTop(true, 'floating');
   win.setIgnoreMouseEvents(true, { forward: true });
   if (TEST) win.loadURL(VIEWER); else loadWhenServed();
+  win.webContents.on('did-start-loading', () => { if (panel) place(character(), false); }); // a new character reloads the page
   // Only her own page runs in this window; everything else belongs to the user's browser.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${new URL(VIEWER).origin}/`)) e.preventDefault(); });
@@ -110,7 +144,7 @@ function menu(inCall) {
     { label: 'Tichý režim (jen text)', type: 'checkbox', checked: win.webContents.isAudioMuted(), click: (i) => win.webContents.setAudioMuted(i.checked) },
     { type: 'separator' },
     { label: 'Vždy navrchu', type: 'checkbox', checked: win.isAlwaysOnTop(), click: (i) => win.setAlwaysOnTop(i.checked, 'floating') },
-    { label: 'Vrátit do rohu', click: () => { win.setBounds(home()); win.show(); } },
+    { label: 'Vrátit do rohu', click: () => { place(home()); win.show(); } },
     { label: win.isVisible() ? 'Schovat' : 'Ukázat', click: () => (win.isVisible() ? win.hide() : win.show()) },
     { label: 'Nastavení', click: () => { tell('settings'); win.focus(); } },
     { type: 'separator' },
@@ -124,7 +158,8 @@ ipcMain.handle('state', () => ({ quiet: win.webContents.isAudioMuted(), top: win
 ipcMain.on('set', (_e, what, on) => {
   if (what === 'quiet') win.webContents.setAudioMuted(on);
   if (what === 'top') win.setAlwaysOnTop(on, 'floating');
-  if (what === 'home') win.setBounds(home());
+  if (what === 'home') place(home());
+  if (what === 'panel' && on !== Boolean(panel)) place(character(), on);
   if (what === 'quit') app.quit();
 });
 ipcMain.on('show', () => win.showInactive());
@@ -164,16 +199,16 @@ ipcMain.on('drag-end', () => {
   clearInterval(state.drag.timer);
   state.drag = null;
   state.dragging = false;
-  win.setBounds(clampToDisplay(win.getBounds())); // dropped half off-screen -> pulled back
+  place(character()); // dropped half off-screen -> pulled back
   setIgnore(!state.hit);
 });
 
 // Resize around the bottom centre (the feet stay where they are).
 function resizeBy(factor) {
-  const b = win.getBounds();
+  const b = character();
   const height = Math.round(b.height * factor);
   const width = Math.round(height * ASPECT);
-  win.setBounds(clampToDisplay({ x: Math.round(b.x + (b.width - width) / 2), y: b.y + b.height - height, width, height }));
+  place({ x: Math.round(b.x + (b.width - width) / 2), y: b.y + b.height - height, width, height });
   state.resizes += 1;
 }
 ipcMain.on('resize-by', (_e, factor) => resizeBy(Math.min(1.5, Math.max(0.66, Number(factor) || 1))));
