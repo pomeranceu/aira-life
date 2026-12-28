@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File run.ps1 -Check     (self-check of the cue tracking, no services)
 #   powershell -ExecutionPolicy Bypass -File run.ps1 -Persona   (10-turn personality/Czech/speed check, live model)
 #   -SpeakingGate 3   (VAD threshold factor while AIRA speaks; 1.5 default with the window's echo cancellation)
-param([string]$Token = $env:AIRA_CORE_TOKEN, [int]$Port = 5280, [switch]$BuildOnly, [switch]$Check, [switch]$Persona, [double]$SpeakingGate = 1.5)
+param([string]$Token = $env:AIRA_CORE_TOKEN, [int]$Port = 5280, [switch]$BuildOnly, [switch]$Check, [switch]$Persona, [double]$SpeakingGate = 1.5, [string]$DataHome)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $aira = 'D:\AI\AIRA-Desktop-v0.8.3\target\classes'
@@ -41,4 +41,4 @@ if ($Check) {
 }
 if (-not $Token -or $Token.Length -lt 16) { throw 'Token (min. 16 znaků) chybí: -Token nebo AIRA_CORE_TOKEN' }
 $env:AIRA_CORE_TOKEN = $Token
-& java '-Dfile.encoding=UTF-8' "-Daira.p5.speakingGate=$SpeakingGate" "-Daira.p5.prompt=$here\prompts\aira-system.cs.txt" "-Daira.p5.apps=$here\tools\apps.ps1" @extra -cp "$out;$cp" cz.aira.next.p5.CoreGateway "--port=$Port"
+& java '-Dfile.encoding=UTF-8' "-Daira.p5.speakingGate=$SpeakingGate" "-Daira.p5.prompt=$here\prompts\aira-system.cs.txt" "-Daira.p5.apps=$here\tools\apps.ps1" @extra -cp "$out;$cp" cz.aira.next.p5.CoreGateway "--port=$Port" @(if ($DataHome) { "--home=$DataHome" })
