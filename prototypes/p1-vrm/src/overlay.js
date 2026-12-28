@@ -101,7 +101,7 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
   bridge?.onPad((pad) => {
     const root = document.documentElement;
     const top = document.getElementById('bar') ? 40 : 0; // the bubble's strip (style.css)
-    p1.pad = pad && { ...pad, full: [pad.width, pad.height - top - (top && 34)], top }; // 34 = the pill's strip under her feet
+    p1.pad = pad && { ...pad, full: [pad.width, pad.height - top - (top && 20)], top }; // 20 = the pill's strip under her feet
     root.classList.toggle('padded', Boolean(pad));
     root.classList.toggle('held', Boolean(pad?.air));
     for (const [name, side] of [['left', 'l'], ['right', 'r'], ['up', 't']]) root.style.setProperty(`--${name}`, `${pad?.[side] ?? 0}px`);

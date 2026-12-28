@@ -90,14 +90,14 @@ body.live #core-reply, body.live #core-history { display: none; }
 #live-chat input, .key input { flex: 1; min-width: 0; background: #262a3d; color: var(--text); border: 1px solid #3a3f58; border-radius: 6px; padding: 6px 8px; font: inherit; }
 #live-panel details { margin-top: 12px; }
 
-/* AIRA Life on the desktop (desktop.js): bubble in the strip above her (40px), pill in the one under her feet (34px, both also in overlay.js), bar at her side. */
-html.overlay:has(#bar) #stage { inset: calc(40px + var(--up, 0px)) auto auto var(--left, 0px); width: calc(100% - var(--left, 0px) - var(--right, 0px)); height: calc(100% - 40px - 34px - var(--up, 0px)); }
+/* AIRA Life on the desktop (desktop.js): bubble in the strip above her (40px), pill in the one under her feet (20px, both also in overlay.js), bar at her side. */
+html.overlay:has(#bar) #stage { inset: calc(40px + var(--up, 0px)) auto auto var(--left, 0px); width: calc(100% - var(--left, 0px) - var(--right, 0px)); height: calc(100% - 40px - 20px - var(--up, 0px)); }
 html.overlay.padded #stage { inset: 0 !important; width: 100% !important; height: 100% !important; }
 html.held.hanging #bubble { top: auto; bottom: calc(100% - var(--grip-y) + 24px); left: var(--grip-x); right: auto; margin: 0; transform: translateX(-50%); }
 html.held #bar, html.held #pill, html.held #write, html.hanging #prefs, html.held #prefs, html.padded #prefs { visibility: hidden; }
 #bubble, #pill, #write, html.overlay #core-approval { position: fixed; background: rgba(20, 18, 28, 0.94); border: 1px solid rgba(255, 255, 255, 0.12); }
 #bubble { top: calc(4px + var(--up, 0px)); left: calc(8px + var(--left, 0px)); right: calc(8px + var(--right, 0px)); width: fit-content; max-height: 88px; margin: 0 auto; padding: 10px 14px; overflow-y: auto; border-radius: 16px; font-size: 15px; overflow-wrap: anywhere; scrollbar-width: none; }
-#pill { bottom: 6px; left: calc(50% + (var(--left, 0px) - var(--right, 0px)) / 2); max-width: calc(100% - 16px - var(--left, 0px) - var(--right, 0px)); padding: 4px 12px 4px 26px; border-radius: 999px; transform: translateX(-50%); font-size: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+#pill { bottom: 1px; left: calc(50% + (var(--left, 0px) - var(--right, 0px)) / 2); max-width: calc(100% - 16px - var(--left, 0px) - var(--right, 0px)); padding: 4px 12px 4px 26px; border-radius: 999px; transform: translateX(-50%); font-size: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 #pill::before { content: ''; position: absolute; left: 11px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #8a8fa3; }
 #pill[data-state=waiting]::before { background: #f0c674; }
 #pill[data-state=on]::before { background: #7fe0a0; }
