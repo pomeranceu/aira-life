@@ -54,18 +54,22 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
     state.dragging = true;
     document.documentElement.classList.add('hanging');
     const { full } = p1.pad ?? { full: [canvas.clientWidth, canvas.clientHeight] };
-    const pad = p1.pad ?? { l: 0, t: 0 };
-    const { side, up, down } = held.grab(press.x, press.y, press.sx, press.sy);
-    const top = p1.pad?.top ?? canvas.offsetTop;
-    const x = press.x - pad.l; // in her own part of the window
-    const y = press.y - pad.t;
+    const bar = document.getElementById('bar') ? 40 : 0; // the bubble's strip (style.css)
+    const at = canvas.getBoundingClientRect(); // with the settings open she is not at the window's edge
+    const pad = p1.pad ?? { l: at.left, t: at.top - bar };
+    const grip = held.grab(press.sx, press.sy);
+    const { side, up, down } = grip;
+    const top = p1.pad?.top ?? bar;
+    const x = grip.x - pad.l; // in her own part of the window
+    const y = grip.y - pad.t;
     const room = (px) => Math.max(0, Math.ceil(px));
-    const space = { l: room(side - x), r: room(side - (full[0] - x)), t: Math.max(90, room(up - y)), b: room(down - (full[1] + top - y)) };
+    const space = { l: room(side - x), r: room(side - (full[0] - x)), t: Math.max(90, room(up - y)), b: room(down - (full[1] + top - y)),
+      x: press.x - grip.x, y: press.y - grip.y }; // the way her head has to go to be under the mouse
     // Her words stay above the spot she hangs by.
     document.documentElement.style.setProperty('--grip-x', `${x + space.l}px`);
     document.documentElement.style.setProperty('--grip-y', `${y + space.t}px`);
     bridge?.dragStart(space);
-    tell('grab', held.part);
+    tell('grab', 'head');
   };
   canvas.addEventListener('pointerdown', (e) => {
     state.downs = (state.downs ?? 0) + 1; // test evidence: presses that reached the character window
@@ -86,7 +90,7 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
       document.documentElement.classList.remove('hanging');
       held.release();
       bridge?.dragEnd();
-      tell('drop', held.part);
+      tell('drop');
     } else tell('touch', held.at(press.x, press.y).part);
     press = null;
   };
@@ -104,7 +108,7 @@ export function startOverlay({ renderer, controls, canvas, state: p1 }) {
     window.dispatchEvent(new Event('resize'));
   });
 
-  bridge?.onImpact?.((hard) => { held.impact(hard); tell('impact', held.part, hard); });
+  bridge?.onImpact?.((hard) => { held.impact(hard); tell('impact', null, hard); });
 
   window.addEventListener('contextmenu', (e) => { if (state.over && !e.target.closest('input, textarea')) { e.preventDefault(); bridge?.menu(); } });
 

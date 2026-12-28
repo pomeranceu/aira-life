@@ -3,6 +3,7 @@
 import { $ } from './panel.js';
 import { PERSONAS, eyesOpen } from './personas.js';
 import { noticing } from './senses.js';
+import { roams } from './walk.js';
 
 const TABS = [
   ['look', 'Postava', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0'],
@@ -97,6 +98,7 @@ export function buildSettings(bridge, core) {
   });
   const walk = toggle(localStorage.getItem('live-walk') !== 'off', (on) => { localStorage.setItem('live-walk', on ? 'on' : 'off'); core.live?.sendEyes(); });
   const notice = toggle(noticing(), (on) => localStorage.setItem('live-notice', on ? 'on' : 'off'));
+  const roam = toggle(roams(), (on) => localStorage.setItem('live-roam', on ? 'on' : 'off'));
   const quiet = toggle(false, (on) => bridge?.set('quiet', on));
   const top = toggle(true, (on) => bridge?.set('top', on));
   // Where she lives; one button for each screen, from the left.
@@ -109,7 +111,7 @@ export function buildSettings(bridge, core) {
       b.setAttribute('aria-pressed', String(d.home));
       return b;
     }));
-    screens.closest('.pref').hidden = all.length < 2;
+    for (const x of [screens, roam]) x.closest('.pref').hidden = all.length < 2;
   }
   const LEVELS = { 1: 'Sama nedělá nic, čeká na tebe.', 2: 'Občas promluví a všimne si, co děláš. Na nic ti nesahá.',
     3: 'Ozývá se pořád a zlobí: popadne ti kurzor nebo si stoupne před okna. Nic nezavře.' };
@@ -147,7 +149,8 @@ export function buildSettings(bridge, core) {
     brain: [section('Čím myslí', row('Druh', 'Změna znovu načte postavu.', $('live-brain'), true), ...(ownVoices ? [] : [el('div', { className: 'pref-label' }, $('live-option-label')), models])),
       section('Klíče', ...keys, el('small', { textContent: 'Uloží se jen v tomhle počítači. Místní model klíč nepotřebuje.' }))],
     talk: [section('Poslední rozhovor', $('live-log'), $('live-chat')), section('Historie', row('Smazat rozhovor', 'Zapomene, o čem jste mluvili.', $('live-forget-log')))],
-    window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Obrazovka', 'Tady bydlí. Kvůli věci jinde si tam dojde a vrátí se.', screens, true), row('Pozice', 'Stojí vždycky dole, zvednutá spadne.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
+    window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Obrazovka', 'Tady bydlí.', screens, true),
+      row('Přechází mezi monitory', 'Dojde si i pro věc na jiném monitoru a pak se vrátí. Vypnuté: zůstane na svém, přenést ji můžeš jen ty.', roam), row('Pozice', 'Stojí vždycky dole, zvednutá spadne.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
       section('Aplikace', row('Schovat', 'Vrátí ji ikona u hodin.', button('Schovat', () => bridge?.hide())), row('Ukončit', 'Vypne postavu i jádro.', button('Ukončit', () => bridge?.set('quit', true), 'plain danger')))],
   };
 

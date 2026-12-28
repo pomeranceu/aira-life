@@ -6,6 +6,7 @@ import { Senses } from './senses.js';
 import { Walker } from './walk.js';
 
 const BUBBLE_STAYS = 5000; // ms after her last word
+const UNSAID = ['avatar_action', 'look_at_screen', 'remember', 'web_search', 'web_read']; // no bubble for these
 const BAR_STAYS = 1500;
 const ICONS = {
   call: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2z',
@@ -62,6 +63,17 @@ export function startDesktop(core) {
   };
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { form.hidden = true; settings.close(); } });
 
+  // What she says is only heard. The bubble tells what she does on the computer; in the quiet mode also her words.
+  let doing = '';
+  let quiet = false;
+  const report = core.onActivity;
+  core.onActivity = (m) => {
+    report?.(m);
+    if (UNSAID.includes(m.tool)) return;
+    doing = $('core-activity').textContent;
+    until = performance.now() + BUBBLE_STAYS;
+  };
+  setInterval(() => bridge?.state().then((s) => { quiet = s.quiet; }), 1000);
   let said = '';
   let until = 0;
   let near = 0;
@@ -69,10 +81,11 @@ export function startDesktop(core) {
   let asking = false;
   setInterval(() => {
     const now = performance.now();
-    const text = core.text.replace(/\[\[.*?\]\]/g, '').trim();
-    if (text !== said || core.speakingSince) until = now + BUBBLE_STAYS;
+    const text = quiet && core.text.replace(/\[\[.*?\]\]/g, '').trim() || doing;
+    if (text !== said || quiet && core.speakingSince) until = now + BUBBLE_STAYS;
     if (text !== said) { said = text; bubble.textContent = text; bubble.scrollTop = bubble.scrollHeight; }
     bubble.hidden = !text || now > until;
+    if (now > until) doing = '';
     if (window.__p1?.overlay?.over) near = now + BAR_STAYS;
     root.classList.toggle('near', now < near);
     if (settings.shown()) settings.refresh();

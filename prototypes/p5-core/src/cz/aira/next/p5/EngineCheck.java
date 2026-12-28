@@ -694,6 +694,11 @@ public final class EngineCheck {
         StageDirections d = new StageDirections();
         check((d.feed("Ahoj! (usm") + d.feed("ívá se) Jak *má") + d.feed("vá* je? **Fakt** (2019) a (konec") + d.finish())
                 .equals("Ahoj!  Jak  je? Fakt (2019) a (konec"), "popisy pohybů se neříkají");
+        StageDirections script = new StageDirections();
+        check((script.feed("Ai") + script.feed("ra: \"You are forgiven, ") + script.feed("my knight!\"\nAira: \"Thank me.\"") + script.finish())
+                .equals(" You are forgiven, my knight!\n Thank me."), "jméno a uvozovky scénáře se neříkají");
+        StageDirections plainText = new StageDirections();
+        check((plainText.feed("Air is cold. I play \"Air\".\nAira") + plainText.finish()).equals("Air is cold. I play \"Air\".\nAira"), "obyčejné uvozovky a slova zůstanou");
 
         // 6) store
         long conv = store.conversations(5).get(0).get("id") instanceof Long l ? l : -1;

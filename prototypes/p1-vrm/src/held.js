@@ -1,4 +1,4 @@
-// Picked up with the mouse: she hangs by the very spot that was grabbed, swings as a pendulum when the mouse moves,
+// Picked up with the mouse: wherever she was grabbed, she hangs by the middle of her head, swings as a pendulum when the mouse moves,
 // flails and kicks. Let go, she turns upright while she falls (the fall itself is the window's, p4-overlay/main.js).
 import * as THREE from 'three';
 
@@ -6,7 +6,6 @@ const G = 9.81;
 const GYRATION = 0.35; // m, how much a body resists turning
 const DAMPING = 1.6; // 1/s
 const MASS_ABOVE_HIPS = 0.1; // m, centre of mass
-const HANGS_BY_CLOTHES = -0.3; // m, the same when she is held by the body: the legs hang, she does not turn over
 const TILT = 60; // degrees from upright, further she does not turn
 const TAP = 0.75; // s, one press of a button
 const KNEES = 66; // degrees, at the lowest
@@ -54,10 +53,11 @@ export class Held {
     return { point, ...best };
   }
 
-  /** Room (CSS px) she needs around the window to swing: { l, t, r, b }. */
-  grab(clientX, clientY, screenX, screenY) {
-    const { point, part, node } = this.at(clientX, clientY);
-    this.part = part;
+  /** Where she hangs from now on (x, y on the page, CSS px) and the room she needs around that spot to swing (side, up, down). */
+  grab(screenX, screenY) {
+    const node = this.raw('head');
+    const point = node.getWorldPosition(new THREE.Vector3());
+    point.y += 0.1; // the head bone sits at the neck
     this.grip = { node, local: node.worldToLocal(point.clone()), at: point };
     this.mouse = { x: screenX, y: screenY, vx: 0, vy: 0, ax: 0, ay: 0 };
     this.wanted = { x: screenX, y: screenY };
@@ -67,8 +67,10 @@ export class Held {
     this.perMetre = this.metre(point.z);
     const top = this.raw('head').getWorldPosition(new THREE.Vector3()).y + 0.4;
     const far = Math.max(top - point.y, point.y) + 0.2;
-    const above = part.endsWith('Leg') ? far : Math.min(far, top - point.y + 0.4);
-    return { side: far * this.perMetre, up: above * this.perMetre, down: (far + 0.1) * this.perMetre };
+    const above = Math.min(far, top - point.y + 0.4);
+    const r = this.canvas.getBoundingClientRect();
+    const p = point.clone().project(this.camera);
+    return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height, side: far * this.perMetre, up: above * this.perMetre, down: (far + 0.1) * this.perMetre };
   }
 
   move(screenX, screenY) { if (this.wanted) this.wanted = { x: screenX, y: screenY }; }
@@ -264,7 +266,7 @@ export class Held {
       const { node, local, at } = this.grip;
       node.updateWorldMatrix(true, false);
       const now = node.localToWorld(local.clone());
-      const mass = this.raw('hips').getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(-Math.sin(this.angle), Math.cos(this.angle), 0).multiplyScalar(this.part === 'body' ? HANGS_BY_CLOTHES : MASS_ABOVE_HIPS)).sub(now);
+      const mass = this.raw('hips').getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(-Math.sin(this.angle), Math.cos(this.angle), 0).multiplyScalar(MASS_ABOVE_HIPS)).sub(now);
       const reach = Math.hypot(mass.x, mass.y);
       const pull = Math.hypot(m.ax, G + m.ay);
       const lean = Math.atan2(mass.x, -mass.y) - Math.atan2(-m.ax, G + m.ay);
@@ -310,20 +312,12 @@ export class Held {
     const goal = { spine: [3 + e * 7 * Math.sin(t * 6), e * 8 * Math.sin(t * 4.3), lag * 0.3], chest: [2, e * 6 * Math.sin(t * 4.3 + 0.6), lag * 0.2],
       head: [e * 7 * Math.sin(t * 5.1), e * 16 * Math.sin(t * 6.7), lag * 0.4] };
     for (const [side, s, shift] of [['left', 1, 0], ['right', -1, 1.9]]) {
-      if (this.part === `${side}Arm`) {
-        Object.assign(goal, { [`${side}UpperArm`]: [0, 0, s * 80], [`${side}LowerArm`]: [0, 0, 0], [`${side}Hand`]: [0, 0, 0] });
-      } else {
-        goal[`${side}UpperArm`] = [e * 30 * Math.cos(t * 10 + shift), -s * (12 + e * 28 * Math.cos(t * 8.3 + shift)), s * (-52 + e * (48 + 34 * Math.sin(t * 11 + shift))) + lag];
-        goal[`${side}LowerArm`] = [0, -s * (18 + e * 32 * (1 + Math.sin(t * 13 + shift))), 0];
-        goal[`${side}Hand`] = [0, 0, s * e * 25 * Math.sin(t * 13 + shift)];
-      }
-      if (this.part === `${side}Leg`) {
-        Object.assign(goal, { [`${side}UpperLeg`]: [0, 0, 0], [`${side}LowerLeg`]: [3, 0, 0] });
-      } else {
-        const kick = Math.sin(t * 9.5 + (s > 0 ? 0 : Math.PI));
-        goal[`${side}UpperLeg`] = [-10 - e * (14 + 26 * kick), 0, s * (3 + e * 5) + lag * 0.7];
-        goal[`${side}LowerLeg`] = [16 + e * 30 * (1 - Math.sin(t * 9.5 + (s > 0 ? 0.9 : Math.PI + 0.9))), 0, 0];
-      }
+      goal[`${side}UpperArm`] = [e * 30 * Math.cos(t * 10 + shift), -s * (12 + e * 28 * Math.cos(t * 8.3 + shift)), s * (-52 + e * (48 + 34 * Math.sin(t * 11 + shift))) + lag];
+      goal[`${side}LowerArm`] = [0, -s * (18 + e * 32 * (1 + Math.sin(t * 13 + shift))), 0];
+      goal[`${side}Hand`] = [0, 0, s * e * 25 * Math.sin(t * 13 + shift)];
+      const kick = Math.sin(t * 9.5 + (s > 0 ? 0 : Math.PI));
+      goal[`${side}UpperLeg`] = [-10 - e * (14 + 26 * kick), 0, s * (3 + e * 5) + lag * 0.7];
+      goal[`${side}LowerLeg`] = [16 + e * 30 * (1 - Math.sin(t * 9.5 + (s > 0 ? 0.9 : Math.PI + 0.9))), 0, 0];
       goal[`${side}Foot`] = [28, 0, 0]; // toes hang down
     }
     const w = this.weight;

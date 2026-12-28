@@ -59,6 +59,7 @@ function clampToDisplay(b) {
 const PANEL_W = 760;
 const PANEL_H = 780;
 let panel = null; // { side, width, extra } while the settings are open
+let reopen = false; // the settings are put away while she is held and come back when she stands again
 
 // See-through room around her: { l, t, r, b } in px, so that nothing of her is cut off at the edge of the window. At the sides
 // always, all around while she swings from the mouse or jumps (`air`). Not together with the settings.
@@ -173,7 +174,12 @@ async function leap(x) {
 async function land(gravity) {
   await fall(gravity);
   if (state.dragging || win.isDestroyed()) return; // caught in the air
-  around(character());
+  around(character(), pad && { l: pad.l, t: pad.t, r: pad.r, b: pad.b }); // she still straightens up: the room stays for a moment
+  const wide = pad;
+  setTimeout(() => {
+    if (win.isDestroyed() || state.dragging || pad !== wide) return;
+    if (reopen) { reopen = false; place(character(), true); } else around(character());
+  }, 900);
 }
 
 // Above everything. The lower levels ("floating") are kept just under the taskbar, and with a taskbar that hides itself
@@ -392,11 +398,20 @@ ipcMain.on('drag-start', (_e, room) => {
   state.dragging = true;
   setIgnore(false);
   const side = (k) => Math.min(2000, Math.max(0, Math.round(Number(room?.[k]) || 0)));
-  if (!panel) around(b, { l: side('l'), t: side('t'), r: side('r'), b: side('b'), air: true });
-  const at = panel ? win.getBounds() : b;
+  if (panel) { reopen = true; panel = null; win.webContents.send('panel', null); }
+  around(b, { l: side('l'), t: side('t'), r: side('r'), b: side('b'), air: true });
+  const at = b;
+  // Her head goes under the mouse: sideways at once, down only as far as there is room above the ground and as she is lifted
+  // (grabbed by the feet she would drop below the screen).
+  const way = (k) => Math.max(-2000, Math.min(2000, Number(room?.[k]) || 0));
+  const free = Math.max(0, ground(b) - b.y);
+  let [sx, sy, high] = [0, 0, 0];
   const follow = () => {
     const p = screen.getCursorScreenPoint();
-    win.setBounds(outer({ ...at, x: p.x - state.drag.dx, y: p.y - state.drag.dy }));
+    high = Math.max(high, c.y - p.y);
+    sx += (way('x') - sx) * 0.06;
+    sy += (Math.min(way('y'), free + 0.65 * high) - sy) * 0.06;
+    win.setBounds(outer({ ...at, x: Math.round(p.x - state.drag.dx + sx), y: Math.round(p.y - state.drag.dy + sy) }));
   };
   state.drag = { dx: c.x - at.x, dy: c.y - at.y, timer: setInterval(follow, 8) };
   follow();
@@ -409,7 +424,7 @@ function drop() {
   state.dragging = false;
   homeAt = placeOf(screen.getDisplayMatching(character())); // where the user puts her down, she lives
   setIgnore(!state.hit);
-  if (panel || TEST) { place(character()); save(); return; } // half off-screen -> pulled back
+  if (TEST) { place(character(), reopen); reopen = false; save(); return; } // half off-screen -> pulled back
   land().then(() => { if (!state.dragging) save(); });
 }
 

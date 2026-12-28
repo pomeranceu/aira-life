@@ -6,6 +6,8 @@ const STANDS = ['idle', 'relaxed', 'listening', 'speaking', 'thinking'];
 const SIDE = 78; // degrees; a full 90 would hide her face
 const THING = 52; // degrees towards a thing she presses or shows
 const FOOT_SPEED = 1.5; // m/s of "Walking.fbx" at 1 m hip height (measured on the standing foot, 2026-12-28)
+/** She may go to another screen on her own (settings). */
+export const roams = () => localStorage.getItem('live-roam') !== 'off';
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 export class Walker {
@@ -35,6 +37,7 @@ export class Walker {
     const look = next?.look ?? p.life.lookMode;
     let s = await this.bridge.spot(px, py);
     const start = next?.start ?? { ...s.here, area: s.from };
+    if (!s.same && !roams()) { next?.down(); this.walking = Boolean(next); arrived(false); return; }
     if (!s.same) {
       if (next) { held.point(next.side, null); await this.bridge.land(); }
       if (!await this.cross(s.from, s.area, s.here)) { this.walking = false; arrived(false); return; }
@@ -177,7 +180,13 @@ export class Walker {
   /** In front of what the user does, and back after a while. */
   async getInWay() {
     const s = await this.bridge.stage();
+    if (!s.cursorHere && !roams()) { if (this.free()) await this.stroll(s); return; }
     if (!s.cursorHere || !this.free()) { this.bridge.set('block', true); return; } // another screen: the app puts her there
+    await this.stroll(s);
+  }
+
+  /** To the middle of her own screen and back after a while. */
+  async stroll(s) {
     if (!await this.to((s.left + s.right) / 2, 1.1)) return;
     await wait(8000);
     if (this.free()) await this.to(s.x);
