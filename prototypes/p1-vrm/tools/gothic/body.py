@@ -134,7 +134,7 @@ def fit(shirt, under, skin):
         M = o.matrix_world
         return BVHTree.FromPolygons([M @ v.co for v in o.data.vertices], [p.vertices[:] for p in o.data.polygons])
 
-    below, bare = tree(under), tree(skin)
+    bare = tree(skin)
     M, inv = shirt.matrix_world, shirt.matrix_world.inverted()
     P = [M @ v.co for v in shirt.data.vertices]
     cloth = {i for p in shirt.data.polygons if "Tilko" in shirt.data.materials[p.material_index].name for i in p.vertices}
@@ -144,9 +144,22 @@ def fit(shirt, under, skin):
         hem.insert(P[i], i)
     hem.balance()
     inside = lambda p: min(1, hem.find(p)[2] / .02)  # 0 at a hem, 1 well under the shirt
+    chest = (arm.matrix_world @ arm.data.bones["J_Bip_C_Chest"].head_local).z
+    # 1 at the arm holes: there the shirt lies right on the skin, without the layer below, or its edge gapes
+    hole = lambda p: float(np.interp(abs(p.x), [.055, .07], [0, 1]) * np.interp(p.z - chest, [.02, .05], [0, 1]))
+    # the layer below goes down to the skin first, a little wider than the holes, and with it the straps
+    U, back = under.matrix_world, under.matrix_world.inverted()
+    for v in under.data.vertices:
+        p = U @ v.co
+        w = max(np.interp(abs(p.x), [.035, .052], [0, 1]) * np.interp(p.z - chest, [0, .025], [0, 1]), np.interp(p.z - chest, [.08, .11], [0, 1]))
+        at, n, _, far = bare.find_nearest(p, .05)
+        if at is not None and w:
+            v.co = back @ (p + n * float(w) * min(0, .0005 - (p - at).dot(n)))
+    below = tree(under)
     move = np.zeros((len(P), 3))
     for i in cloth:
-        for surface, above in ((below, .0035 - .006 * inside(P[i])), (bare, .004)):
+        layers = [(below, .0035 - .006 * inside(P[i])), (bare, .004)]
+        for surface, above in [(bare, .002)] + layers if hole(P[i]) > .5 or P[i].z > chest + .1 else layers:
             at, n, _, far = surface.find_nearest(P[i], .05)
             if at is None:
                 continue
@@ -154,8 +167,6 @@ def fit(shirt, under, skin):
             if far - abs(out) < .003:  # over the layer, not beside its edge
                 move[i] = n * min(0, above - out)
                 break
-    chest = (arm.matrix_world @ arm.data.bones["J_Bip_C_Chest"].head_local).z
-    move *= np.interp([p.z - chest for p in P], [.09, .14], [1, 0])[:, None]  # the straps stay
     _, same = np.unique(np.round(np.array(P), 5), axis=0, return_inverse=True)
     same = same.ravel()
     e = np.array([x.vertices[:] for x in shirt.data.edges if x.vertices[0] in cloth and x.vertices[1] in cloth])
@@ -185,11 +196,13 @@ def fit(shirt, under, skin):
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
             bm.normal_update()
         turn = o.matrix_world.to_3x3()
-        hidden = {v for v in bm.verts if (o.matrix_world @ v.co).z < chest + .11 and over.ray_cast(o.matrix_world @ v.co - turn @ v.normal * .006, turn @ v.normal, .02)[0]}
+        hidden = {v for v in bm.verts if (o is skin or (o.matrix_world @ v.co).z < chest + .11) and over.ray_cast(o.matrix_world @ v.co - turn @ v.normal * .006, turn @ v.normal, .02)[0]}
         for v in hidden:
-            v.co -= v.normal * deep * inside(o.matrix_world @ v.co)
+            v.co -= v.normal * deep * (1 if o is skin else inside(o.matrix_world @ v.co))
         for _ in range(4):  # a rim stays under the hems
             hidden = {v for v in hidden if all(x.other_vert(v) in hidden for x in v.link_edges) and not v.is_boundary}
+        if o is under:
+            hidden |= {v for v in bm.verts if hole(o.matrix_world @ v.co) > .5}
         bmesh.ops.delete(bm, geom=list(hidden), context="VERTS")
         bm.to_mesh(o.data)
         bm.free()
