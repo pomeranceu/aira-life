@@ -1,4 +1,4 @@
-"""Step 1 of 2: blender -b --factory-startup -P body.py -- goticka-model.glb (or princezna-model.glb) reference.vrm out.glb
+"""Step 1 of 2: blender -b --factory-startup -P body.py -- goticka-model.glb (or princezna-, yandere-model.glb) reference.vrm out.glb
 Arms from the A pose to the reference's T pose, about a third of the triangles, feet on the ground, end bones for the springs."""
 import json
 import struct
@@ -15,6 +15,9 @@ KEEP = {"Skirt_Tiers": .25, "Under_Tiers": .25, "Bodice": .2, "Boot_L": .2, "Boo
         "Diadem": .3, "Kvetiny": .25, "Ramena": .3, "Copy": .4, "Noha_L": .4, "Noha_R": .4}
 if "princezna" in SRC:
     KEEP.update(Skirt_Tiers=.16, Hair_Long=.35)
+if "yandere" in SRC:
+    KEEP = {"Boot_L": .13, "Boot_R": .13, "Culik_L": .2, "Culik_R": .2, "Hair_Cap": .14, "Ramena": .3, "Retezy": .35, "Spodni_Top": .2,
+            "Tilko": .4, "Masle_L": .25, "Masle_R": .25, "Puncocha_L": .4, "Puncocha_R": .3, "Obvaz": .4}
 
 b = open(REF, "rb").read()
 doc = json.loads(b[20:20 + struct.unpack("<I", b[12:16])[0]])
@@ -115,7 +118,10 @@ DARK = {"SKIN": (.80, .56, .60), "HAIR": (.42, .38, .54), "_FACE": None, "_EYE":
         "PR_Kuze_Ramena": (.80, .56, .60), "PR_Latka": (.26, .27, .46), "PR_Saten": (.26, .27, .46), "PR_Prechod": (.36, .37, .56), "PR_": (.66, .62, .76)}  # None: eyes, mouth, brows and lashes stay as they are
 if "princezna" in SRC:
     DARK["HAIR"] = (.82, .69, .58)  # blond: brown shadows look like another hair colour
-REACH = {"Hair": .035, "Face": .04, "Hair_Long": .035}
+if "yandere" in SRC:
+    DARK["HAIR"] = (.74, .42, .54)
+    DARK = {"YA_Tilko": (.62, .58, .70), "YA_Obvaz": (.70, .58, .62), "YA_Jizva": None, "YA_Naplast": None, **DARK}
+REACH = {"Culik_L": .035, "Culik_R": .035, "Hair_Cap": .035, "Hair": .035, "Face": .04, "Hair_Long": .035}
 RAYS = 18
 verts, faces = [], []
 for o in meshes:

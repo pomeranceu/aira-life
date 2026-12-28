@@ -23,7 +23,7 @@ function nameOf(file) {
     const { VRMC_vrm: v1, VRM: v0 } = doc.extensions ?? {};
     if (!v1 && !v0) throw new Error('Tohle není postava ve formátu VRM.');
     if ([...(doc.images ?? []), ...(doc.buffers ?? [])].some((x) => x.uri && !x.uri.startsWith('data:'))) throw new Error('Postava si tahá části odjinud, takovou přidat nejde.');
-    return String(v1?.meta?.name || v0?.meta?.title || path.parse(file).name).replace(/[\r\n·]+/g, ' ').trim().slice(0, 40) || 'Postava';
+    return String(v1?.meta?.name || v0?.meta?.title || path.parse(file).name).replace(/[\r\n]+/g, ' ').trim().slice(0, 40) || 'Postava';
   } finally { fs.closeSync(fd); }
 }
 
