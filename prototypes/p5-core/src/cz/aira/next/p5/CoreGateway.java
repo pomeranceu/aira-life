@@ -442,8 +442,9 @@ public final class CoreGateway extends WebSocketServer {
         sendJson(Map.of("type", "voice.ready", "voice", voice));
         if (!sample || !engine.idle() || speech.isSpeaking()) return;
         speakLanguage(lang);
-        speech.speak("voice-sample", english() ? "Hi, this is how I sound now. Do you like it?" : "Ahoj, takhle teď zním, líbí se ti to?");
-        speech.endTurn("voice-sample");
+        String id = "voice-sample-" + System.nanoTime(); // an id that was stopped once stays silent
+        speech.speak(id, english() ? "Hi, this is how I sound now. Do you like it?" : "Ahoj, takhle teď zním, líbí se ti to?");
+        speech.endTurn(id);
     }
 
     private void listVoices() {
