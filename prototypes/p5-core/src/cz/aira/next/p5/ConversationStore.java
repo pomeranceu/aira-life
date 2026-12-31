@@ -181,6 +181,41 @@ public final class ConversationStore implements AutoCloseable {
         return out;
     }
 
+    private static final java.util.Set<String> COMMON = java.util.Set.of("what", "when", "where", "which", "about", "told", "tell", "said", "talk", "talked", "remember", "recall", "still", "last", "time", "that", "this",
+            "with", "from", "have", "your", "were", "been", "they", "them", "then", "there", "other", "would", "could", "know", "aira", "pamatujes", "nepamatujes", "vzpominas", "nevzpominas", "vzpomenes", "minule", "rikal", "rikala", "rekl",
+            "rekla", "povidal", "povidala", "jsem", "jsme", "mluvili", "bavili", "resili", "povidali", "kdyz", "jeste", "ktery", "ktera", "ktere", "neco", "jak", "jako", "proc", "tady", "bylo", "byla", "byli", "prosim", "treba", "tebe", "tobe");
+
+    /** Lines of earlier talks about what {@code question} asks, oldest first; words match by their beginning (Czech endings). Nothing the user had forgotten. */
+    public synchronized List<Map<String, Object>> recall(String question, java.util.Set<String> known, int limit) throws SQLException {
+        StringBuilder match = new StringBuilder();
+        for (String word : Utterances.normalize(question).split(" ")) if (word.length() > 3 && !COMMON.contains(word))
+            match.append(match.isEmpty() ? "" : " OR ").append('"').append(word, 0, Math.max(4, word.length() - 3)).append("\"*");
+        List<Map<String, Object>> out = new ArrayList<>();
+        try (PreparedStatement p = db.prepareStatement("SELECT m.id, m.ts, m.role, m.text FROM message m "
+                + (match.isEmpty() ? "WHERE m.role='user'" : "JOIN message_fts f ON m.id=f.rowid WHERE message_fts MATCH ? AND m.role IN ('user','assistant')")
+                + " AND m.id > (SELECT user_version FROM pragma_user_version) ORDER BY " + (match.isEmpty() ? "" : "bm25(message_fts), ") + "m.id DESC LIMIT 60")) {
+            if (!match.isEmpty()) p.setString(1, match.toString());
+            try (ResultSet r = p.executeQuery()) {
+                while (r.next() && out.size() < limit) {
+                    String text = r.getString("text").strip();
+                    if (text.isEmpty() || known.contains(text) || text.startsWith("(") || Utterances.asksToRecall(text)) continue;
+                    out.add(Map.of("id", r.getLong("id"), "ts", r.getString("ts"), "role", r.getString("role"), "text", text));
+                }
+            }
+        }
+        out.sort(java.util.Comparator.comparingLong(row -> (Long) row.get("id")));
+        return out;
+    }
+
+    /** She recalls nothing said before now; the stored talks stay for reading back. */
+    public synchronized void forget() throws SQLException {
+        try (Statement s = db.createStatement()) {
+            long last;
+            try (ResultSet r = s.executeQuery("SELECT COALESCE(MAX(id), 0) FROM message")) { r.next(); last = r.getLong(1); }
+            s.execute("PRAGMA user_version = " + last);
+        }
+    }
+
     public synchronized List<Map<String, Object>> messages(long conversationId) throws SQLException {
         List<Map<String, Object>> out = new ArrayList<>();
         try (PreparedStatement p = db.prepareStatement("SELECT * FROM message WHERE conversation_id=? ORDER BY id")) {

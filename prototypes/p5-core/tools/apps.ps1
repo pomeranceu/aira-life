@@ -8,36 +8,64 @@ $A = [Windows.Automation.AutomationElement]
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $in = [Console]::In.ReadLine() | ConvertFrom-Json
 
-function Reply($ok, $text, $el) {
+function Reply($ok, $text, $el, $tile) {
     $r = @{ ok = $ok; text = "$text" }
+    if ($tile) { $r.tile = $true }
     if ($el) { try { $b = $el.Current.BoundingRectangle; if (-not $b.IsEmpty -and -not $el.Current.IsOffscreen) { $r.at = @{ x = [int]$b.X; y = [int]$b.Y; w = [int]$b.Width; h = [int]$b.Height } } } catch { } } # her hand goes there
     [Console]::Out.WriteLine(($r | ConvertTo-Json -Compress)); [Console]::Out.Flush()
 }
 function Answer($ok, $text, $el) { Reply $ok $text $el; exit 0 }
-function Plain($s) { (("$s".Normalize('FormD') -replace '\p{M}', '').ToLowerInvariant() -replace '[^\p{L}\p{N}]+', ' ').Trim() }
+function Plain($s) { (("$s".Normalize('FormKD') -replace '\p{M}', '').ToLowerInvariant() -replace '[^\p{L}\p{N}]+', ' ').Trim() }
 function Has($text, $words) { $t = " $(Plain $text)"; foreach ($w in (Plain $words) -split ' ') { if (-not $t.Contains(" $w")) { return $false } }; $true }
 
 # ---- windows and their controls
 # Never touched: command lines, system tools, password managers, and windows where a click approves an AI's own actions.
 $never = '^(powershell|pwsh|cmd|WindowsTerminal|conhost|OpenConsole|regedit|mmc|Taskmgr|SystemSettings|claude|KeePass\w*|1Password|Bitwarden)$'
 
-function Find-Window($name) {
+function Allowed($p) { $p.ProcessName -notmatch $never -and $p.MainWindowTitle -notmatch '^AIRA' }
+
+# $words: $name is what the user said; the window it names, else (with $front) the one in front that is not an overlay.
+function Find-Window($name, $words, $front, $before) {
     $all = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle })
+    if ($words) {
+        foreach ($text in @($name, $before)) { # what was said now, else the sentences before it ("click on the second one")
+        $said = @((Plain $text) -split ' ' | Where-Object { $_.Length -gt 3 -and $_ -notin 'google', 'chrome', 'click', 'open', 'video', 'videos', 'play', 'window', 'just', 'that', 'this', 'with', 'there', 'screen' })
+        $order = @{}; $i = 0
+        foreach ($w in $A::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { # from the front to the back
+            $x = $null; $i++
+            try {
+                if ($w.TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$x) -and -not $x.Current.IsTopmost -and $x.Current.WindowVisualState -ne 'Minimized' -and $w.Current.BoundingRectangle.Width -gt 250) { $order[$w.Current.NativeWindowHandle] = $i }
+            } catch { }
+        }
+        $open = @($all | Where-Object { (Allowed $_) -and $order.ContainsKey([int]$_.MainWindowHandle) } | Sort-Object { $order[[int]$_.MainWindowHandle] })
+        $hit = $open | Where-Object { $have = (Plain "$($_.ProcessName) $($_.Description) $($_.MainWindowTitle)") -split ' '; @($said | Where-Object { $_ -in $have }).Count } | Select-Object -First 1
+        if ($hit) { return $hit }
+        }
+        if (-not $hit -and $front) { $hit = $open | Select-Object -First 1 }
+        if ($hit) { return $hit }
+        Answer $false 'Takové okno není otevřené.'
+    }
     $found = @($all | Where-Object { Has "$($_.ProcessName) $($_.Description)" $name })
     if (-not $found) { $found = @($all | Where-Object { Has $_.MainWindowTitle $name }) }
     $p = $found | Select-Object -First 1
     if (-not $p) { Answer $false "Aplikace '$name' nemá otevřené okno. Nejdřív ji otevři." }
-    if ($p.ProcessName -match $never -or $p.MainWindowTitle -match '^AIRA') { Answer $false "Okno '$($p.MainWindowTitle)' ovládat nesmíš." }
+    if ($p.ProcessName -match $never -or -not (Allowed $p)) { Answer $false "Okno '$($p.MainWindowTitle)' ovládat nesmíš." }
     $p
 }
 function Controls($p) {
     $q = New-Object Windows.Automation.CacheRequest
-    foreach ($x in $A::NameProperty, $A::AutomationIdProperty, $A::ControlTypeProperty, $A::IsPasswordProperty, $A::IsEnabledProperty) { $q.Add($x) }
+    foreach ($x in $A::NameProperty, $A::AutomationIdProperty, $A::ControlTypeProperty, $A::IsPasswordProperty, $A::IsEnabledProperty, $A::BoundingRectangleProperty, $A::IsOffscreenProperty) { $q.Add($x) }
     $on = $q.Activate()
     try { $list = $A::FromHandle($p.MainWindowHandle).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) } finally { $on.Dispose() }
+    $page = $null # the web page in the window; what lies in it is what the user sees and talks about
     foreach ($e in $list) {
         $type = try { $e.Cached.ControlType.ProgrammaticName -replace '^ControlType\.', '' } catch { '' }
-        if ($type) { [pscustomobject]@{ el = $e; type = $type; name = "$($e.Cached.Name)".Trim(); id = $e.Cached.AutomationId; secret = $e.Cached.IsPassword; on = $e.Cached.IsEnabled } }
+        $r = $e.Cached.BoundingRectangle
+        $seen = -not $e.Cached.IsOffscreen -and -not $r.IsEmpty
+        if ($type -eq 'Document' -and -not $page -and $seen -and $r.Height -gt 200) { $page = $r }
+        $web = $page -and $seen -and [Math]::Min($r.Bottom, $page.Bottom) - [Math]::Max($r.Top, $page.Top) -gt [Math]::Min(40, $r.Height / 2) -and $r.Left -lt $page.Right -and $r.Right -gt $page.Left
+        $tile = $web -and $type -eq 'Hyperlink' -and $r.Width -ge 90 -and $r.Height -ge 90 -and $r.Height -lt $page.Height * 1.5
+        if ($type) { [pscustomobject]@{ web = $web; seen = $seen; tile = $tile; el = $e; type = $type; name = "$($e.Cached.Name)".Trim(); id = $e.Cached.AutomationId; secret = $e.Cached.IsPassword; on = $e.Cached.IsEnabled } }
     }
 }
 # Browser-like apps build the list only after the first question, so it is asked again until it stops growing.
@@ -48,6 +76,10 @@ function Settled($p) {
     do { $c = @(Controls $p); $same = $c.Count -eq $last; $last = $c.Count; if (-not $same) { Start-Sleep -Milliseconds 350 } } until (($same -and $last -gt 12) -or $clock.Elapsed.TotalSeconds -gt 6)
     $c
 }
+function Label($c) { $n = "$($c.name)".Normalize('FormKC') -replace '\s+', ' '; if (-not $n) { 'obrázek bez názvu' } elseif ($n.Length -gt 80) { $n.Substring(0, 80) -replace '[\uD800-\uDBFF]$', '' } else { $n } }
+function Tiles($list) { @($list | Where-Object { $_.tile -and $_.on }) }
+# Where the page is: a picture that leads nowhere is not reported as opened.
+function Place($list, $p) { $p.Refresh(); $u = ''; foreach ($c in $list) { if ($c.type -eq 'Document' -or $c.type -eq 'Edit' -and -not $c.web) { try { $u += '|' + $c.el.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { } } }; "$u|$($p.MainWindowTitle)" }
 function Press($e) {
     $x = $null
     if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$x)) { $x.Invoke() }
@@ -67,9 +99,13 @@ $keys = @{ '+' = 'plusButton'; '-' = 'minusButton'; '*' = 'multiplyButton'; 'x' 
 # The one control the words mean: the exact name first, else the only name that contains all the words.
 function Choose($list, $words) {
     if ($keys.ContainsKey("$words")) { foreach ($c in $list) { if ($c.type -eq 'Button' -and ($c.id -eq $keys["$words"] -or ("$words" -eq 'C' -and $c.id -eq 'clearEntryButton'))) { return @($c) } } }
+    if ("$words" -match '^\s*#\s*(\d+)\s*$') { $n = [int]$Matches[1]; $t = Tiles $list; if ($n -ge 1 -and $n -le $t.Count) { return @($t[$n - 1]) } else { return @() } }
     if (-not (Plain $words)) { return @() }
     $hit = @($list | Where-Object { (Plain $_.name) -eq (Plain $words) })
     if (-not $hit) { $hit = @($list | Where-Object { Has $_.name $words }) }
+    $see = @($hit | Where-Object { $_.seen }) # of more of the same name the one that is on the screen
+    if ($see) { $hit = $see }
+    if ($hit.Count -gt 1 -and $hit[0].tile) { return @($hit[0]) }
     $hit
 }
 function Pick($list, $words) {
@@ -77,7 +113,7 @@ function Pick($list, $words) {
     $names = @($hit.name | Select-Object -Unique)
     if ($names.Count -eq 1) { return $hit[0] }
     $offer = if ($names.Count) { $names } else { @($list.name | Select-Object -Unique) }
-    $text = ($offer | Select-Object -First 40) -join '; '
+    $text = ($offer | Where-Object { $_ } | Select-Object -First 40 | ForEach-Object { Label @{ name = $_ } }) -join '; '
     Answer $false "$(if ($names.Count) { 'Odpovídá víc prvků' } else { 'Takový prvek v okně není. Jsou tam' }): $text"
 }
 
@@ -210,11 +246,15 @@ try {
         spotify { Spotify-Play "$($in.query)".Trim() }
         media { Media $in.action }
         look {
-            $p = Find-Window $in.app
-            $c = Settled $p | Where-Object { $_.name -and $_.on -and $_.type -in ($clickable + $writable) }
+            $p = Find-Window $in.app $in.words $in.front $in.before
+            $all = @(Settled $p)
+            $i = 0
+            $t = @(Tiles $all | Select-Object -First 30 | ForEach-Object { $i++; "#$i $(Label $_)" })
+            $c = $all | Where-Object { $_.name -and $_.on -and -not $_.tile -and $_.type -in ($clickable + $writable) }
+            if (@($c | Where-Object { $_.web }).Count + $t.Count -gt 3) { $c = $c | Where-Object { $_.web } } # a web page: the browser's own tabs and buttons filled the whole list
             $w = @($c | Where-Object { $_.type -in $writable -and -not $_.secret } | ForEach-Object name | Select-Object -Unique -First 10)
-            $b = @($c | Where-Object { $_.type -in $clickable } | ForEach-Object name | Select-Object -Unique -First 60)
-            Answer ($w.Count + $b.Count -gt 0) "Okno '$($p.MainWindowTitle)'. Pole k psaní: $($w -join '; '). Dá se kliknout na: $($b -join '; ')"
+            $b = @($c | Where-Object { $_.type -in $clickable } | ForEach-Object { Label $_ } | Select-Object -Unique -First 60)
+            Answer ($w.Count + $b.Count + $t.Count -gt 0) "Okno '$($p.MainWindowTitle)'. $(if ($t) { "Obrázky a videa, která jsou na stránce teď vidět: $($t -join '; '). " })Pole k psaní: $($w -join '; '). Dá se kliknout na: $($b -join '; ')"
         }
         press {
             $p = Find-Window $in.app
@@ -231,13 +271,18 @@ try {
                     $c = $null
                     foreach ($again in 0, 1) { # a press can change the window
                         if ($again) { Start-Sleep -Milliseconds 300; $list = @(Controls $p) }
-                        $hit = @(Choose @($list | Where-Object { $_.name -and $_.on -and -not $_.secret -and $_.type -in $clickable }) $q.find)
+                        $hit = @(Choose @($list | Where-Object { ($_.name -or $_.tile) -and $_.on -and -not $_.secret -and $_.type -in $clickable }) $q.find)
                         $live = @($hit | Where-Object { try { $_.el.Current.IsEnabled } catch { $false } })
                         if ($live) { break }
                     }
-                    if (@($live.name | Select-Object -Unique).Count -eq 1) { $c = $live[0]; Reply $true $c.name $c.el } else { Pick $(if ($live) { $live } else { @($list | Where-Object { $_.name -and $_.on -and $_.type -in $clickable }) }) $q.find }
-                } elseif ($c -and $q.press -ceq $c.name -and $c.el.Current.Name.Trim() -ceq $c.name) {
-                    if (Press $c.el) { Reply $true $c.name } else { Reply $false "Na '$($c.name)' se takhle kliknout nedá." }
+                    if (@($live.name | Select-Object -Unique).Count -eq 1) { $c = $live[0]; Reply $true (Label $c) $c.el $c.tile } else { Pick $(if ($live) { $live } else { @($list | Where-Object { $_.name -and $_.on -and $_.type -in $clickable }) }) $q.find }
+                } elseif ($c -and $q.press -ceq (Label $c) -and $c.el.Current.Name.Trim() -ceq $c.name) {
+                    $was = if ($c.tile) { Place $list $p }
+                    if (Press $c.el) {
+                        $until = $clock.Elapsed.TotalSeconds + 5
+                        while ($c.tile -and ($same = (Place $list $p) -ceq $was) -and $clock.Elapsed.TotalSeconds -lt $until) { Start-Sleep -Milliseconds 200 }
+                        if ($c.tile -and $same) { Reply $false "Kliknutí na '$(Label $c)' nic nového neotevřelo, možná už je otevřené." } else { Reply $true (Label $c) }
+                    } else { Reply $false "Na '$($c.name)' se takhle kliknout nedá." }
                 } else { Reply $false 'Tlačítko se mezitím změnilo.' }
             }
             exit 0

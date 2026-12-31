@@ -698,7 +698,7 @@ async function run(p1) {
     const rec = params.get('record') === '1' ? recorder(p1, (g, W, H) => {
       const open = ['aa', 'ee', 'ih', 'oh', 'ou'].reduce((s, v) => s + p1.life.mouth.get(v), 0);
       const gest = p1.gestures.active.filter((x) => !x.release).map((x) => x.entry.id).join(', ') || '-';
-      captionBar(g, W, H, caption, `stav: ${p1.director.state}  gesto: ${gest}  ústa: ${open.toFixed(2)}  ${core.text.slice(-70)}`);
+      captionBar(g, W, H, caption, `stav: ${p1.director.state}  gesto: ${gest}  ústa: ${open.toFixed(2)}  ${core.spoken().slice(-70)}`);
     }) : null;
     rec?.start();
     // Per frame: mouth openness vs. loudness of the audio being heard now (stream timeline).

@@ -12,12 +12,18 @@ import { VRMExpression, VRMExpressionMorphTargetBind } from '@pixiv/three-vrm';
 const deg = THREE.MathUtils.degToRad;
 const damp = (current, target, rate, dt) => current + (target - current) * (1 - Math.exp(-rate * dt));
 const smooth = (x) => x * x * (3 - 2 * x);
+/** Follows `target` like a muscle: starts softly, arrives softly, never overshoots. `s` = {x, v}. */
+const follow = (s, target, quick, dt) => {
+  s.v += (quick * quick * (target - s.x) - 2 * quick * s.v) * Math.min(dt, 1 / 30);
+  s.x += s.v * Math.min(dt, 1 / 30);
+  return s.x;
+};
 
 // Neutral standing pose (degrees, Euler XYZ on the normalized rig). The model rests in a T-pose and the
 // Mixamo "Female Standing Pose" file is a turned fashion pose (hips ~80 deg, one leg kicked back), so
 // the neutral stance is defined here: arms relaxed slightly in front of the body, soft elbows, weight a
 // little on the right leg, straight torso and head. Small motion comes from the procedural layer.
-const RELAXED = {
+export const RELAXED = {
   hips: [0, 0, 1.5],
   spine: [0, 0, -1],
   chest: [0, 0, -0.5],
@@ -57,32 +63,6 @@ export function relaxedClip(vrm, name = 'Neutral', overrides = {}) {
   tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, [0], (overrides.hipsPosition ?? [0, 1, 0]).map((v) => v * hips.position.y))); // in hip heights, so it fits every character
   const clip = new THREE.AnimationClip(name, 1, tracks);
   clip.userData = { humanBones: bones };
-  return clip;
-}
-
-/** A movement written by hand: `keys` = [[second, pose], ...], a pose as in relaxedClip. Angles are eased from key to key, so a full turn works. */
-const SLOW = 1.4; // the user found the written tempo hurried
-export function movesClip(vrm, name, keys) {
-  const FPS = 30;
-  keys = keys.map(([t, pose]) => [t * SLOW, pose]);
-  const last = keys[keys.length - 1][0];
-  const times = Array.from({ length: Math.round(last * FPS) + 1 }, (_, i) => i / FPS);
-  const at = (part, rest) => times.flatMap((t) => {
-    const n = Math.max(1, keys.findIndex(([s]) => s >= t));
-    const [[s0, a], [s1, b]] = [keys[n - 1], keys[n]];
-    const k = smooth(THREE.MathUtils.clamp((t - s0) / (s1 - s0), 0, 1));
-    const [from, to] = [a[part] ?? rest, b[part] ?? rest];
-    return [from.map((v, i) => v + (to[i] - v) * k)];
-  });
-  const still = relaxedClip(vrm, name);
-  const hips = vrm.humanoid.getNormalizedBoneNode('hips');
-  const tracks = [...still.userData.humanBones].map((bone) => {
-    const values = at(bone, RELAXED[bone] ?? [0, 0, 0]).flatMap((e) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...e.map(deg))).toArray());
-    return new THREE.QuaternionKeyframeTrack(`${vrm.humanoid.getNormalizedBoneNode(bone).name}.quaternion`, times, values);
-  });
-  tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, times, at('hipsPosition', [0, 1, 0]).flat().map((v) => v * hips.position.y)));
-  const clip = new THREE.AnimationClip(name, last, tracks);
-  clip.userData = { humanBones: still.userData.humanBones };
   return clip;
 }
 
@@ -157,7 +137,13 @@ export class Life {
     this.mixerPose = new Map();
     this.written = new Map();
     this.posture = Object.fromEntries(POSTURE_BONES.map((b) => [b, new THREE.Vector3()]));
-    this.headFollow = new THREE.Vector2();
+    this.headTurn = { x: 0, v: 0 };
+    this.headNod = { x: 0, v: 0 };
+    this.chestTurn = { x: 0, v: 0 };
+    this.breathing = { x: 0, v: 0 };
+    this.breathAt = 0;
+    this.breathLong = 4.6;
+    this.breathDeep = 1;
     this.speechHead = new THREE.Vector3();
     this._q = new THREE.Quaternion();
     this._e = new THREE.Euler();
@@ -173,7 +159,9 @@ export class Life {
 
   setActivity(activity) { this.activity = activity; }
 
+  /** `delight` = smiles, giggles (`giggle` 0..1, held.js) and blushes until it is switched off, whatever else would change her face (senses.js: held for a while). */
   setEmotion(name, intensity = this.intensity) {
+    if (this.delight) [name, intensity] = ['relaxed', 0.8];
     this.emotion = name;
     this.intensity = intensity;
   }
@@ -225,16 +213,35 @@ export class Life {
       offsets.set(bone, o);
     };
 
+    // 1a. Weight, sway, steps and her own small movements (flow.js).
+    const held = this.held;
+    const lifted = held && (held.busy || held.hit || held.dropped || held.bendTo || held.lowTo || held.bend > 0.02 || held.low > 0.02 || held.climbing > 0.02 || held.floating > 0.02 || held.state.pad?.air);
+    this.lifted = Boolean(lifted);
+    this.flow?.apply(start, dt, Boolean(this.standing?.()) && !lifted && !held?.seat, this.activity === 'idle' && this.lookMode === 'cursor');
+
+    held?.sits(start, dt); // below the gestures: on a window she still nods, waves and writes
+
     // 1b. Gesture layer (P2): override gestures blend over the start rotations, additive ones rotate them.
     if (this.gestures) {
       this.gestures.update(dt);
       this.gestures.apply(start);
     }
 
-    this.held?.pose(start, dt);
+    this.props?.pose(start, dt, this.lifted || Boolean(held?.busy || held?.aim || held?.climbing > 0.02 || held?.floating > 0.02)); // a notepad, a laptop, headphones
+
+    held?.pose(start, dt);
+
+    // Down out of boredom or with music on: the head goes with it, on her tummy the feet as well.
+    this.humSway = damp(this.humSway ?? 0, Math.max(this.activity === 'tummy' ? 0.6 : 0, this.props?.groove ?? 0), 1.5, dt);
+    if (this.humSway > 0.01) {
+      const beat = this.time * 2.2;
+      add('head', 2 * this.humSway * Math.sin(beat), 0, 5 * this.humSway * Math.sin(beat / 2));
+      if (this.activity === 'tummy') { add('leftLowerLeg', 16 * this.humSway * Math.sin(beat / 2), 0, 0); add('rightLowerLeg', -16 * this.humSway * Math.sin(beat / 2), 0, 0); }
+    }
+
 
     // 1c. A wide skirt: hanging arms stay outside it (a hand reaching forward or up is left alone).
-    if (this.armsOut && !this.held?.busy && !this.held?.aim) {
+    if (this.armsOut && !this.held?.busy && !this.held?.aim && !(this.held?.climbing > 0.02) && !(this.held?.floating > 0.02)) {
       for (const [bone, side] of [['leftUpperArm', 1], ['rightUpperArm', -1]]) {
         const q = start.get(bone);
         if (!q) continue;
@@ -247,7 +254,18 @@ export class Life {
 
     // 2. Breathing and micro motion: slow, small, never large enough to read as "moving".
     if (this.breath) {
-      const b = Math.sin(t * 2 * Math.PI * 0.21);
+      // In is quicker than out, no two breaths are the same, and before she speaks she takes one.
+      if (this.activity === 'speaking' && this.breathed !== 'speaking') this.breathAt = Math.min(this.breathAt, 0.15);
+      this.breathed = this.activity;
+      this.breathAt += dt / this.breathLong;
+      if (this.breathAt >= 1) {
+        this.breathAt -= 1;
+        this.breathLong = 3.8 + Math.random() * 1.6;
+        this.breathDeep = Math.random() < 0.08 ? 1.9 : 0.85 + Math.random() * 0.35;
+      }
+      const p = this.breathAt;
+      follow(this.breathing, (p < 0.4 ? smooth(p / 0.4) : 1 - smooth((p - 0.4) / 0.6)) * 2 * this.breathDeep - 1, 9, dt);
+      const b = this.breathing.x;
       const s = Math.sin(t * 2 * Math.PI * 0.07);
       add('upperChest', b * 1.2, 0, 0);
       add('chest', b * 0.5, 0, 0);
@@ -256,10 +274,6 @@ export class Life {
       add('leftShoulder', 0, 0, b * 0.6);
       add('rightShoulder', 0, 0, -b * 0.6);
       add('head', Math.sin(t * 0.31) * 0.8, Math.sin(t * 0.23 + 1) * 1.2, Math.sin(t * 0.17 + 2) * 0.8);
-      // Slow weight shift (period ~11 s), counter-balanced by the spine so the head stays still.
-      const w = Math.sin(t * 2 * Math.PI * 0.09);
-      add('hips', 0, 0, w * 0.8);
-      add('spine', 0, 0, -w * 0.6);
     }
 
     // 3. Posture of the situation plus the emotion, eased in over about half a second.
@@ -304,6 +318,11 @@ export class Life {
       goalX = 0.12;
       goalY = 0.09;
     }
+    const glance = this.flow?.glance;
+    if (glance?.x) { goalX += glance.x; goalY += glance.y; }
+    goalY += this.props?.eyes ?? 0; // down at what she writes or reads
+    if (Math.abs(goalX - (this.goalX ?? 0)) > 0.3 && this.blinkPhase < 0) this.blinkTimer = Math.min(this.blinkTimer, 0.05); // people blink when they look elsewhere
+    this.goalX = goalX;
     const eg = EMOTION_GAZE[this.emotion];
     if (eg) {
       goalX += eg[0] * this.intensity;
@@ -335,9 +354,13 @@ export class Life {
       const dir = this._v.copy(this.gaze).sub(this._head);
       const yaw = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.atan2(dir.x, dir.z)), -30, 30);
       const pitch = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.atan2(-dir.y, Math.hypot(dir.x, dir.z))), -15, 15);
-      this.headFollow.x = damp(this.headFollow.x, pitch * 0.3, 3, dt);
-      this.headFollow.y = damp(this.headFollow.y, yaw * 0.3, 3, dt);
-      add('head', this.headFollow.x, this.headFollow.y, 0);
+      // The eyes are there first, then the head, and the chest comes last and only a little.
+      const share = glance?.x ? 0.45 : 0.33;
+      follow(this.headNod, pitch * share, 7, dt);
+      follow(this.headTurn, yaw * share, 7, dt);
+      follow(this.chestTurn, yaw * (glance?.x ? 0.18 : 0.08), 3.5, dt);
+      add('chest', 0, this.chestTurn.x, 0);
+      add('head', this.headNod.x, this.headTurn.x - this.chestTurn.x * 0.5, 0);
     }
 
     // 5. Head while speaking: small nods following the speech energy, slow sway.
@@ -384,6 +407,11 @@ export class Life {
   }
 
   updateFace(dt) {
+    if (this.blush) {
+      const red = this.delight || this.shy; // `shy` = only the cheeks (senses.js: stroked)
+      this.blush.opacity = damp(this.blush.opacity, red ? 1 : 0, red ? 1.2 : 0.5, dt); // stays red for a while after
+      this.blush.visible = this.blush.opacity > 0.01;
+    }
     const em = this.vrm.expressionManager;
     if (!em) return;
     this.talk = damp(this.talk, this.talking ? 1 : 0, 8, dt);
@@ -394,10 +422,14 @@ export class Life {
       if (name === 'thinking' && this.activity === 'thinking') {
         goal = Math.max(goal, 0.45 + 0.25 * Math.sin(this.time * 0.6));
       }
-      const w = damp(this.weights.get(name) ?? 0, goal, 5, dt);
+      // A giggle: only the eyes of the joy, its mouth is a wide open laugh.
+      const giggle = this.delight ? this.giggle ?? 0 : 0;
+      if (name === 'relaxed') goal *= 1 - 0.5 * giggle;
+      if (name === 'happy' && giggle) goal = 0.85 * giggle;
+      const w = damp(this.weights.get(name) ?? 0, goal, name === 'happy' && giggle ? 12 : 5, dt);
       this.weights.set(name, w);
       const lips = this.lipsOf.get(name);
-      if (lips) em.setValue(lips, w * this.talk);
+      if (lips) em.setValue(lips, w * (name === 'happy' && this.delight ? Math.max(this.talk, 0.8) : this.talk));
       em.setValue(name, lips ? w : w * (1 - 0.5 * this.talk)); // other faces: a weaker emotion while she talks
     }
     // Mouth: capped shapes, quick enough for the lips to meet between two syllables (60-80 ms).

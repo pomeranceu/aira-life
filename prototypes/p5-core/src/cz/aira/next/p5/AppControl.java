@@ -43,7 +43,7 @@ final class AppControl {
                 },
                 new Action(script, "app_look", "Vypíše, na co se dá v okně otevřené aplikace kliknout a kam psát.",
                         Tool.RiskTier.LOW, Map.of("app", "Název otevřené aplikace."), "app") {
-                    @Override ObjectNode request(JsonNode a) { return ask("look").put("app", a.path("app").asText()); }
+                    @Override ObjectNode request(JsonNode a) { return ask("look").put("app", a.path("app").asText()).put("words", a.has("front")).put("front", a.path("front").asBoolean()).put("before", a.path("before").asText()); } // front, words: only from the core (ConversationEngine)
                 },
                 new Click(script, hand, ask),
                 new Confirmed(script, hand, "app_type", "Napíše text do pole v okně otevřené aplikace, neodešle ho. Uživatel to potvrdí v okně.",
@@ -137,7 +137,7 @@ final class AppControl {
         Click(Path script, Hand hand, Predicate<String> ask) {
             super(script, "app_click", "Zmáčkne v okně otevřené aplikace tlačítka nebo položky podle názvu, klidně víc za sebou v daném pořadí. Celý příklad v Kalkulačce pošli najednou po znacích, "
                     + "např. [\"1\",\"2\",\"+\",\"3\",\"=\"]. U tlačítka, které něco odešle, koupí, smaže nebo potvrdí, se uživatele zeptá okno.",
-                    RiskTier.LOW, Map.of("app", "Název otevřené aplikace.", "controls", "Názvy tlačítek nebo položek, jak jsou v okně."));
+                    RiskTier.LOW, Map.of("app", "Název otevřené aplikace.", "controls", "Názvy tlačítek nebo položek, jak jsou v okně; obrázek nebo video na stránce číslem, např. #2."));
             this.hand = hand;
             this.ask = ask;
             ObjectNode controls = (ObjectNode) parametersSchema().path("properties").path("controls");
@@ -164,7 +164,8 @@ final class AppControl {
                     JsonNode found = say(out, in, JSON.createObjectNode().put("find", controls.get(i)));
                     String name = found.path("text").asText();
                     if (!found.path("ok").asBoolean()) return stopped(pressed, name);
-                    if (serious(window.path("text").asText(), name) && !ask.test("Kliknout na „" + name + "“ (" + window.path("text").asText() + ")"))
+                    // A picture on a page only leads somewhere; its name is a whole caption, where "order" or "share" means nothing.
+                    if (!found.path("tile").asBoolean() && serious(window.path("text").asText(), name) && !ask.test("Kliknout na „" + name + "“ (" + window.path("text").asText() + ")"))
                         return stopped(pressed, "Uživatel tlačítko „" + name + "“ nepotvrdil.");
                     hand.to(found.path("at"), true, i + 1 < controls.size(), token);
                     if (token != null && token.isCancelled()) return stopped(pressed, "Přerušeno.");

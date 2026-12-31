@@ -4,19 +4,20 @@
 // round-robin order (least used relative to weight first), so variants rotate and nothing repeats in a row.
 // The catalog is checked by tools/validate_catalog.py (schema, bones, files).
 
-export const STATES = ['idle', 'listening', 'thinking', 'speaking', 'relaxed', 'sitting', 'lying', 'tummy', 'hugging', 'kneeling'];
-/** Poses near the floor: no full-body gestures (authored standing), and the camera comes down to her. */
-export const LOW_STATES = ['lying', 'tummy', 'hugging', 'kneeling'];
+export const STATES = ['idle', 'listening', 'thinking', 'speaking', 'relaxed', 'sitting', 'lying', 'tummy', 'hugging', 'kneeling',
+  'crossed', 'oneknee', 'elbows', 'leanback', 'wall'];
+/** Lasting poses near the floor or against a wall: no full-body gestures (authored standing), and the camera comes down to her. */
+export const LOW_STATES = ['lying', 'tummy', 'hugging', 'kneeling', 'crossed', 'oneknee', 'elbows', 'leanback', 'wall'];
 export const EMOTIONS = ['neutral', 'happy', 'sad', 'angry', 'disgust', 'confused', 'surprised', 'relaxed', 'thinking'];
 
 /** Emotion reactions: face expression + posture (procedural); `tag` = optional gesture tag. */
 export const REACTIONS = {
   happy: { expression: 'happy' },
-  sad: { expression: 'sad' },
-  angry: { expression: 'angry' },
+  sad: { expression: 'sad', tag: 'emotion:sad' },
+  angry: { expression: 'angry', tag: 'emotion:angry' },
   disgust: { expression: 'disgust' },
-  confused: { expression: 'confused' },
-  surprised: { expression: 'surprised' },
+  confused: { expression: 'confused', tag: 'emotion:confused' },
+  surprised: { expression: 'surprised', tag: 'emotion:surprised' },
   relaxed: { expression: 'relaxed' },
   thinking: { expression: 'thinking' },
   neutral: { expression: null },
@@ -24,11 +25,31 @@ export const REACTIONS = {
 
 /** Timing rules (seconds). Deterministic cycles instead of random intervals. */
 export const RULES = {
-  idleActionAfter: 40, idleActionCooldown: 70, // a little thing now and then (the user, 2026-12-28: more often was annoying)
-  idleVariantEvery: [130, 170, 150], // stance changes while idle
+  idleActionAfter: 30, idleActionCooldown: 55, // a scene now and then; in between only weight, sway and glances (flow.js)
+  idleVariantEvery: [38, 55, 46], // where she has her arms while idle
   backchannelEvery: [30, 42, 36], // small nods while listening
   sentenceGap: 7, // minimum time between two sentence gestures while speaking
 };
+
+/** What she does with nothing to do: a few movements that belong together and run into each other, [id, how].
+ * `-over` = a recorded one, laid over her own legs, so that her weight and steps go on under it. */
+export const SCENES = [
+  [['yawn'], ['stretch-up'], ['roll-head', { scale: 0.7 }]],
+  [['look-up'], ['look-behind', { scale: 0.7 }], ['lean-in']],
+  [['look-at-hands'], ['fix-hair'], ['sway', { scale: 0.8 }]],
+  [['stretch-sides'], ['stretch-back'], ['look-up', { scale: 0.6 }]],
+  [['look-around-over'], ['sway', { scale: 0.7 }]],
+  [['sway'], ['fix-hair'], ['look-up', { scale: 0.7 }]],
+  [['tiptoe'], ['look-behind', { scale: 0.6 }], ['sway', { scale: 0.7 }]],
+  [['stretch-arms-over'], ['roll-head', { scale: 0.6 }]],
+  [['look-behind', { scale: 0.8 }], ['turn-around'], ['fix-hair']],
+  [['stretch-back'], ['roll-head', { scale: 0.7 }], ['look-at-hands']],
+  [['touch-toes'], ['stretch-up'], ['fix-hair']],
+  [['stretch-neck-over'], ['look-up', { scale: 0.6 }]],
+  [['sway', { scale: 0.8 }], ['twirl'], ['lean-in']],
+  [['look-sides', { scale: 0.8 }], ['impatient']],
+  [['tap-fingers'], ['look-up', { scale: 0.7 }]],
+];
 
 /** Old P1 gesture names -> tags. */
 export const GESTURE_ALIASES = { greeting: 'action:greet', thanks: 'action:thanks', idleAction: 'idle:action',

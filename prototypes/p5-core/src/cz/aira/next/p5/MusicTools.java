@@ -146,7 +146,9 @@ public final class MusicTools {
             List<Map<String, Object>> found;
             try {
                 found = stations(style);
-                if (found.isEmpty() && style.contains(" ")) found = stations(style.split("\\s+")[0]);
+                // "Ariel princess gentle": no station has all the words, one of them may do.
+                if (found.isEmpty() && style.contains(" ")) for (String word : style.split("\\s+")) if (word.length() > 3 && (found = stations(word)).isEmpty() == false) break;
+                if (found.isEmpty()) found = stations("chillout");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return ToolResult.failed("Hledání hudby bylo přerušeno.");

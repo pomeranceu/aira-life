@@ -10,6 +10,7 @@
 // Envelopes are smoothstep in and out; a new gesture releases the running one from its current weight, so
 // interrupting never jumps.
 import * as THREE from 'three';
+import { curve } from './flow.js';
 
 const DEG = Math.PI / 180;
 const smooth = (x) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
@@ -25,19 +26,11 @@ export function expandMask(spec = {}) {
   return out;
 }
 
-/** Linear keys [[t, x, y, z], ...] sampled with smoothstep easing between keys. */
+const curves = new WeakMap();
+/** Keys [[t, x, y, z], ...] as one flowing line. */
 function sampleKeys(keys, t) {
-  if (t <= keys[0][0]) return keys[0];
-  for (let i = 1; i < keys.length; i += 1) {
-    const [t1] = keys[i];
-    if (t <= t1) {
-      const a = keys[i - 1];
-      const b = keys[i];
-      const k = smooth((t - a[0]) / (t1 - a[0]));
-      return [t, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k];
-    }
-  }
-  return keys[keys.length - 1];
+  if (!curves.has(keys)) curves.set(keys, curve(keys.map(([at, ...v]) => [at, v])));
+  return [t, ...curves.get(keys)(t)];
 }
 
 export class GestureLayer {
@@ -59,7 +52,7 @@ export class GestureLayer {
     const range = entry.range ?? [0, clip ? clip.duration : Math.max(...Object.values(entry.keys).map((k) => k.at(-1)[0]))];
     const speed = entry.speed ?? 1;
     const g = { entry, elapsed: 0, start: range[0], dur: (range[1] - range[0]) / speed, speed,
-      fadeIn: entry.fadeIn ?? 0.3, fadeOut: entry.fadeOut ?? 0.4, weight: 0, scale: entry.scale ?? 1, release: null };
+      fadeIn: entry.fadeIn ?? 0.3, fadeOut: entry.fadeOut ?? 0.4, weight: 0, scale: entry.scale ?? 1, release: null, soft: new Map(), ease: 1 };
     if (entry.layer === 'gesture') {
       const mask = expandMask(entry.maskSpec);
       g.tracks = [];
@@ -90,6 +83,7 @@ export class GestureLayer {
   update(dt) {
     for (const g of this.active) {
       g.elapsed += dt;
+      g.ease = 1 - Math.exp(-18 * dt);
       if (g.release) {
         g.release.t += dt;
         g.weight = g.release.from * (1 - smooth(g.release.t / g.release.dur));
@@ -113,7 +107,10 @@ export class GestureLayer {
           const base = start.get(bone);
           if (!base) continue;
           this._q.fromArray(interp.evaluate(time));
-          start.set(bone, base.clone().slerp(this._q, g.weight * w));
+          // Recorded hands twitch by a few degrees here and there.
+          const soft = g.soft.get(bone)?.slerp(this._q, g.ease) ?? this._q.clone();
+          g.soft.set(bone, soft);
+          start.set(bone, base.clone().slerp(soft, g.weight * w));
         }
       } else {
         // Offsets rotate about the parent's axes (pre-multiplied), so "arm forward" means forward whatever

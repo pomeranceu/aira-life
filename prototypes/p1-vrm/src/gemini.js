@@ -3,6 +3,7 @@
 // sentence gestures follow the audio clock exactly as with the local voice.
 import { LivePanel, $ } from './panel.js';
 import { PERSONAS, eyesOpen, systemPrompt } from './personas.js';
+import { onScreen } from './self.js';
 import { GEMINI_VOICES } from './voices.js';
 
 const URL_ = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=';
@@ -65,7 +66,8 @@ export class GeminiLive extends LivePanel {
     super.leave();
   }
 
-  speakUp(note) { this.ws.send(JSON.stringify({ realtimeInput: { text: note } })); }
+  /** Only Gemini has this voice, so it says `first` itself. */
+  speakUp(note, _call, _asleep, first = '') { this.ws.send(JSON.stringify({ realtimeInput: { text: first ? `${note}\n(Začni přesně slovy „${first}“ a hned naváž.)` : note } })); }
 
   /** Level 3 is the same as with the text models (core: Life.java), only picked here: this model is asked for nothing but words. */
   ownAct() {
@@ -178,7 +180,7 @@ export class GeminiLive extends LivePanel {
       model: `models/${MODELS[this.model]}`,
       generationConfig: { responseModalities: ['AUDIO'], // no thinkingLevel: the fast mode
         speechConfig: { languageCode: 'cs', voiceConfig: { prebuiltVoiceConfig: { voiceName: $('live-option').value } } } },
-      systemInstruction: { parts: [{ text: systemPrompt($('live-persona').value, { memory, log: this.log, tools: tools.length > 0, model: 'Gemini Live od Googlu' }) }] },
+      systemInstruction: { parts: [{ text: systemPrompt($('live-persona').value, { memory, log: this.log, self: onScreen(false), tools: tools.length > 0, model: 'Gemini Live od Googlu' }) }] },
       tools: [{ functionDeclarations: functions }, { googleSearch: {} }],
       realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 500 } }, // default 800, below 500 it splits sentences
       contextWindowCompression: { slidingWindow: {} },
@@ -258,7 +260,7 @@ export class GeminiLive extends LivePanel {
 
   async runTool({ id, name, args = {} }) {
     const ws = this.ws;
-    this.core.onActivity?.({ tool: name, phase: 'start' });
+    this.core.activity({ tool: name, phase: 'start' });
     const r = await new Promise((resolve) => {
       if (name === 'avatar_action') {
         this.core.onAvatarCommand({ id, action: args.action, now: true,
@@ -271,7 +273,7 @@ export class GeminiLive extends LivePanel {
     });
     this.waiting.delete(id);
     this.core.mark('live.tool', { name, args, ok: r.ok, content: r.content });
-    this.core.onActivity?.({ tool: name, phase: r.ok ? 'success' : 'error' });
+    this.core.activity({ tool: name, phase: r.ok ? 'success' : 'error' });
     if (this.ws === ws && ws.readyState === 1) {
       ws.send(JSON.stringify({ toolResponse: { functionResponses: [{ id, name, response: { ok: r.ok, result: r.content } }] } }));
     }

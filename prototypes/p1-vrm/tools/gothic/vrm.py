@@ -16,6 +16,7 @@ def read(path):
 SRC, REF, OUT = sys.argv[1:4]
 NAME = (sys.argv[4:] or ["Lilith"])[0]
 YANDERE = "yandere" in NAME
+HACKER = "hackerka" in NAME
 PRINCESS = NAME != "Lilith"  # blond, bare arms, cloth in the colours of the file
 doc, data = read(SRC)
 ref, _ = read(REF)
@@ -63,10 +64,11 @@ def image(png):
 SHEEN = image(satin())
 # How strongly each cloth shines (0-1).
 GLOSS = {"Smetana": .05, "Puncocha": .06, "Prechod": .10, "Latka": .10, "Latka_Podsivka": .06, "Saten": .30, "Kuze": .22, "Vinova": .12, "Ruze": .08, "Kov": .8, "Zlato": .55, "Stribro": .6, "Drahokam": .5, "Kuze_Bot": .3,
-         "Boty": .3, "Podrazka": .08, "Puncocha_Cerna": .05, "Alfa_Puncocha": .05}
+         "Boty": .3, "Podrazka": .08, "Puncocha_Cerna": .05, "Alfa_Puncocha": .05,
+         "Bunda": .08, "Top": .14, "Kratasy": .08}
 
 # ---- materials: skin, eyes and hair as in the reference, cloth with soft shading so that the folds stay visible
-plain = lambda s: re.sub(r"(\.\d+)$|^(GV|PR|YA)_| \(Instance\)", "", re.sub(r"\.\d+$", "", s))
+plain = lambda s: re.sub(r"(\.\d+)$|^(GV|PR|YA|CY)_| \(Instance\)", "", re.sub(r"\.\d+$", "", s))
 rmat = {plain(m["name"]): m["extensions"]["VRMC_materials_mtoon"] for m in ref["materials"]}
 CLOTH = {"Latka": ([.017, .015, .021], [.005, .004, .007]), "Latka_Podsivka": ([.014, .012, .017], [.004, .003, .005]), "Saten": ([.032, .028, .038], [.008, .007, .010]),
          "Kuze": ([.016, .014, .018], [.004, .003, .004]), "Vinova": ([.220, .014, .036], [.070, .004, .012]), "Ruze": ([.330, .030, .055], [.090, .007, .014]), "Kov": ([.720, .700, .780], [.200, .190, .240])}
@@ -80,6 +82,8 @@ for m in doc["materials"]:
             "giEqualizationFactor": .9, "parametricRimColorFactor": [.05, .045, .06], "parametricRimFresnelPowerFactor": 4, "parametricRimLiftFactor": 0, "rimLightingMixFactor": 1, "outlineWidthMode": "none"}
     if name == "Kuze_Ramena":  # shoulders of the princess: skin
         toon.update(shadeColorFactor=[.80, .56, .60], shadingShiftFactor=-.05, shadingToonyFactor=.5, parametricRimColorFactor=[0, 0, 0])
+    elif name == "Vlasy_Konecky":  # short black hair with red tips
+        toon.update(shadeColorFactor=[.50, .42, .54], shadingShiftFactor=0, shadingToonyFactor=.3, parametricRimColorFactor=[0, 0, 0], matcapTexture={"index": SHEEN}, matcapFactor=[.13, .12, .16])
     elif PRINCESS and name not in rmat:
         base = pbr.get("baseColorFactor", [1, 1, 1, 1])
         toon["shadeColorFactor"] = [round(c * k, 4) for c, k in zip(base, (.42, .42, .58))]
@@ -94,7 +98,7 @@ for m in doc["materials"]:
         if "HAIR" in name:
             toon.update(shadeColorFactor=[.42, .38, .54], shadingShiftFactor=0, shadingToonyFactor=.3)
             if PRINCESS:
-                toon["shadeColorFactor"] = [.74, .40, .52] if YANDERE else [.72, .56, .46]
+                toon["shadeColorFactor"] = [.74, .40, .52] if YANDERE else [.42, .38, .54] if HACKER else [.72, .56, .46]
             toon.update(matcapTexture={"index": SHEEN}, matcapFactor=[.13, .12, .16])
         elif "Body" in name:
             toon.update(shadeColorFactor=[.80, .56, .60], shadingShiftFactor=-.05, shadingToonyFactor=.5)
@@ -172,7 +176,7 @@ def gap(i, side):
     return sum((q - o - t * e) ** 2 for q, o, e in zip(p, a, d)) ** .5
 
 
-for i in range(18):
+for i in range(0 if HACKER else 18):
     spring("skirt", [f"Skirt_Base_{i:02d}_{j}" for j in range(4)] + [f"Skirt_Base_{i:02d}_3_end"], [legs], .02, 3.5, .2 if YANDERE else .05, .6)
     if YANDERE:  # her narrow skirt: each joint keeps the distance from the thigh it has at rest; more blew it up into a bell
         for joint, tail in zip(springs[-1]["joints"], springs[-1]["joints"][1:]):
@@ -186,7 +190,7 @@ for s in rs["springs"]:
 doc["extensions"]["VRMC_springBone"] = {"specVersion": "1.0", "colliders": colliders, "colliderGroups": groups, "springs": springs}
 doc["extensionsUsed"] = sorted({*doc.get("extensionsUsed", []), "VRMC_vrm", "VRMC_springBone", "VRMC_materials_mtoon", "KHR_materials_unlit"})
 
-doc["extras"] = {"armsOut": 20 if YANDERE else 31, "bakedShade": True}  # degrees; the skirt is wider than hanging arms (life.js)
+doc["extras"] = {"armsOut": 20 if YANDERE else 24 if HACKER else 31, "bakedShade": True}  # degrees; the skirt is wider than hanging arms (life.js)
 text = json.dumps(doc, separators=(",", ":")).encode()
 text += b" " * (-len(text) % 4)
 with open(OUT, "wb") as f:

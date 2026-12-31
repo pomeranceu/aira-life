@@ -20,7 +20,7 @@ export class Walker {
   free(asked = false) {
     const p = window.__p1;
     const d = p?.director;
-    return Boolean(d) && !this.walking && STANDS.includes(d.state) && (asked || !d.oneShot && !p.overlay?.over) && !p.overlay?.dragging
+    return Boolean(d) && !this.walking && STANDS.includes(d.state) && (asked || !d.oneShot && !p.overlay?.over) && !p.overlay?.dragging && !p.life.held?.hit && !p.life.held?.seat && !p.pad?.giant
       && !document.documentElement.classList.contains('settings') && (p.pad?.full[1] ?? $('stage').clientHeight) / p.pxPerMetre() > 1.2;
   }
 
@@ -179,6 +179,7 @@ export class Walker {
 
   /** In front of what the user does, and back after a while. */
   async getInWay() {
+    if (Math.random() < 0.5 && this.free()) { this.go('giant'); return; }
     const s = await this.bridge.stage();
     if (!s.cursorHere && !roams()) { if (this.free()) await this.stroll(s); return; }
     if (!s.cursorHere || !this.free()) { this.bridge.set('block', true); return; } // another screen: the app puts her there
@@ -190,6 +191,86 @@ export class Walker {
     if (!await this.to((s.left + s.right) / 2, 1.1)) return;
     await wait(8000);
     if (this.free()) await this.to(s.x);
+  }
+
+  /** Where the user or she herself wants to go (corelink.js: walk_right, step_left…). "" = done, else why not. */
+  async go(kind, started = () => {}) {
+    const p = window.__p1;
+    const { held } = p.life;
+    if (held.seat) { started(); await this.bridge.getDown(); }
+    for (let i = 0; i < 25 && !this.free(true); i += 1) await wait(200); // she gets up first
+    if (!this.free(true)) return 'teď se nemůžeš hýbat';
+    if (kind === 'giant') {
+      started();
+      return await this.bridge.giant(held.hairLine()) ? '' : 'něco tě zastavilo';
+    }
+    if (kind === 'window') {
+      const there = await this.bridge.findSeat(held.seatLine());
+      if (!there) return 'není tu okno, na kterém bys mohla sedět; okno přes celou obrazovku nemá volný horní okraj';
+      started();
+      // Low ones she jumps on, to the others she climbs.
+      const { here } = await this.bridge.spot(NaN, NaN);
+      if (this.bridge.climb && here.y - there.y > 0.55 * p.pxPerMetre()) return await this.climb(there, here) ? '' : 'něco tě zastavilo';
+      held.crouch(0.7);
+      await wait(260);
+      held.crouch(0);
+      return await this.bridge.sit(there) ? '' : 'něco tě zastavilo';
+    }
+    if (kind === 'screen') {
+      const far = await Promise.all([this.bridge.spot(1e6, 0), this.bridge.spot(-1e6, 0)]);
+      const other = far.find((s) => !s.same);
+      if (!other) return 'druhý monitor není';
+      started();
+      return await this.cross(other.from, other.area, other.here).then(async (ok) => { if (ok) await this.turn(this.angle ?? 0, Number($('turn').value)); return ok; }) ? '' : 'něco tě zastavilo';
+    }
+    const s = await this.bridge.stage();
+    const step = p.pxPerMetre() * 0.6;
+    if (kind === 'step-right' && s.right - s.x < 15) kind = 'step-left'; // no room on that side: rather the other way than not at all
+    else if (kind === 'step-left' && s.x - s.left < 15) kind = 'step-right';
+    const x = { right: s.right, left: s.left, across: s.x - s.left > s.right - s.x ? s.left : s.right,
+      'step-right': Math.min(s.right, s.x + step), 'step-left': Math.max(s.left, s.x - step) }[kind];
+    if (Math.abs(x - s.x) < 15) return 'už jsi úplně na kraji';
+    started();
+    return await this.to(x, 1, Number($('turn').value), kind.startsWith('step')) ? '' : 'něco tě zastavilo';
+  }
+
+  /** Goes under the window, turns to it, climbs up its front, turns round on its edge and sits down. */
+  async climb(there, here) {
+    const p = window.__p1;
+    const { life: { held }, director: d } = p;
+    const own = Number($('turn').value);
+    const back = there.x > here.x ? 180 : -180;
+    if (Math.abs(there.x - here.x) > 15) { if (!await this.to(there.x, 1, back)) return false; } else await this.turn(this.angle ?? own, back);
+    this.walking = true;
+    d.auto = false;
+    const look = p.life.lookMode;
+    p.look('off');
+    // A window high above her: first a jump, so that her hands reach it.
+    const now = (await this.bridge.spot(NaN, NaN)).here;
+    const reach = there.bottom - 0.12 * now.height;
+    let ok = true;
+    if (now.y > reach) {
+      held.crouch(1);
+      await wait(320);
+      held.crouch(0);
+      held.climb(there);
+      ok = await this.bridge.hop(there.x, Math.max(there.y, reach));
+      held.climb(null);
+    }
+    if (ok) {
+      held.climb(there);
+      await wait(350); // takes hold of it
+      ok = await this.bridge.climb(there, p.pxPerMetre());
+    }
+    if (ok) ok = await this.bridge.settle(there);
+    held.climb(null);
+    if (!ok && !p.overlay?.dragging) this.bridge.land();
+    await this.turn(back, own);
+    this.angle = null;
+    p.look(look);
+    if (!held.seat) d.auto = true;
+    this.walking = false;
+    return ok;
   }
 
   /** Walks to `x` (window's left edge); false when something interrupted her. */
@@ -214,7 +295,8 @@ export class Walker {
     const arrived = d.current.action === action && await this.bridge.walk(x, FOOT_SPEED * hips * p.pxPerMetre() * pace);
     clearInterval(watch);
     d.walking = false;
-    if (d.current.action === action) d.enterBase(d.state, 0.4);
+    // Her last steps turn her round; only then she stands.
+    if (d.current.action === action) { action.timeScale = Math.min(pace, 0.8); setTimeout(() => { if (d.current.action === action) d.enterBase(d.state, 0.6); }, 350); }
     await this.turn(x > from ? side : -side, end);
     p.look(look);
     d.auto = true;
@@ -227,7 +309,7 @@ export class Walker {
     if (Math.abs(to - from) < 2) return;
     const t0 = performance.now();
     for (let k = 0; k < 1;) {
-      k = Math.min(1, (performance.now() - t0) / (Math.abs(to - from) * 7.5));
+      k = Math.min(1, (performance.now() - t0) / (Math.abs(to - from) * 7.5 + 250));
       window.__p1.turn(from + (to - from) * k * k * (3 - 2 * k));
       await wait(16);
     }

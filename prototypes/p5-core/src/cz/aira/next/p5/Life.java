@@ -61,6 +61,19 @@ final class Life {
         state = read;
     }
 
+    /** What she wrote down from the talks. */
+    synchronized List<String> memories() {
+        List<String> out = new ArrayList<>();
+        state.path("diary").forEach(d -> out.add(d.path("text").asText()));
+        return out;
+    }
+
+    synchronized void forget(String memory) {
+        ArrayNode days = state.withArray("diary");
+        for (int i = days.size() - 1; i >= 0; i--) if (days.get(i).path("text").asText().equals(memory)) days.remove(i);
+        save();
+    }
+
     /** The user spoke to her. */
     synchronized void answered() {
         spokenAlone = 0;

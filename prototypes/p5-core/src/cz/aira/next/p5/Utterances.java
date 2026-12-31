@@ -77,7 +77,7 @@ public final class Utterances {
                     + "|predved\\w* (\\w+ )?tan\\w*|(muzes|mohla bys|zkus|chci videt|ukaz)( mi| si| se| nejak\\w*| ten| toho| ty)* (za)?tan\\w*"
                     + "|(zkus|udelej|predved|ukaz|dej|zahraj)\\w*( mi| si| ten| toho| ty| nejak\\w*)* (hadi\\w*|hadak\\w*|rumb\\w*|uprock\\w*|breakdanc\\w*|samb\\w*|(anime|blazniv\\w*|soul\\w*) tan\\w*))\\b"
                     + "|^((hey |ok |okay |please |aira |now |come on )*|.*\\b(can|could|will|would) you (please )?|.*\\bi want you to )(dance|do (a|the|some) (\\w+ )?danc\\w*|show me (a|some|your) (\\w+ )?danc\\w*)\\b"),
-            "sit_down", java.util.regex.Pattern.compile("\\b(sedni|sednete|sednte|posad se|posadte se|sedej|sit down|take a seat)\\b(?!.* (na zem|floor|ground|knees)\\b)"),
+            "sit_down", java.util.regex.Pattern.compile("\\b(sedni|sednete|sednte|posad se|posadte se|sedej|sit down|take a seat)\\b(?!.* (na (\\w+ ){0,2}okn\\w*|on (\\w+ ){0,3}windows?|na zem|floor|ground|knees|cross ?legged|legs crossed|po turecku|turecky|do ture\\w+|(do |na )?turka)\\b)"),
             "stand_up", java.util.regex.Pattern.compile("\\b(vstan|vstante|postav se|stoupni si|stan|stand up|get up)\\b"),
             "stretch", java.util.regex.Pattern.compile("\\b(protahni|protahnete|stretch yourself|do a stretch)\\b|^(please |now )?stretch\\b"),
             "bow", java.util.regex.Pattern.compile("\\b((uklon|poklon)( se)?|take a bow|bow (to|for) me)\\b"),
@@ -87,6 +87,59 @@ public final class Utterances {
             "lie_on_tummy", java.util.regex.Pattern.compile("\\b(lehni|poloz|lie|lay|laying|lying)\\b.*\\b(tummy|stomach|belly|brich\\w*|brisk\\w*)\\b"),
             "hug_knees", java.util.regex.Pattern.compile("\\b(obejmi( si)? kolena|hug your knees|sit (down )?on the (floor|ground)|sedni si na zem)\\b"),
             "kneel", java.util.regex.Pattern.compile("\\b(klekni( si)?|kneel( down)?|(get|go|sit) (down )?on your knees)\\b"));
+
+    private static final String ASK = "(?:^(?:(?:hey|ok|okay|please|aira|now|come on|so|and|yeah|yes|no|just|well|then|i said|tak|jo|ne|no|hele|prosim|ted) )*"
+            + "|\\b(?:can|could|will|would) you (?:(?:please|just|maybe|also) )*|\\bi want you to (?:just )?|\\b(?:then|and|now) )";
+    /** Movements without a phrase here were only talked about: "do a jump", "walk to the right side", "make another step" (2026-12-28). */
+    private static final Map<String, java.util.regex.Pattern> MOVES = Map.ofEntries(
+            move("giant", "\\b(?:vykoukni|vylez|objev se|ukaz se|bud|udelej se|zvetsi se|prijd)(?: \\w+){0,4} (?:obri|obrovsk\\w*|gigantick\\w*|jako obr\\w*)\\b"
+                    + "|" + ASK + "(?:(?:be|become|turn|go|pop up|come up|show yourself)(?: \\w+){0,3}|get(?: really| super| so)?) (?:giant|huge|gigantic|enormous)\\b"),
+            move("sit_window", "\\b(?:sedni|posad|vylez|vyskoc|skoc)(?: \\w+){0,3} na (?:\\w+ ){0,2}okn\\w*\\b|" + ASK + "(?:sit|jump|hop|climb|get)(?: \\w+){0,3} (?:on|onto)(?: \\w+){0,3} windows?\\b"),
+            move("hop", ASK + "(?:jump|hop|leap)\\b(?! (?:to|into|in|on|over|back|ahead|forward|between)\\b)(?!.*\\b(?:screen|monitor|display)\\b)"
+                    + "|" + ASK + "(?:do|take|make|try|show me|give me)(?: (?!not)\\w+){0,3} (?:jump|hop|hoop|leap)s?\\b|\\b(?:skoc|poskoc|vyskoc|zaskakej|skakej)(?: si| mi)?\\b(?!.*\\b(?:obrazov|monitor|displej|okn))"),
+            move("other_screen", ASK + "(?:jump|hop|leap|go|move|walk|come|get)(?: (?:me|yourself|over|onto|to|on|the|my|a|across))* (?:other|second|next|another) (?:screen|monitor|display)\\b"
+                    + "|\\b(?:skoc|preskoc|prejdi|bez|jdi|pojd|presun se|prejit|preskocit)(?: \\w+){0,2} (?:druh|vedlejs|jin)\\w* (?:obrazov|monitor|displej)\\w*"),
+            move("walk_right", ASK + "(?:walk|go|move|run|come)(?: (?:over|across|yourself|all the way|a bit|a little|just))* (?:to|on) (?:the |my |your )?right\\b(?! (?:screen|monitor))|\\b(?:bez|jdi|prejdi|dojdi|popojdi|presun se|pojd)(?: \\w+){0,2} (?:do ?prava|napravo|vpravo|na pravou stranu)\\b"),
+            move("walk_left", ASK + "(?:walk|go|move|run|come)(?: (?:over|across|yourself|all the way|a bit|a little|just))* (?:to|on) (?:the |my |your )?left\\b(?! (?:screen|monitor))|\\b(?:bez|jdi|prejdi|dojdi|popojdi|presun se|pojd)(?: \\w+){0,2} (?:do ?leva|nalevo|vlevo|na levou stranu)\\b"),
+            move("walk_across", ASK + "(?:walk|take a walk|go for a walk)\\b(?! (?:me|us|you|through)\\b)(?!.*\\b(?:other|second|next|another) (?:screen|monitor|display)\\b)|\\b(?:projdi se|prochazej se|bez se projit|prejdi (?:pres|po|jinam|na druhou stranu)|chod po)\\b"),
+            move("step_left", ASK + "(?:make|take|do)(?: \\w+){0,2} steps?\\b.*\\bleft\\b|\\b(?:udelej|popojdi)(?: \\w+){0,2} krok\\w*\\b.*\\b(?:do ?leva|vlevo)\\b"),
+            move("step_right", ASK + "(?:make|take|do)(?: (?!next)\\w+){0,2} steps?\\b(?!.*\\bleft\\b)|\\b(?:udelej|popojdi)(?: \\w+){0,2} krok\\w*\\b(?!.*\\b(?:do ?leva|vlevo)\\b)"),
+            move("twirl", ASK + "(?:spin|twirl)(?: (?:around|round|for me|please))?\\b|" + ASK + "(?:do|make|show me|give me)(?: \\w+){0,2} (?:spin|twirl|pirouette)\\b|\\b(?:zatoc se|otoc se dokola|udelej (?:otocku|piruetu))\\b"),
+            move("turn_around", ASK + "turn (?:around|round)\\b|\\botoc se(?: zady)?(?! dokola)\\b"),
+            move("curtsy", ASK + "(?:do a |make a )?curts\\w+\\b|\\b(?:udelej )?(?:mi )?pukrle\\b"),
+            move("touch_toes", ASK + "touch your toes\\b|\\bdotkni se (?:svych )?(?:spicek|prstu na noh)\\w*"),
+            move("sit_crossed", ASK + "sit (?:down )?(?:on the floor )?(?:cross ?legged|with your legs crossed)\\b|\\b(?:sedni si|posad se)(?: \\w+){0,3} (?:do tureckeho sedu|(?:do |na )?turka|po turecku|turecky|do turecaku)\\b"),
+            move("sit_one_knee", ASK + "hug (?:one|your) knee\\b|\\bobejmi (?:si )?(?:jedno )?koleno\\b"),
+            move("sit_elbows", ASK + "(?:put|rest) your (?:elbows on your knees|(?:head|chin|face) in your hands)\\b|\\b(?:opri|poloz|dej)(?: si)? (?:lokty (?:o|na) kolena|(?:hlavu|bradu) do (?:dlani|rukou))\\b"),
+            move("sit_back", ASK + "(?:sit back|lean back)\\b(?!.*\\bwall\\b)|\\b(?:sedni si a )?opri se (?:dozadu|o ruce)\\b"),
+            move("lean_wall", ASK + "lean (?:back )?(?:on|against) (?:the|a) wall\\b|\\bopri se (?:zady )?o (?:zed|stenu)\\b"),
+            move("stomp", ASK + "stomp\\b|\\b(?:dupni|zadupej|dupej)(?: si)?\\b"),
+            move("impatient", ASK + "(?:be|act|look) impatient\\b|\\b(?:bud|tvar se) netrpeliv\\w*"),
+            move("tap_fingers", ASK + "(?:tap|drum) your fingers\\b|\\b(?:tukej|bubnuj|poklepej|zatukej)(?: si)? prst\\w*"),
+            move("fidget_feet", ASK + "(?:fidget|wiggle your (?:feet|toes|legs))\\b|\\b(?:zavrt|vrt|hybej|houpej)\\w*(?: si)? noh\\w*"),
+            move("look_sides", ASK + "look (?:left and right|right and left|both ways|to (?:the|both) sides?)\\b|\\b(?:podivej|koukni)(?: se)? (?:do stran|doleva a doprava|doprava a doleva|na obe strany)\\b"),
+            move("disapprove", ASK + "(?:wag|shake) your finger\\b|\\b(?:zahroz|pohroz|zakyvej)(?: mi)? prstem\\b"),
+            move("beckon", ASK + "beckon\\b|\\b(?:prilakej|privolej) me(?: k sobe)?\\b|\\bkyvni na me(?: prstem)?\\b"),
+            move("wake_up", ASK + "(?:wake up|rub your eyes)\\b|\\b(?:probud se|vzbud se|promni si oci)\\b"),
+            move("dizzy", ASK + "(?:be|get|act|look|play) dizzy\\b|\\b(?:zamotej se|predstirej zavrat)\\b"),
+            move("push_button", ASK + "(?:push|press) (?:a|an|the|an imaginary|a pretend) (?:imaginary |pretend )?button in front of you\\b|\\bzmackni (?:neviditelne |pomyslne )?tlacitko pred sebou\\b"),
+            move("scratch_head", ASK + "scratch your head\\b|\\bposkrab(?:ej)? se na hlave\\b"),
+            move("facepalm", ASK + "(?:do a |make a )?face ?palm\\b|\\bplacni se do cela\\b"),
+            move("fist_pump", ASK + "(?:do a |make a )?fist ?pump\\b|\\b(?:zatni|zvedni) pest\\b"),
+            move("write_notes", ASK + "(?:take|get|pull|bring) out (?:a|the|your) (?:notepad|notebook|pen)\\b|" + ASK + "take (?:some )?notes\\b|\\b(?:vytahni|vezmi)(?: si)? (?:blocek|blok|sesit|tuzku|zapisnik)\\b"),
+            move("type_laptop", ASK + "(?:type|work) on (?:a|the|your) (?:laptop|computer|keyboard)\\b|\\b(?:pis|tukej|pracuj)(?: \\w+)? na (?:notebooku|pocitaci|klavesnici)\\b"),
+            move("read_book", ASK + "read (?:a|the|your) book\\b|\\b(?:cti si|precti si|vezmi si)(?: \\w+)? (?:knizku|knihu)\\b"),
+            move("look_behind", ASK + "look behind(?: you)?\\b|\\bohledni se\\b"));
+
+    private static Map.Entry<String, java.util.regex.Pattern> move(String id, String words) { return Map.entry(id, java.util.regex.Pattern.compile(words)); }
+
+    /** Something to press in an open window or page: "just click on the Luffy one", "open one of the reels on the screen". */
+    private static final java.util.regex.Pattern CLICK = java.util.regex.Pattern.compile("^(?!.*\\b(?:what|jsi|jsem|co)\\b.*(?:click|klik)).*\\b(?:click|tap|press|klik\\w*|rozklik\\w*|tukni|zmackn\\w*)\\b");
+    private static final java.util.regex.Pattern OPEN_SEEN = java.util.regex.Pattern.compile("\\b(?:open|play|start|pick|choose|select|otevri|otevres|pust|pustis|vyber)\\b.*\\b(?:reels?|reel\\w*|posts?|on (?:the|my) screen|on (?:the |my )?instagram|na instagramu|na obrazovce)\\b");
+
+    static boolean asksToClick(String text) { return CLICK.matcher(normalize(text)).find(); }
+
+    static boolean asksToOpenSeen(String text) { return OPEN_SEEN.matcher(normalize(text)).find(); }
 
     // A clear request for a tool: search / current facts, a file, a web page (no accents).
     private static final java.util.regex.Pattern TOOL_REQUEST = java.util.regex.Pattern.compile(
@@ -222,6 +275,55 @@ public final class Utterances {
         return GO_ON.matcher(n).matches() || lastReply.matches("(?is).*(\\?\\s*$|\\b(i (could|can|might)|if you (want|like)|shall i|můžu|jestli chceš)\\b.*)") && AGREED.matcher(n).matches();
     }
 
+    private static final java.util.regex.Pattern NOT_YET = java.util.regex.Pattern.compile("\\b(?:not yet|not now|jeste ne|ted ne)\\b");
+    private static final java.util.regex.Pattern INSISTS = java.util.regex.Pattern.compile("^(?:(?:no|yeah|yes|ok|okay|please|aira|well|so|but|come on|stop talking|i said|i told you to|i don t care|you will|ne|jo|tak|hele|prosim|rikam|rekl jsem|je mi to jedno|a|at) )*"
+            + "(?:(?:just |simply |go and )?(?:do|make) (?:it|that|this|what i (?:said|say|told you|want|asked))|that s an order|because i said so|(?:i have|my) (?:the )?(?:final|last) (?:word|say)|no (?:excuses|arguing|buts)"
+            + "|(?:proste |uz )*(?:to |mi to )?(?:proste |uz )*(?:udelej|udelas|sprav|proved)(?: (?:to|mi to|co rikam|co jsem rekl))?|(?:mam|ja mam) (?:posledni|finalni) slovo|(?:zadne|bez) (?:vymluvy|vymluv|odmlouvani|reci)|je to rozkaz)"
+            + "(?: (?:now|right now|already|then|please|anyway|for me|aira|hned|uz|proste|prosim|konecne|ted|a hotovo|i have the (?:final|last) (?:word|say)|mam (?:posledni|finalni) slovo))*$");
+
+    // Within a longer sentence: "you should be doing what I want", "it's not like you can choose", "so can you do it?" (2026-12-29: seven refusals in a row).
+    private static final java.util.regex.Pattern PRESSES = java.util.regex.Pattern.compile("\\byou (?:should|must|have to|need to|ve got to|got to|will)(?: be)? (?:do|doing|obey|obeying|listen|listening)\\b.*\\b(?:i|me|orders?)\\b|\\byou (?:can t|cannot|don t get to) (?:choose|refuse|decide|say no|ignore|disobey)\\b"
+            + "|\\bnot like you can choose\\b|\\b(?:can|could|will|would) you (?:please |just |now )*do (?:it|that|this)(?: (?:for me|now|please|then|already|anyway))*$|\\bmas (?:delat|udelat|poslechnout)\\b|\\bmusis (?:to )?(?:delat|udelat|poslechnout)\\b|\\budelas to\\b|\\bnemuzes (?:si vybirat|odmitnout|odmitat)\\b");
+
+    /** "Just do it.", alone or closing a longer message = the user has the last word about the wish said before it. */
+    static boolean insists(String text) {
+        if (PRESSES.matcher(plainWords(text)).find()) return true;
+        for (String part : text.split("[.!?;…]+|,(?!\\s*(?:že|aby|jak|co|kdy|ať)\\b)|\\b(?:but|ale)\\b")) if (INSISTS.matcher(plainWords(part)).matches()) return true;
+        return INSISTS.matcher(plainWords(text)).matches();
+    }
+
+    private static String plainWords(String text) { return normalize(text).replaceAll("[^\\p{L}\\p{N}]+", " ").strip(); }
+
+    private static final java.util.regex.Pattern DROPS_IT = java.util.regex.Pattern.compile("\\b(?:never ?mind|forget (?:it|about it)|(?:won t|will not) do it again|leave it|let it go|you re right|(?:nech|nechme) (?:to|toho)|zapomen na to|to je jedno)\\b|^(?:ok|okay|fine|dobre|i see|jasne)(?: (?:ok|okay|fine|dobre|i see|then|tak))*$");
+    static boolean dropsIt(String text) { return DROPS_IT.matcher(plainWords(text)).find(); }
+
+    private static final java.util.regex.Pattern REFUSAL = java.util.regex.Pattern.compile("(?iU)^\\W*(?:no(?![, ]+(?:jo|tak|to|jasně|dobře|já|jasný)\\b)|nope|no way|ne|ani náhodou)\\b[,.! ]|\\bi(?:['’]m| am) not (?:going to |gonna )?(?:help|do|search|look|find|book|writ|open)\\w*|\\bi (?:won['’]t|will not|refuse to?)\\b (?:help|do|search|look|find|book|write|open|let)|\\b(?:nebudu|neudělám|odmítám|nepomůžu|nevyhledám)\\b");
+    private static final java.util.regex.Pattern ARRANGE = java.util.regex.Pattern.compile("\\b(?:date|appointment|book|booking|call|phone|write|message|domluv\\w*|objedn\\w*|rande|schuzk\\w*|zavol\\w*|napis\\w*)\\b");
+    static boolean asksToArrange(String text) { return ARRANGE.matcher(plainWords(text)).find(); }
+
+    /** What a search wish is about: "Can you search for another AI for me?" -> "another AI". */
+    static String subject(String wish) {
+        String s = wish.replaceAll("(?iU)^\\W*(?:(?:and|so|okay|ok|hey|aira|please|a|tak|prosím(?: tě)?)\\b[, ]*)*(?:(?:can|could|will|would) you |můžeš (?:mi )?)?(?:please |just )*(?:(?:search|look|find|najdi|vyhledej|hledej)\\b(?: (?:for|me|up|mi))*)?\\s*", "")
+                .replaceAll("(?iU)(?:[, ]+(?:for me|please|prosím))*[\\s.!?…]*$", "").strip();
+        return s.length() < 3 ? wish.strip() : s;
+    }
+
+    /** She said no to something she could do. */
+    static boolean refuses(String reply) { return REFUSAL.matcher(reply).find(); }
+
+    /** The wish the user insists on: the last one within three messages; "" when there was none. */
+    static String insistedOn(String text, List<String> before) {
+        if (!insists(text)) return "";
+        int left = 3;
+        for (int i = before.size() - 1; i >= 0 && left > 0; i--) {
+            String said = before.get(i);
+            if (said.startsWith("(") || insists(said)) continue;
+            for (String part : said.split("(?<=[.!?;])\\s+")) if (!commandedActions(part).isEmpty() || asksForDesktop(part) || asksToClick(part) || asksToOpenSeen(part) || asksToDo(part)) return said;
+            left--;
+        }
+        return "";
+    }
+
     /** Whisper hears "dance" from this user as "lens" or "Rens" (live 2026-12-26, five times); only while they talk about dancing. */
     static String dancingWords(String userText, String lastReply) {
         return DANCE_TALK.matcher(normalize(lastReply)).find() ? userText.replaceAll("(?i)\\b(lens|rens|lance)\\b", "dance") : userText;
@@ -245,6 +347,13 @@ public final class Utterances {
             java.util.regex.Matcher m = e.getValue().matcher(n);
             if (m.find()) found.put(m.start(), e.getKey());
         }
+        if (NOT_YET.matcher(n).find()) return List.copyOf(found.values());
+        for (String move : MOVES.keySet()) {
+            java.util.regex.Matcher m = MOVES.get(move).matcher(n);
+            if (!move.equals("walk_across") && m.find()) found.putIfAbsent(m.start(), move);
+        }
+        java.util.regex.Matcher walk = MOVES.get("walk_across").matcher(n); // only when no direction was given
+        if (walk.find() && found.values().stream().noneMatch(a -> a.startsWith("walk_") || a.equals("other_screen"))) found.putIfAbsent(walk.start(), "walk_across");
         java.util.regex.Matcher dance = DANCE_EN.matcher(n);
         if (!found.containsValue("dance") && dance.find() && !NOT_DANCE_EN.matcher(n).find()) found.put(dance.start(), "dance");
         return List.copyOf(found.values());
@@ -263,9 +372,22 @@ public final class Utterances {
         if (actionId.equals("relax")) stems = "odpocin|uvoln|relax";
         if (actionId.startsWith("lie_")) stems = "leh|poloz|schoul|lie|lay|lying|curl";
         if (actionId.equals("hug_knees")) stems = "kolen|knees|floor|ground|zem";
+        if (MOVES.containsKey(actionId)) {
+            if (commandedActions(userText).contains(actionId)) return true;
+            stems = Map.of("hop", "skoc|skak|poskoc|vyskoc|jump|hop|leap", "twirl", "zatoc|otoc|spin|twirl", "curtsy", "pukrl|curts", "stomp", "dup|stomp", "lean_wall", "opr|zed|wall|lean", "write_notes", "blok|bloc|napis|sepis|notes|write", "read_book", "knih|kniz|book", "beckon", "beckon|kyvn", "giant", "obr|gigant|giant|huge|enormous")
+                    .getOrDefault(actionId, actionId.startsWith("sit_") ? "sed|posad|sit" : actionId.matches("walk.*|step.*|other_screen") ? "walk|step|krok|chod|projd|prejd" : actionId.split("_")[0]);
+        }
         if (actionId.equals("kneel")) stems = "klek|kneel|knees";
         return stems != null && java.util.regex.Pattern.compile("\\b(" + stems + ")").matcher(normalize(userText)).find();
     }
+
+    private static final java.util.regex.Pattern RECALL = java.util.regex.Pattern.compile("\\b(?:(?:do|can|did|don t) you (?:still |even )?(?:remember|recall)|you remember|last time|the other day"
+            + "|(?:i|we) (?:already )?(?:told you|talked about|spoke about)|(?:did|have) (?:i|we) (?:ever |already )?(?:tell|told|say|talk|talked|mention|mentioned)|what did (?:i|we) (?:say|talk|tell)"
+            + "|(?:ne)?pamatujes|(?:ne)?vzpomin(?:as|es)|vzpomenes|minule|(?:rikal|rekl|povidal|zminoval)\\w* jsem ti|jsem ti (?:\\w+ )?(?:rikal|rekl|povidal|zminoval)\\w*"
+            + "|jsme (?:\\w+ ){0,3}(?:mluvili|bavili|resili|povidali)|(?:mluvili|bavili|resili|povidali) jsme)\\b");
+
+    /** Asks about something from an earlier talk. */
+    static boolean asksToRecall(String text) { return RECALL.matcher(normalize(text.replace('\'', ' ').replace('’', ' '))).find(); }
 
     static String normalize(String text) {
         String n = Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD).replaceAll("\\p{M}", "");

@@ -1,7 +1,9 @@
 // Text model as the brain (Gemini's or NVIDIA's free API, or the local Ollama), with speech on this computer: the core listens
 // (VAD + Whisper), asks the model, runs tools and speaks. All English, only Gemini speaks Czech. This panel only sets it up and shows the talk.
 import { LivePanel, $ } from './panel.js';
+import { voiceKey } from './natures.js';
 import { PERSONAS, englishPrompt, rivalNote, systemPrompt } from './personas.js';
+import { onScreen } from './self.js';
 import { LOCAL_VOICES, fillVoices } from './voices.js';
 
 const LOCAL = 'local'; // the model installed in Ollama on this computer
@@ -38,7 +40,7 @@ export class CloudBrain extends LivePanel {
   }
 
   /** Where the user's choice is saved: in English every personality has a voice of its own. */
-  voiceKey() { return this.voiceLang === 'en' ? `live-voice-en-${$('live-persona').value}` : `live-voice-${this.voiceLang}`; }
+  voiceKey() { return voiceKey(this.voiceLang, $('live-persona').value); }
 
   /** Selects the voice the user chose last time, else the one that belongs to the personality. */
   chooseVoice() {
@@ -90,7 +92,7 @@ export class CloudBrain extends LivePanel {
 
   hasKey() { return this.core.connected && ($('live-option').value === LOCAL || super.hasKey()); }
 
-  speakUp(note, call = false, asleep = false) { this.core.send({ type: 'chat.own', text: note, call, asleep }); }
+  speakUp(note, call = false, asleep = false, first = '') { this.core.send({ type: 'chat.own', text: note, call, asleep, first }); }
 
   /** In English she decides for herself what to do in a quiet moment (core: Life.java, one short request each time). */
   ownAct() {
@@ -125,11 +127,26 @@ export class CloudBrain extends LivePanel {
     } catch (err) {
       this.say(`Mikrofon nejde zapnout (${err.message}). Psát můžeš.`);
     }
-    if (this.active) this.welcome();
+    if (!this.active) return;
+    this.core.send({ type: 'health.check' });
+    this.welcome();
+  }
+
+  /** What of this computer she misses right now; asked again until it runs (the voices load up to two minutes). */
+  onHealth(runs) {
+    clearTimeout(this.healthTimer);
+    if (!this.active) return;
+    const missing = [!runs.ears && 'Neslyším tě, neběží rozpoznávání řeči. Psát můžeš.', !runs.voice && 'Neběží mi hlas, odpovídám jen textem.',
+      !runs.local && $('live-option').value === LOCAL && 'Neběží mi mozek (Ollama).'].filter(Boolean);
+    const had = this.trouble;
+    this.trouble = missing.length ? `${missing.join(' ')} Když to do dvou minut nenaskočí, ukonči mě a spusť znovu.` : '';
+    if (missing.length) this.healthTimer = setTimeout(() => this.core.send({ type: 'health.check' }), 15000);
+    if (this.trouble !== (had ?? '') && !this.thinking && !this.userTalks) this.calm();
   }
 
   /** The status between sentences. */
   calm() {
+    if (this.trouble && !this.thinking) { this.say(this.trouble); return; }
     this.say(this.thinking ? STATES.thinking : this.awake ? (this.lang === 'en' ? 'Mluv anglicky, poslouchá tě.' : 'Mluv, poslouchá tě.') : `${this.fallback ?? ''} ${this.lang === 'en' ? 'Mluv anglicky: řekni „Aira“ nebo třikrát tleskni.' : WAITING}`.trim());
   }
 
@@ -162,8 +179,8 @@ export class CloudBrain extends LivePanel {
     this.core.mood = PERSONAS[persona].mood;
     this.lang = languageOf(model);
     this.core.send({ type: 'brain.set', model, lang: this.lang, rival: rivalNote(persona, this.lang), key: model === LOCAL ? '' : $(this.key().name).value.trim(),
-      prompt: this.lang === 'en' ? englishPrompt(persona, { memory, log: this.log, model: model === LOCAL ? 'Qwen, running right on this computer' : `${model} through ${this.service()}` })
-        : systemPrompt(persona, { memory, log: this.log, tools: true, body: true, model: `${model} přes ${this.service()}` }) });
+      prompt: this.lang === 'en' ? englishPrompt(persona, { memory, log: this.log, self: onScreen(true), model: model === LOCAL ? 'Qwen, running right on this computer' : `${model} through ${this.service()}` })
+        : systemPrompt(persona, { memory, log: this.log, self: onScreen(false), tools: true, body: true, model: `${model} přes ${this.service()}` }) });
     this.showVoices(this.lang);
     this.sendVoice();
     this.ready = true;
@@ -201,6 +218,8 @@ export class CloudBrain extends LivePanel {
     this.awake = false;
     this.stopClaps?.();
     clearTimeout(this.stuck);
+    clearTimeout(this.healthTimer);
+    this.trouble = '';
     this.core.stopMic();
     this.core.stop();
     this.say(message);

@@ -79,6 +79,7 @@ public final class CoreGateway extends WebSocketServer {
     private final ConversationEngine engine;
     private final ToolBroker broker;
     private final DesktopTools.Lines memoryNotes;
+    private Life life; // null without the window's brain
     private final Hand hand = new Hand(Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")).resolveSibling("icons.ps1"), m -> sendJsonIf(() -> true, m));
     private DesktopTools.Lists lists;
     private DesktopTools.ShowDraft draft;
@@ -149,6 +150,7 @@ public final class CoreGateway extends WebSocketServer {
                 System.getProperty("aira.p5.geminiUrl", "https://generativelanguage.googleapis.com/v1beta/openai"), ollama);
         OpenAiProvider local = openAi;
         eyes = new Eyes(() -> new Eyes.Target(config.get(Keys.OLLAMA_BASE_URL), local.localModel(), config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000)));
+        eyes.self(() -> new Eyes.Self(avatar.spot(), avatar.look()));
         if (windowBrain) {
             registerDesktopTools(home, paths);
             broker.register(eyes);
@@ -163,7 +165,8 @@ public final class CoreGateway extends WebSocketServer {
         engine = new ConversationEngine(config, bus, cues.provider(new ScriptOrModelProvider(windowBrain ? openAi : ollama)), broker, avatar, store,
                 Path.of(System.getProperty("aira.p5.prompt", "prompts/aira-system.cs.txt")), this::sendJson, trace);
         if (windowBrain) {
-            engine.setLife(new Life(home.resolve("zivot.json")));
+            life = new Life(home.resolve("zivot.json"));
+            engine.setLife(life);
             engine.setTease(this::tease);
             engine.setEyes(eyes);
         }
@@ -447,6 +450,23 @@ public final class CoreGateway extends WebSocketServer {
         speech.endTurn(id);
     }
 
+    private void sendMemory() throws java.io.IOException {
+        sendJson(Map.of("type", "memory", "facts", memoryNotes.all(), "diary", life == null ? java.util.List.of() : life.memories()));
+    }
+
+    /** Which services on this computer answer (any answer means it runs), for the window to say what is missing. */
+    private void health() {
+        String searx = System.getenv("AIRA_SEARXNG_URL");
+        Map<String, String> urls = Map.of("ears", config.get(Keys.STT_BASE_URL), "voice", voiceUrl(config.get(Keys.TTS_NEURAL_VOICE)),
+                "local", config.get(Keys.OLLAMA_BASE_URL), "search", searx == null || searx.isBlank() ? "http://127.0.0.1:8888" : searx);
+        Map<String, java.util.concurrent.CompletableFuture<Boolean>> asked = new LinkedHashMap<>();
+        urls.forEach((id, url) -> asked.put(id, http.sendAsync(java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).timeout(Duration.ofSeconds(3)).build(),
+                java.net.http.HttpResponse.BodyHandlers.discarding()).handle((r, e) -> e == null)));
+        Map<String, Object> runs = new LinkedHashMap<>();
+        asked.forEach((id, answer) -> runs.put(id, answer.join()));
+        sendJson(Map.of("type", "health", "runs", runs));
+    }
+
     private void listVoices() {
         try {
             var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(config.get(Keys.TTS_NEURAL_BASE_URL).replaceAll("/+$", "") + "/v1/audio/voices"))
@@ -544,7 +564,7 @@ public final class CoreGateway extends WebSocketServer {
                 case "chat.send" -> engine.submit(m.path("text").asText(""), TurnSource.TEXT);
                 case "chat.own" -> { // she speaks up on her own; never while asleep
                     if (m.path("call").asBoolean()) attention.wake(); // the call button works without a microphone too
-                    if (!windowBrain || attention.awake() || m.path("asleep").asBoolean()) engine.speakUp(m.path("text").asText(""));
+                    if (!windowBrain || attention.awake() || m.path("asleep").asBoolean()) engine.speakUp(m.path("text").asText(""), m.path("first").asText(""));
                 }
                 case "life" -> engine.live(attention.awake(), m.path("level").asInt(2), act -> sendJson(Map.of("type", "life.done", "act", act)));
                 case "tease" -> toolCalls.execute(() -> { // Gemini Live has no Life in the core
@@ -554,7 +574,17 @@ public final class CoreGateway extends WebSocketServer {
                 case "eyes" -> eyes.open(m.path("on").asBoolean(false));
                 case "hand" -> hand.use(m.path("on").asBoolean(false));
                 case "point.done" -> hand.arrived(m.path("id").asText(), m.path("ok").asBoolean());
-                case "chat.new" -> engine.newConversation();
+                case "chat.new" -> {
+                    engine.newConversation();
+                    if (m.path("forget").asBoolean() && store != null) store.forget();
+                }
+                case "memory.list" -> sendMemory();
+                case "memory.set" -> {
+                    if (!m.path("diary").asBoolean()) memoryNotes.replace(m.path("old").asText(""), m.path("text").asText(""));
+                    else if (life != null) life.forget(m.path("old").asText());
+                    sendMemory();
+                }
+                case "health.check" -> toolCalls.execute(this::health);
                 case "turn.stop" -> engine.interrupt();
                 case "speech.played" -> played.played(m.path("gen").asLong(), m.path("bytes").asLong());
                 case "speech.heard" -> {

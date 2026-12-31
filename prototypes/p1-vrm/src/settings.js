@@ -1,6 +1,7 @@
 // AIRA Life's settings: tabs, cards and switches around the controls the call panel already has (index.html, panel.js).
 // The controls are moved here with their ids and handlers; cards only click through to the hidden <select> they mirror.
 import { $ } from './panel.js';
+import { giveNature } from './natures.js';
 import { PERSONAS, eyesOpen } from './personas.js';
 import { noticing } from './senses.js';
 import { roams } from './walk.js';
@@ -11,6 +12,7 @@ const TABS = [
   ['voice', 'Hlas', 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3'],
   ['brain', 'Mozek', 'M12 3l2.200 5.800L20 11l-5.800 2.200L12 19l-2.200-5.800L4 11l5.800-2.200zM19 17v4M17 19h4'],
   ['talk', 'Rozhovor', 'M4 5h16v11H9l-5 4z'],
+  ['memory', 'Paměť', 'M6 4h12v16l-6-4-6 4z'],
   ['window', 'Okno', 'M4 5h16v14H4zM4 9h16'],
 ];
 // Two colours of each personality's card.
@@ -109,6 +111,7 @@ export function buildSettings(bridge, core) {
     const o = who.selectedOptions[0];
     if (!await bridge.removeCharacter(o.value, o.textContent.replace(/ ·.*/, '')).catch(() => false)) return;
     localStorage.removeItem('live-character'); // back to Aira
+    giveNature('esper-zero');
     location.reload();
   }
   showKind();
@@ -136,6 +139,7 @@ export function buildSettings(bridge, core) {
   const walk = toggle(localStorage.getItem('live-walk') !== 'off', (on) => { localStorage.setItem('live-walk', on ? 'on' : 'off'); core.live?.sendEyes(); });
   const notice = toggle(noticing(), (on) => localStorage.setItem('live-notice', on ? 'on' : 'off'));
   const roam = toggle(roams(), (on) => localStorage.setItem('live-roam', on ? 'on' : 'off'));
+  const bored = toggle(localStorage.getItem('live-bored') !== 'off', (on) => localStorage.setItem('live-bored', on ? 'on' : 'off'));
   const quiet = toggle(false, (on) => bridge?.set('quiet', on));
   const top = toggle(true, (on) => bridge?.set('top', on));
   // Where she lives; one button for each screen, from the left.
@@ -173,6 +177,37 @@ export function buildSettings(bridge, core) {
   for (const b of zoom.children) b.addEventListener('click', () => localStorage.setItem('view-frame', b.dataset.frame));
   [...zoom.children].find((b) => b.dataset.frame === localStorage.getItem('view-frame'))?.click();
 
+  // What she knows about the user: each line can be corrected or deleted, the core keeps it (pamet.txt, zivot.json).
+  const facts = el('div', { className: 'facts' });
+  const diary = el('div', { className: 'facts' });
+  const change = (m) => {
+    if (!core.send({ type: 'memory.set', ...m })) { facts.replaceChildren(el('small', { textContent: 'Jádro AIRY neběží, paměť teď nejde změnit.' })); return; }
+    if (core.live?.active) core.live.connect(); // her instructions hold what she knows
+  };
+  const newFact = el('input', { type: 'text', maxLength: 300, placeholder: 'Třeba: Mám psa Bertíka.' });
+  newFact.setAttribute('aria-label', 'Co si má pamatovat');
+  const addFact = el('form', { className: 'fact', onsubmit: (e) => { e.preventDefault(); if (newFact.value.trim()) change({ old: '', text: newFact.value }); newFact.value = ''; } }, newFact, el('button', { type: 'submit', className: 'plain', textContent: 'Přidat' }));
+  core.onMemory = (m) => {
+    const line = (text, isDiary) => {
+      const words = isDiary ? el('span', { textContent: text }) : el('input', { type: 'text', maxLength: 300, value: text, onchange: (e) => change({ old: text, text: e.target.value.trim() || text }) });
+      if (!isDiary) words.setAttribute('aria-label', 'Upravit, co ví');
+      const gone = button('Smazat', () => change({ old: text, text: '', diary: isDiary }));
+      gone.setAttribute('aria-label', `Smazat: ${text}`);
+      return el('div', { className: 'fact' }, words, gone);
+    };
+    facts.replaceChildren(...(m.facts.length ? m.facts.map((x) => line(x, false)) : [el('small', { textContent: 'Zatím nic. Řekni jí „pamatuj si, že…“, nebo to napiš sem.' })]));
+    diary.replaceChildren(...m.diary.map((x) => line(x, true)));
+    diary.closest('section').hidden = !m.diary.length;
+  };
+  // Which parts of her run on this computer.
+  const running = el('div', {});
+  const PARTS = [['voice', 'Hlas', 'Bez něj odpovídá jen textem.'], ['ears', 'Sluch', 'Bez něj jí můžeš jen psát.'], ['search', 'Hledání na webu', 'Bez něj hledá záložní cestou.'], ['local', 'Místní mozek', 'Potřebuje ho místní model a čtení obrazovky.']];
+  core.onHealth = (runs) => running.replaceChildren(...PARTS.map(([id, name, hint]) => row(name, runs[id] ? '' : `${hint} Ukonči Airu a spusť ji znovu.`, el('span', { className: runs[id] ? 'runs' : 'runs not', textContent: runs[id] ? 'Běží' : 'Neběží' }))));
+  const refresh = (id) => {
+    if (id === 'memory' && !core.send({ type: 'memory.list' })) facts.replaceChildren(el('small', { textContent: 'Jádro AIRY neběží, paměť teď nejde načíst.' }));
+    if (id === 'brain' && !core.send({ type: 'health.check' })) running.replaceChildren(el('small', { textContent: 'Jádro AIRY neběží. Ukonči Airu a spusť ji znovu zástupcem na ploše.' }));
+  };
+
   const pages = {
     look: [section('Kdo to je', kinds, faces, added, note, away),
       section('Jak ji vidíš', row('Záběr', '', zoom, true), row('Velikost', '', $('scale')), row('Otočení', '', $('turn')), row('Kam se dívá', '', $('look')))],
@@ -184,10 +219,11 @@ export function buildSettings(bridge, core) {
     voice: [section('Její hlas', ownVoices ? models : voices),
       section('Zvuk', row('Tichý režim', 'Odpovídá jen textem v bublině.', quiet), row('Mikrofon', $('live-mic'), $('live-level')))],
     brain: [section('Čím myslí', row('Druh', 'Změna znovu načte postavu.', $('live-brain'), true), ...(ownVoices ? [] : [el('div', { className: 'pref-label' }, $('live-option-label')), models])),
-      section('Klíče', ...keys, el('small', { textContent: 'Uloží se jen v tomhle počítači. Místní model klíč nepotřebuje.' }))],
-    talk: [section('Poslední rozhovor', $('live-log'), $('live-chat')), section('Historie', row('Smazat rozhovor', 'Zapomene, o čem jste mluvili.', $('live-forget-log')))],
+      section('Klíče', ...keys, el('small', { textContent: 'Uloží se jen v tomhle počítači. Místní model klíč nepotřebuje.' })), section('Co právě běží', running)],
+    talk: [section('Poslední rozhovor', $('live-log'), $('live-chat')), section('Historie', row('Smazat rozhovor', 'Už se k němu nevrátí ani v paměti. Zapsaná fakta zůstanou v záložce Paměť.', $('live-forget-log')))],
+    memory: [section('Co o tobě ví', facts, addFact, el('small', { textContent: 'Uložené v tomhle počítači. Online mozek to při hovoru dostane.' })), section('Co si sama poznamenala', diary)],
     window: [section('Na ploše', row('Vždy navrchu', 'Ostatní okna ji nezakryjí.', top), row('Obrazovka', 'Tady bydlí.', screens, true),
-      row('Přechází mezi monitory', 'Dojde si i pro věc na jiném monitoru a pak se vrátí. Vypnuté: zůstane na svém, přenést ji můžeš jen ty.', roam), row('Pozice', 'Stojí vždycky dole, zvednutá spadne.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
+      row('Když se nudí, lehne si', 'Po pár minutách ticha si na chvíli lehne nebo sedne na zem a pobrukuje si. Když v počítači něco hraje, je potichu.', bored), row('Přechází mezi monitory', 'Dojde si i pro věc na jiném monitoru a pak se vrátí. Vypnuté: zůstane na svém, přenést ji můžeš jen ty.', roam), row('Pozice', 'Stojí vždycky dole, zvednutá spadne.', button('Vrátit do rohu', () => bridge?.set('home', true)))),
       section('Aplikace', row('Schovat', 'Vrátí ji ikona u hodin.', button('Schovat', () => bridge?.hide())), row('Ukončit', 'Vypne postavu i jádro.', button('Ukončit', () => bridge?.set('quit', true), 'plain danger')))],
   };
 
@@ -228,6 +264,7 @@ export function buildSettings(bridge, core) {
       $(`page-${t}`).hidden = !on;
     }
     body.scrollTop = 0;
+    if (root.classList.contains('settings')) refresh(id);
     localStorage.setItem(TAB_KEY, id);
   }
   const saved = localStorage.getItem(TAB_KEY);
@@ -240,6 +277,7 @@ export function buildSettings(bridge, core) {
     root.style.setProperty('--left', `${p?.side === 'left' ? p.width : 0}px`);
     root.style.setProperty('--right', `${p?.side === 'right' ? p.width : 0}px`);
     root.style.setProperty('--up', `${p?.extra ?? 0}px`);
+    root.style.setProperty('--down', `${p?.under ?? 0}px`);
     window.dispatchEvent(new Event('resize'));
   });
 
@@ -247,6 +285,7 @@ export function buildSettings(bridge, core) {
     open(tab) {
       if (tab) show(tab);
       root.classList.add('settings');
+      refresh(localStorage.getItem(TAB_KEY));
       sessionStorage.setItem('settings-open', '1'); // choosing a character reloads the page
       bridge?.set('panel', true);
       if (bridge) drawScreens();

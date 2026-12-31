@@ -3,7 +3,7 @@
 // Upper-body and additive gestures run on the gesture layer over any base, also while sitting.
 // Emotions change face and posture.
 import * as THREE from 'three';
-import { GESTURE_ALIASES, LOW_STATES, REACTIONS, RULES } from './catalog.js';
+import { GESTURE_ALIASES, LOW_STATES, REACTIONS, RULES, SCENES } from './catalog.js';
 
 export class Director {
   constructor({ mixer, catalog, gestures, life }) {
@@ -13,8 +13,10 @@ export class Director {
     this.life = life;
     this.state = null;
     this.current = null; // { action, clip, entry }
-    this.oneShot = null; // { action, kind, fadeOut }
-    this.fades = new Map(); // action -> { weight, from, to, t, dur }
+    this.oneShot = null; // { action, kind, fadeOut }; without `action` a movement laid over the body (flow.js)
+    this.scene = null; // { parts, next, wait, mirror } the rest of what she is doing by herself
+    this.sceneCount = 0;
+    this.fades = new Map(); // action -> { weight, speed, from, v0, to, t, dur }
     this.time = 0;
     this.idleTime = 0;
     this.sinceAction = 0;
@@ -36,8 +38,8 @@ export class Director {
    *
    * Weights are faded here, not with three's fadeIn/fadeOut/crossFadeTo: those always fade out from
    * weight 1, so a new request in the middle of a cross-fade made the outgoing pose jump (the live test
-   * measured a 23 deg arm jump in one frame). Every active action moves linearly from its current weight
-   * to its target over the same time, so the weights keep summing to 1 even when fades are interrupted.
+   * measured a 23 deg arm jump in one frame). Every active action goes from its current weight and speed to its
+   * target over the same time, starting and stopping softly, so the weights keep summing to 1 even when fades are interrupted.
    */
   play(clip, { fade = 0.6, once = false } = {}) {
     const action = this.mixer.clipAction(clip);
@@ -51,9 +53,10 @@ export class Director {
     action.clampWhenFinished = once;
     action.setEffectiveTimeScale(1).setEffectiveWeight(startWeight).play();
     for (const [a, f] of this.fades) {
-      if (a !== action) Object.assign(f, { from: f.weight, to: 0, t: 0, dur: fade });
+      if (a !== action) Object.assign(f, { from: f.weight, v0: f.speed, to: 0, t: 0, dur: fade });
     }
-    this.fades.set(action, { weight: startWeight, from: startWeight, to: 1, t: 0, dur: fade });
+    const speed = this.fades.get(action)?.speed ?? 0;
+    this.fades.set(action, { weight: startWeight, speed, from: startWeight, v0: speed, to: 1, t: 0, dur: fade });
     const prevBones = this.current?.clip.userData.humanBones ?? new Set();
     this.current = { action, clip };
     const bones = new Set([...clip.userData.humanBones, ...prevBones]);
@@ -69,9 +72,29 @@ export class Director {
   /** Standing and not busy standing up: full-body one-shots are authored standing. */
   get standing() { return this.state !== 'sitting' && !LOW_STATES.includes(this.state) && this.oneShot?.kind !== 'sitExit'; }
 
+  /** Can she play this one now? `anywhere` = also sitting or against a wall, without getting up; lying down her arms hold her. */
+  fits(e) {
+    if (e.layer !== 'body') return true;
+    return this.standing || Boolean(e.anywhere) && !['lying', 'tummy'].includes(this.state) && this.oneShot?.kind !== 'sitExit';
+  }
+
+  /** On her own feet in a quiet pose: her weight, sway and steps go on (flow.js). */
+  get onFeet() { return this.standing && !this.walking && !this.oneShot?.action && Boolean(this.current?.entry); }
+
+  /** Ends what she is doing by herself, softly. */
+  settle() {
+    if (this.scene) this.gestures.stopAll();
+    this.scene = null;
+    this.life.flow?.release();
+    if (this.oneShot && !this.oneShot.action) this.oneShot = null;
+  }
+
   setState(state) {
     if (state === this.state && !this.pendingState) return;
+    this.settle();
     const leavingSit = this.state === 'sitting' && state !== 'sitting';
+    const flat = (s) => s === 'lying' || s === 'tummy';
+    const kneel = this.state && flat(this.state) !== flat(state) && state !== 'kneeling' && this.catalog.get('kneel')?.clip;
     this.state = state;
     this.life.setActivity(state);
     this.idleTime = 0;
@@ -85,6 +108,10 @@ export class Director {
         this.oneShot = { action: this.play(exit.clip, { fade: exit.fadeIn, once: true }), kind: 'sitExit', fadeOut: exit.fadeOut };
         return;
       }
+    }
+    if (kneel) { // down to the ground and up again over her knees
+      this.oneShot = { action: this.play(kneel, { fade: 0.8, once: true }), kind: 'sitExit', fadeOut: 0.9 };
+      return;
     }
     this.enterBase(state);
   }
@@ -107,8 +134,10 @@ export class Director {
   /** Emotion reaction: face + posture; an optional gesture tag. */
   react(emotion, intensity = 0.8) {
     const r = REACTIONS[emotion] ?? REACTIONS.neutral;
+    const news = this.life.emotion !== r.expression;
     this.life.setEmotion(r.expression ?? 'neutral', intensity);
-    if (r.tag) this.perform(r.tag);
+    // The body joins in only with a strong new feeling and when it has nothing else to do.
+    if (r.tag && news && intensity >= 0.6 && this.auto !== false && !this.oneShot && !this.walking && !this.life.lifted && !this.life.props?.busy) this.perform(r.tag);
   }
 
   /**
@@ -117,7 +146,7 @@ export class Director {
    */
   perform(tag, { force = false } = {}) {
     const key = GESTURE_ALIASES[tag] ?? tag;
-    const usable = (e) => e.layer !== 'base' && (e.layer !== 'body' || (this.standing && this.state !== 'thinking'))
+    const usable = (e) => e.layer !== 'base' && (e.layer !== 'body' || (this.fits(e) && this.state !== 'thinking'))
       && !(e.layer === 'gesture' && this.oneShot);
     const e = this.pick(key, usable, { ignoreCooldown: force });
     return e ? this.run(e) : null;
@@ -126,7 +155,14 @@ export class Director {
   /** Plays one catalog entry (gesture, additive or full-body one-shot). Returns its id. */
   run(e) {
     this.log.push({ t: +(performance.now() / 1000).toFixed(3), run: e.id, layer: e.layer });
-    if (e.layer === 'body') {
+    if (e.layer === 'body') this.life.props?.stop();
+    if (e.layer === 'body' && e.clip.parts) {
+      this.settle();
+      this.gestures.stopAll();
+      this.life.flow.play(e.clip, { scale: this.life.gown ? e.gown ?? 1 : 1 }); // a knee lifted high would go through a stiff gown
+      this.oneShot = { kind: e.id };
+    } else if (e.layer === 'body') {
+      this.settle();
       this.gestures.stopAll();
       this.oneShot = { action: this.play(e.clip, { fade: e.fadeIn, once: true }), kind: e.id, fadeOut: e.fadeOut };
     } else {
@@ -154,20 +190,50 @@ export class Director {
 
   /** Ends a running full-body one-shot (dance) now, back to the base of the current state. */
   stopOneShot() {
-    if (this.oneShot) this.onFinished(this.oneShot.action);
+    if (this.oneShot?.action) this.onFinished(this.oneShot.action);
+    else this.settle();
   }
 
   /** Advances the weight fades; call before mixer.update. */
   updateWeights(dt) {
     for (const [action, f] of this.fades) {
       f.t = Math.min(f.dur, f.t + dt);
-      f.weight = f.dur > 0 ? f.from + (f.to - f.from) * (f.t / f.dur) : f.to;
-      action.setEffectiveWeight(f.weight);
+      const was = f.weight;
+      const k = f.dur > 0 ? f.t / f.dur : 1;
+      f.weight = f.from + (f.to - f.from) * k * k * (3 - 2 * k) + f.v0 * f.dur * k * (1 - k) ** 2;
+      if (dt > 0) f.speed = (f.weight - was) / dt;
+    }
+    const sum = [...this.fades.values()].reduce((a, f) => a + Math.max(0, f.weight), 0) || 1;
+    for (const [action, f] of this.fades) {
+      action.setEffectiveWeight(Math.max(0, f.weight) / sum);
       if (f.to === 0 && f.t >= f.dur) {
         action.stop();
         this.fades.delete(action);
       }
     }
+  }
+
+  /** The next movement of the scene starts while the last one is still on its way back. */
+  playScene(dt) {
+    const s = this.scene;
+    if (!s) return;
+    s.wait -= dt;
+    if (s.wait > 0) return;
+    const [id, how] = s.parts[s.next];
+    const e = this.catalog.get(id);
+    s.next += 1;
+    if (s.next === s.parts.length) this.scene = null;
+    if (!e?.clip) return;
+    const speed = 0.9 + Math.random() * 0.2;
+    this.log.push({ t: +(performance.now() / 1000).toFixed(3), run: e.id, layer: 'scene' });
+    if (e.layer === 'gesture') {
+      this.gestures.play(e, e.clip);
+      s.wait = e.clip.duration - e.fadeOut;
+    } else {
+      this.life.flow.play(e.clip, { ...how, speed, mirror: s.mirror });
+      s.wait = Math.max(0.5, e.clip.tail - 0.1) / speed;
+    }
+    this.oneShot = { kind: e.id };
   }
 
   update(dt) {
@@ -184,7 +250,10 @@ export class Director {
         }
       }
     }
-    if (this.auto === false || this.oneShot) return;
+    if (this.scene && (this.auto === false || this.life.lifted) || this.life.lifted && this.life.flow.busy) this.settle();
+    if (this.oneShot && !this.oneShot.action && !this.life.flow.busy && !this.gestures.busy && !this.scene) this.oneShot = null;
+    this.playScene(dt);
+    if (this.auto === false || this.oneShot || this.life.lifted || this.life.props?.busy) return;
     if (this.state === 'listening' && !this.gestures.busy) {
       this.backTimer += dt;
       if (this.backTimer > RULES.backchannelEvery[this.backCount % RULES.backchannelEvery.length]) {
@@ -193,9 +262,13 @@ export class Director {
         this.backCount += 1;
       }
     }
+    this.sinceAction += dt;
+    if ((this.state === 'sitting' || LOW_STATES.includes(this.state)) && this.sinceAction > RULES.idleActionCooldown) {
+      this.sinceAction = 0;
+      this.perform('bored:move'); // she does not sit like a statue
+    }
     if (this.state !== 'idle') return;
     this.idleTime += dt;
-    this.sinceAction += dt;
     this.variantTimer += dt;
     if (this.variantTimer > RULES.idleVariantEvery[this.variantCount % RULES.idleVariantEvery.length]) {
       this.variantTimer = 0;
@@ -206,7 +279,9 @@ export class Director {
         this.enterBase('idle');
       }
     } else if (this.idleTime > RULES.idleActionAfter && this.sinceAction > RULES.idleActionCooldown) {
-      this.perform('idle:action');
+      this.sinceAction = 0;
+      this.scene = { parts: SCENES[this.sceneCount % SCENES.length], next: 0, wait: 0, mirror: Math.random() < 0.5 };
+      this.sceneCount += 1;
     }
   }
 }

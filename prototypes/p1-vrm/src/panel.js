@@ -31,7 +31,7 @@ export class LivePanel {
       this.log = [];
       localStorage.removeItem('aira-log');
       this.draw();
-      this.core.send({ type: 'chat.new' });
+      this.core.send({ type: 'chat.new', forget: true });
       if (this.active) this.connect();
     };
     $('live-chat').onsubmit = (e) => {
@@ -72,7 +72,10 @@ export class LivePanel {
   }
 
   /** Nobody is talking and nothing is being thought about. */
-  canSpeakUp() { return Boolean(this.active && this.ready && !this.core.speakingSince && !this.thinking && !this.hearing?.() && (this.awake || this.level() === 3)); }
+  canSpeakUp() { return Boolean(this.active && !this.core.speech.silent && this.ready && !this.core.speakingSince && !this.thinking && !this.hearing?.() && (this.awake || this.level() === 3)); }
+
+  /** The microphone off in the middle of a call: the tracks give silence, whoever opened them. Called all the time, a new one may come. */
+  holdMic() { for (const s of [this.stream, this.core.micStream]) s?.getTracks().forEach((t) => { t.enabled = !this.micOff; }); }
 
   /** In a call, or for a moment without one: only her voice, no microphone. */
   get online() { return this.active || this.brief; }
@@ -101,13 +104,14 @@ export class LivePanel {
     if (!this.active) this.ready = false;
   }
 
-  /** The user did something to her: she answers aloud, with or without a call. `urgent` = also over her own words; `still()` = it is still going on. */
-  async react(note, { urgent = false, still = () => true } = {}) {
-    if (!urgent && (this.core.speakingSince || this.thinking)) return;
+  /** The user did something to her: she answers aloud, with or without a call. `urgent` = also over her own words; `still()` = it is still going on; `first` = {cs, en} said at once. */
+  async react(note, { urgent = false, still = () => true, first = null } = {}) {
+    if (this.core.speech.silent || !urgent && (this.core.speakingSince || this.thinking)) return;
     if (!await this.warm() || !still()) return;
     this.quietFrom = performance.now();
     if (this.core.speakingSince || this.thinking) await this.hush();
-    this.speakUp(note[this.lang === 'en' ? 'en' : 'cs'], false, true);
+    const lang = this.lang === 'en' ? 'en' : 'cs';
+    this.speakUp(note[lang], false, true, first?.[lang] ?? '');
   }
 
   /** Stops her in the middle of a sentence. */
@@ -115,6 +119,7 @@ export class LivePanel {
 
   /** She reacts to something at once: {cs, en} stage direction. */
   own(note) {
+    if (this.core.speech.silent) return;
     this.quietFrom = performance.now();
     this.speakUp(note[this.lang === 'en' ? 'en' : 'cs'], false, this.level() === 3);
   }
@@ -234,6 +239,7 @@ export class LivePanel {
     else this.log.push({ who, text: text.trimStart(), persona, ...(this.lang === 'en' && { lang: 'en' }) });
     this.newLine = whole;
     this.log.splice(0, this.log.length - LOG_LINES);
+    if (who === 'Ty') this.core.moments?.said(this.log.at(-1).text);
     localStorage.setItem('aira-log', JSON.stringify(this.log));
     this.draw();
   }

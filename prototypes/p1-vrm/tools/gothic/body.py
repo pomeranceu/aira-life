@@ -1,4 +1,4 @@
-"""Step 1 of 2: blender -b --factory-startup -P body.py -- goticka-model.glb (or princezna-, yandere-model.glb) reference.vrm out.glb
+"""Step 1 of 2: blender -b --factory-startup -P body.py -- goticka-model.glb (or princezna-, yandere-, hackerka-model.glb) reference.vrm out.glb
 Arms from the A pose to the reference's T pose, about a third of the triangles, feet on the ground, end bones for the springs."""
 import json
 import struct
@@ -21,6 +21,9 @@ if "princezna" in SRC:
 if "yandere" in SRC:
     KEEP = {"Boot_L": .13, "Boot_R": .13, "Culik_L": .2, "Culik_R": .2, "Hair_Cap": .14, "Ramena": .3, "Retezy": .35, "Spodni_Top": .2,
             "Tilko": .4, "Masle_L": .25, "Masle_R": .25, "Puncocha_L": .4, "Puncocha_R": .3, "Obvaz": .4}
+
+if "hackerka" in SRC:
+    KEEP = {"Bob": .15, "Boot_L": .15, "Boot_R": .15, "Bunda": .2, "Kapuce": .3, "Kratasy": .15, "Top": .3, "Potisk": .5, "Puncocha_L": .4, "Puncocha_R": .4, "Ramena": .4}
 
 b = open(REF, "rb").read()
 doc = json.loads(b[20:20 + struct.unpack("<I", b[12:16])[0]])
@@ -57,7 +60,9 @@ for a in list(bpy.data.actions):
 for p in arm.pose.bones:
     p.matrix_basis = Matrix.Identity(4)
 bpy.context.view_layer.update()
-
+if "hackerka" in SRC:  # the cage of her short hair kept the names of a skirt
+    for x in arm.data.bones:
+        x.name = x.name.replace("Skirt_Base", "Hair_Cage")
 
 
 def armpits():
@@ -116,7 +121,7 @@ def armpits():
     w = w[same]
     write(skin, w)
     for o in meshes:  # sleeveless tops stay on the body
-        if o.name.split(".")[0] in ("Tilko", "Spodni_Top"):
+        if o.name.split(".")[0] in ("Tilko", "Spodni_Top", "Top"):
             write(o, np.zeros(len(o.data.vertices)))
     print("GOT armpits", len(P), "on the arm", round(float(w.mean()), 3))
 
@@ -286,7 +291,9 @@ if "princezna" in SRC:
 if "yandere" in SRC:
     DARK["HAIR"] = (.74, .42, .54)
     DARK = {"YA_Tilko": (.62, .58, .70), "YA_Obvaz": (.70, .58, .62), "YA_Jizva": None, "YA_Naplast": None, **DARK}
-REACH = {"Culik_L": .035, "Culik_R": .035, "Hair_Cap": .035, "Hair": .035, "Face": .04, "Hair_Long": .035}
+if "hackerka" in SRC:  # red lining and hair tips stay red in the shade, what shines has none
+    DARK = {"CY_Neon": None, "CY_Azur": None, "CY_Cervena": None, "CY_Podsivka": (.66, .42, .50), "PR_Vlasy": (.50, .42, .54), "CY_": (.36, .34, .46), **DARK}
+REACH = {"Bob": .035, "Culik_L": .035, "Culik_R": .035, "Hair_Cap": .035, "Hair": .035, "Face": .04, "Hair_Long": .035}
 RAYS = 18
 verts, faces = [], []
 for o in meshes:

@@ -14,7 +14,7 @@ DATA = os.environ.get("AIRA_NEXT_DATA", r"D:\AI\AIRA-Next-data")
 CATALOG = os.path.join(HERE, "..", "src", "catalog.json")
 
 LAYERS = {"base", "body", "gesture", "additive"}
-TAG = re.compile(r"^(state|action|sentence|idle|listen|emotion|sit):[a-z0-9-]+$|^custom$")
+TAG = re.compile(r"^(state|action|sentence|idle|listen|emotion|sit|bored|moment):[a-z0-9-]+$|^custom$")
 ID = re.compile(r"^[a-z0-9-]+$")
 FINGERS = [f + s for f in ("Thumb", "Index", "Middle", "Ring", "Little") for s in ("Metacarpal", "Proximal", "Intermediate", "Distal")]
 BONES = {"hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw"}

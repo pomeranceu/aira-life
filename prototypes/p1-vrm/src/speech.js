@@ -3,6 +3,7 @@
 // playing, so it stays in sync with what is heard. Vowel shapes come from the text: syllable peaks of
 // the envelope are matched in order to the vowels of the sentence, and neighbouring vowels cross-fade.
 
+import { voiceGain, softTop, TOP } from './loudness.js';
 import { VISEME_OF } from './lipsync.js';
 import { MouthTrack, loadVowels } from './vowels.js';
 
@@ -71,6 +72,10 @@ const ENVELOPE_LOOKAHEAD = 0.04;
 const TRACK_LOOKAHEAD = 0.045; // the mouth's damping in life.js, measured
 const LIP_SMOOTHNESS = 0.035; // node smooth-damp time (library default 0.05)
 
+// All her voices are 24 kHz. At the device's own rate every streamed chunk was resampled on its own and clicked at each seam
+// (measured 2026-12-28 at 44.1 kHz: 3-40 clicks in 5 s of speech); now the whole output is resampled at once.
+export const voiceContext = () => new AudioContext({ sampleRate: 24000 });
+
 export class SpeechPlayer {
   constructor(life) {
     this.life = life;
@@ -118,7 +123,7 @@ export class SpeechPlayer {
 
   async load(name) {
     if (this.items.has(name)) return this.items.get(name);
-    this.ctx ??= new AudioContext();
+    this.ctx ??= voiceContext();
     const [audio, text] = await Promise.all([
       fetch(`./speech/${name}.wav`).then((r) => r.arrayBuffer()),
       fetch(`./speech/${name}.txt`).then((r) => r.text()),
@@ -160,10 +165,12 @@ export class SpeechPlayer {
    * (delay by audioDelay -> volume -> speakers, + the recording tap). Used for files and for the
    * sentences streamed by the core (P5).
    */
-  connect(src, lips) {
+  connect(src, lips, voice = document.getElementById('live-voice')?.value) {
     // The analysis sees the audio at once; what is heard (and recorded) is delayed by audioDelay.
     if (lips) src.connect(lips);
-    src.connect(this.output().delay);
+    const loud = this.ctx.createGain(); // after the lips: their profiles were made at the voice's own level
+    loud.gain.value = voiceGain(voice) / TOP;
+    src.connect(loud).connect(this.output().shaper);
   }
 
   /**
@@ -173,13 +180,24 @@ export class SpeechPlayer {
   silenceNow() {
     if (!this.out) return;
     const g = this.out.gain.gain;
-    const level = g.value || (new URLSearchParams(location.search).get('mute') === '1' ? 0 : 1);
     const t = this.ctx.currentTime;
     g.cancelScheduledValues(t);
     g.setValueAtTime(g.value, t);
     g.linearRampToValueAtTime(0, t + 0.005);
     g.setValueAtTime(0, t + this.audioDelay + 0.02);
-    g.linearRampToValueAtTime(level, t + this.audioDelay + 0.04);
+    g.linearRampToValueAtTime(this.level, t + this.audioDelay + 0.04); // never g.value: stopped twice in a row she stayed quiet for good
+  }
+
+  /** ?mute=1 (automated tests): same audio clock and timing, silent output. */
+  get level() { return this.silent || new URLSearchParams(location.search).get('mute') === '1' ? 0 : 1; }
+
+  /** Her voice off or on again (the button in her panel); music goes on. */
+  setSilent(on) {
+    this.silent = on;
+    if (!this.out) return;
+    const g = this.out.gain.gain;
+    g.cancelScheduledValues(this.ctx.currentTime);
+    g.setTargetAtTime(this.level, this.ctx.currentTime, 0.02);
   }
 
   /** The shared output path, created on first use. */
@@ -187,19 +205,21 @@ export class SpeechPlayer {
     if (!this.out) {
       const delay = this.ctx.createDelay(1);
       delay.delayTime.value = this.audioDelay;
-      // ?mute=1 (automated tests): same audio clock and timing, silent output.
       const gain = this.ctx.createGain();
-      gain.gain.value = new URLSearchParams(location.search).get('mute') === '1' ? 0 : 1;
+      gain.gain.value = this.level;
+      const shaper = this.ctx.createWaveShaper();
+      shaper.curve = softTop();
+      shaper.connect(delay);
       delay.connect(gain).connect(this.ctx.destination);
       if (this.tap) delay.connect(this.tap); // recording: full volume even when the speakers are muted
-      this.out = { delay, gain };
+      this.out = { shaper, delay, gain };
     }
     return this.out;
   }
 
   /** Audio stream of everything spoken from now on (for screen recordings). */
   recordStream() {
-    this.ctx ??= new AudioContext();
+    this.ctx ??= voiceContext();
     if (!this.tap) {
       this.tap = this.ctx.createMediaStreamDestination();
       // Continuous silence: without samples between sentences the WebM muxer squeezed the timeline

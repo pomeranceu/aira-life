@@ -8,7 +8,11 @@ import { buildClips, completeClip, repeatClip, upperBodyClip } from './clips.js'
 import { asVrm1, borrowClips, characterMenu, faceForward } from './avatar.js';
 import { loadBvhClip, loadMixamoClip } from './mixamo.js';
 import { startHarness } from './harness.js';
-import { Life, VISEMES, movesClip, relaxedClip } from './life.js';
+import { makeBlush } from './blush.js';
+import { Skirt } from './skirt.js';
+import { Props } from './props.js';
+import { Flow, compileMove } from './flow.js';
+import { Life, VISEMES, relaxedClip } from './life.js';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { Director } from './director.js';
 import { SpeechPlayer } from './speech.js';
@@ -38,6 +42,7 @@ camera.position.set(0, 1.35, 3.2);
 const controls = new OrbitControls(camera, canvas);
 controls.target.set(0, 1.1, 0);
 controls.enableDamping = true;
+controls.enabled = !OVERLAY; // on the desktop the mouse moves her window, not the camera, also while she loads
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8fa8, 1.6));
 const key = new THREE.DirectionalLight(0xffffff, 1.8);
@@ -59,8 +64,10 @@ function resize() {
   const h = canvas.clientHeight;
   if (!w || !h) return; // for a moment while the settings open: a camera of no size gives NaN, and her head stayed lost
   // Pixel ratio again on every resize: moving the window to a monitor with another scale (DPI) changes it.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(w, h, false);
+  const ratio = Math.min(window.devicePixelRatio, 2);
+  const size = renderer.getSize(new THREE.Vector2());
+  if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+  if (size.x !== w || size.y !== h) renderer.setSize(w, h, false); // the same size again would only clear the picture
   const p = state.pad; // the window is larger while she swings; she stays as big and where she was
   if (p) camera.setViewOffset(...p.full, -p.l, -(p.t + p.top), w, h);
   else {
@@ -89,7 +96,7 @@ ramp.needsUpdate = true;
 
 function setShading(mode) {
   state.vrm.scene.traverse((obj) => {
-    if (!obj.isMesh) return;
+    if (!obj.isMesh || obj.name === 'blush') return;
     const original = state.materials.get(obj) ?? obj.material;
     state.materials.set(obj, original);
     if (mode === 'pbr' || [original].flat()[0].isMToonMaterial) { // other characters bring their own anime shading
@@ -182,7 +189,8 @@ function chips(containerId, items, onClick, label = (x) => x) {
 }
 
 const STATE_LABEL = { idle: 'Nečinná', listening: 'Poslouchá', thinking: 'Přemýšlí', speaking: 'Mluví',
-  relaxed: 'Odpočívá', sitting: 'Sedí', lying: 'Leží', tummy: 'Na bříšku', hugging: 'Objímá kolena', kneeling: 'Klečí' };
+  relaxed: 'Odpočívá', sitting: 'Sedí', lying: 'Leží', tummy: 'Na bříšku', hugging: 'Objímá kolena', kneeling: 'Klečí',
+  crossed: 'Turecký sed', oneknee: 'Objímá koleno', elbows: 'Lokty o kolena', leanback: 'Sedí opřená dozadu', wall: 'Opřená o zeď' };
 const EMOTION_LABEL = { neutral: 'neutrální', happy: 'radost', sad: 'smutek', angry: 'zlost', disgust: 'znechucení',
   confused: 'zmatení',
   surprised: 'překvapení', relaxed: 'klid', thinking: 'zamyšlení' };
@@ -213,7 +221,7 @@ async function resolveCatalog(catalog, vrm) {
     const ref = rest.join(':');
     if (kind === 'keys') e.clip = null;
     else if (kind === 'pose') e.clip = ref === 'neutral' ? state.relaxed : relaxedClip(vrm, e.id, catalog.data.poses[ref]);
-    else if (kind === 'moves') e.clip = movesClip(vrm, e.id, catalog.data.moves[ref]);
+    else if (kind === 'moves') { e.clip = compileMove(e, catalog.data.moves[ref]); continue; } // not a clip: flow.js lays it over the body
     else if (kind === 'vrm') e.clip = findClip(ref);
     else if (kind === 'mixamo') e.clip = findClip(`Mixamo: ${ref}`);
     else if (kind === 'bvh') {
@@ -354,6 +362,9 @@ async function load() {
   state.springs = vrm.springBoneManager;
   state.facing = faceForward(vrm);
   vrm.scene.updateMatrixWorld(true);
+  state.skirt = new Skirt(vrm);
+  const blush = makeBlush(vrm);
+  const props = new Props(vrm, {}, scene);
   if (own) state.clips = buildClips(vrm, gltf.animations);
   else {
     const mine = await loader.loadAsync(OWN_MODEL);
@@ -390,7 +401,9 @@ async function load() {
   await resolveCatalog(state.catalog, vrm);
   state.mixer = new THREE.AnimationMixer(vrm.scene);
   state.life = new Life(vrm, camera);
+  state.life.blush = blush;
   state.life.armsOut = THREE.MathUtils.degToRad(gltf.parser.json.extras?.armsOut ?? 0); // tools/gothic/vrm.py
+  state.life.gown = state.life.armsOut > 0.45;
   if (gltf.parser.json.extras?.bakedShade) vrm.scene.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.isMToonMaterial) {
     m.ignoreVertexColor = false;
     m.fragmentShader = m.fragmentShader.replaceAll('rgb *= vColor;', 'rgb *= vColor.rgb;'); // three made vColor a vec4, three-vrm 3 does not know
@@ -398,7 +411,10 @@ async function load() {
   } });
   state.gestures = new GestureLayer(vrm);
   state.life.gestures = state.gestures;
+  state.life.flow = new Flow(vrm, state.life);
   state.director = new Director({ mixer: state.mixer, catalog: state.catalog, gestures: state.gestures, life: state.life });
+  state.life.standing = () => state.director.onFeet;
+  state.life.props = Object.assign(props, { poses: state.catalog.data.poses, state: () => state.director.state });
   state.speech = new SpeechPlayer(state.life);
   state.twist = new TwistDriver(vrm);
   state.speech.onEnd = () => { if (state.director.state === 'speaking') state.director.setState('idle'); };
@@ -465,6 +481,7 @@ async function load() {
   }
   // The character runs from here on, whatever happens with the core or the audio (P5 fix: the load used to
   // wait for the core connection, which waited for an AudioContext the browser keeps suspended until a click).
+  if (OVERLAY) for (let i = 0; i < 45; i += 1) step(1 / 30); // out of the arms-wide pose of the file, clothes settled, before anyone sees her
   state.ready = true;
   const failed = state.loadFailures.length ? ` · nenačteno ${state.loadFailures.length}: ${state.loadFailures.join(', ')}` : '';
   status(`Načteno za ${(state.loadMs / 1000).toFixed(1)} s · ${state.clips.length} klipů${failed}`);
@@ -510,21 +527,26 @@ function step(dt) {
   state.mixer.update(dt);
   state.speech.update();
   state.life.update(dt);
+  state.skirt.update();
   state.vrm.update(dt);
   state.held?.update(dt);
   state.twist.update();
+  state.life.props?.place(dt, state.held?.brolly);
 }
 let lastFrame = 0;
 function tick(now) {
   requestAnimationFrame(tick);
   // Frame limit: skip display frames until 1/FPS_CAP has passed (2 ms slack for vsync jitter).
-  if (FPS_CAP && now - lastFrame < 1000 / FPS_CAP - 2) return;
+  // Quiet standing needs no more than 60.
+  const lively = state.pad || state.overlay?.dragging || state.held?.seat || state.director?.oneShot;
+  const cap = lively ? FPS_CAP : Math.min(FPS_CAP, 60);
+  if (cap && now - lastFrame < 1000 / cap - 2) return;
   lastFrame = now;
   const dt = Math.min(clock.getDelta(), 0.1);
   const c0 = performance.now();
   if (state.ready) step(dt);
   controls.update();
-  renderer.render(scene, camera);
+  if (state.ready || !OVERLAY) renderer.render(scene, camera); // on the desktop she shows only once she is whole and stands
   window.__afterRender?.(canvas); // screen recording copies the frame here (same task, buffer still valid)
   window.__overlayAfterRender?.(); // P4 hit test under the cursor (same reason)
   perf.cpu += performance.now() - c0;
@@ -562,7 +584,7 @@ window.__p1 = {
   emotion: (name, w = 0.9) => state.director.react(name, w),
   viseme: (name, w = 1) => state.life.setViseme(name, w),
   /** Diagnostics: put one clip on the body directly (bypasses the situation logic). */
-  clip: (name) => state.director.play(findClip(name) ?? state.relaxed, { fade: 0.5 }),
+  clip: (name) => { state.director.settle(); return state.director.play(findClip(name) ?? state.relaxed, { fade: 0.5 }); },
   setState: (s) => state.director.setState(s),
   auto: (on) => { state.director.auto = on; },
   gesture: (g) => state.director.gesture(g),
@@ -630,6 +652,7 @@ window.__p1 = {
   turn: (deg) => { state.vrm.scene.rotation.y = state.facing + THREE.MathUtils.degToRad(deg); },
   /** CSS pixels of one metre where she stands. */
   get pad() { return state.pad; },
+  get skirt() { return state.skirt; },
   pxPerMetre: () => (state.pad?.full[1] ?? canvas.clientHeight) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.distanceTo(controls.target)),
   blink: (on) => { state.life.autoBlink = on; },
   hold: (name, value) => state.life.hold(name, value),

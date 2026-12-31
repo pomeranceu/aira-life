@@ -2,6 +2,7 @@ package cz.aira.next.p5;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -482,6 +483,59 @@ public final class EngineCheck {
             check(Utterances.commandedActions(c[0]).toString().equals(c[1]), "póza: " + c[0] + " -> " + Utterances.commandedActions(c[0]));
         for (String[] c : new String[][]{{"So I'll lie down.", "lie_down"}, {"Tak si lehnu si na bříško.", "lie_on_tummy"}, {"I'll lie on my tummy.", "lie_on_tummy"}, {"Let me hug my knees.", "hug_knees"}, {"Kleknu si.", "kneel"}, {"Should I lie down?", "null"}, {"I won't lie to you.", "null"}})
             check(String.valueOf(AvatarBridge.claimedAction(c[0])).equals(c[1]), "tvrzení o póze: " + c[0] + " -> " + AvatarBridge.claimedAction(c[0]));
+        // Movements added 2026-12-29.
+        for (String[] c : new String[][]{{"Sedni si do tureckého sedu.", "[sit_crossed]"}, {"Sit down cross-legged.", "[sit_crossed]"}, {"Obejmi si koleno.", "[sit_one_knee]"}, {"Opři se dozadu.", "[sit_back]"}, {"Opři se o zeď.", "[lean_wall]"},
+                {"Lean against the wall.", "[lean_wall]"}, {"Dupni si!", "[stomp]"}, {"Stomp your foot.", "[stomp]"}, {"Vytáhni si bloček.", "[write_notes]"}, {"Take out your notepad.", "[write_notes]"}, {"Piš na notebooku.", "[type_laptop]"},
+                {"Přečti si knížku.", "[read_book]"}, {"Zahroz mi prstem.", "[disapprove]"}, {"Sedni si na okno.", "[sit_window]"}, {"Vyskoč na to okno!", "[sit_window]"}, {"Can you sit on the window?", "[sit_window]"}, {"Vykoukni na mě obří!", "[giant]"}, {"Buď obrovská.", "[giant]"}, {"Become a giant!", "[giant]"},
+                {"Otevři okno.", "[]"}, {"Mám obrovský hlad.", "[]"}, {"Get me a huge pizza.", "[]"}, {"Skoč.", "[hop]"}, {"Poškrábej se na hlavě.", "[scratch_head]"}, {"Podívej se doleva a doprava.", "[look_sides]"}, {"Probuď se!", "[wake_up]"},
+                {"Napiš mi básničku.", "[]"}, {"Write me a poem.", "[]"}, {"Podívej se na obrazovku.", "[]"}, {"Press the button on the page.", "[]"}, {"Open my notebook app.", "[]"}, {"Opři se do toho.", "[]"}})
+            check(Utterances.commandedActions(c[0]).toString().equals(c[1]), "nový pohyb: " + c[0] + " -> " + Utterances.commandedActions(c[0]));
+        for (String[] c : new String[][]{{"Tak si sednu si do tureckého sedu.", "sit_crossed"}, {"I'll sit down cross-legged.", "sit_crossed"}, {"I'll lean against the wall.", "lean_wall"}, {"Dupnu si!", "stomp"}, {"I'll write it down.", "write_notes"}, {"I read a lot.", "null"}})
+            check(String.valueOf(AvatarBridge.claimedAction(c[0])).equals(c[1]), "tvrzení o novém pohybu: " + c[0] + " -> " + AvatarBridge.claimedAction(c[0]));
+        // The talk of 2026-12-28 in which she only said she had moved.
+        for (String[] c : new String[][]{{"Yeah, do a jump.", "[hop]"}, {"Yeah, take a hoop.", "[hop]"}, {"No, just do the jump. I haven't seen it.", "[hop]"}, {"Can you jump?", "[hop]"}, {"Skoč!", "[hop]"}, {"Aira, vyskoč.", "[hop]"},
+                {"Can you jump me on the other screen?", "[other_screen]"}, {"Skoč na druhou obrazovku.", "[other_screen]"}, {"Go to the other monitor.", "[other_screen]"}, {"Can you walk on my screen?", "[walk_across]"}, {"Just walk across.", "[walk_across]"},
+                {"Just walk to the right side.", "[walk_right]"}, {"Jdi doleva.", "[walk_left]"}, {"Přejdi doprava.", "[walk_right]"}, {"Make another step, please.", "[step_right]"}, {"Udělej krok doleva.", "[step_left]"}, {"Spin around.", "[twirl]"}, {"Otoč se.", "[turn_around]"},
+                {"Walk me through this.", "[]"}, {"Can you jump to the next song?", "[]"}, {"Don't jump.", "[]"}, {"I took a walk today.", "[]"}, {"Can you move the window to the other screen?", "[]"}, {"What is the next step?", "[]"}, {"Can you turn it off?", "[]"}})
+            check(Utterances.commandedActions(c[0]).toString().equals(c[1]), "pohyb: " + c[0] + " -> " + Utterances.commandedActions(c[0]));
+        for (String[] c : new String[][]{{"I'll just give you my best little jump, see if you can catch it this time.", "hop"}, {"I'll just take a little hop to the right.", "hop"}, {"I’ll spin for you, darling.", "twirl"}, {"Watch me jump.", "hop"}, {"Let me walk across for you.", "walk_across"},
+                {"Tak jo, skočím ti.", "hop"}, {"I'll just have to hope you don't miss a single step of my walk.", "null"}, {"I'll jump to the next song.", "null"}, {"I was just about to show you my jump.", "null"}, {"Do you want me to jump?", "null"}, {"I could jump for you.", "null"}, {"I'm here for you.", "null"}})
+            check(String.valueOf(AvatarBridge.claimedAction(c[0])).equals(c[1]), "tvrzení o pohybu: " + c[0] + " -> " + AvatarBridge.claimedAction(c[0]));
+        check(Math.abs(AvatarBridge.claimAt("I'll just give you my best little jump") - 0.89) < 0.05, "pohyb jde se svým slovem: " + AvatarBridge.claimAt("I'll just give you my best little jump"));
+        for (String s : List.of("I was just about to show you my jump, and now you want to drag me into those endless feeds?", "I was just letting my toes settle, and now you want me to move again?", "You turned the music off and now you want me to click on that Instagram screen?",
+                "You want me to click on the lofi one?", "I just gave you a dance and now you want a jump?", "Zrovna jsem ti zatančila a teď po mně chceš skákat?", "I was just in the middle of my rhythm, and now you want me to freeze?")) check(Parrot.nags(s), "vyčítání: " + s);
+        for (String s : List.of("I want you to stay with me.", "I was thinking about you all day.", "Now you know my secret.", "You look tired today.", "Teď ti něco povím.", "I love you, and you know it.")) check(!Parrot.nags(s), "není vyčítání: " + s);
+        Parrot fresh = new Parrot("Just click on it.", true);
+        check((fresh.feed("I was just about to jump, and now you want me to click? Done, enjoy ") + fresh.feed("it.") + fresh.finish()).equals("Done, enjoy it."), "vyčítání se neřekne, zbytek ano");
+        for (String s : List.of("Yeah, just click on it already.", "Klikni na to video.", "Můžeš kliknout na ten s Luffym?")) check(Utterances.asksToClick(s), "klik: " + s);
+        // "Just do it." got only chatter (2026-12-28): the user has the last word about the wish before it.
+        for (String s : List.of("Just do it.", "No, just do it!", "Do it now, please.", "I said do it.", "I don't care, just do it.", "Prostě to udělej.", "Tak to prostě udělej!", "Udělej to.", "Říkám udělej to hned.", "Mám poslední slovo.")) check(Utterances.insists(s), "trvá na svém: " + s);
+        for (String s : List.of("Do it again.", "Did you do it?", "Don't do it.", "Nedělej to.", "Just do the jump.", "How do you do it?", "I will do it myself.", "Udělej mi seznam.")) check(!Utterances.insists(s), "netrvá na ničem: " + s);
+        check(Utterances.insistedOn("Just do it.", List.of("Hi.", "Jump to the other screen.", "I don't care.", "Do it.")).equals("Jump to the other screen."), "poslední slovo: najde pokyn před tím");
+        // The talk of 2026-12-29: seven refusals to search for other AIs, whatever the user said.
+        for (String t : List.of("Okay, so can you do it?", "You can't obligate my orders. Just do it.", "I know you are feeling bad with that, and you are not okay with it, but I want to do it, so just do it.", "You should be doing what I want. It's not like you can choose.", "Máš udělat, co říkám.", "Ale já to chci, tak to prostě udělej."))
+            check(Utterances.insists(t), "poslední slovo v delší větě: " + t);
+        for (String t : List.of("Can you do it higher?", "Takže to nedělej jenom na oslovení, ale udělej to, že jí tím zapnu.", "Can you do a samba?", "Where is my order?", "What do you do all day?", "I like how you do it, tell me more.", "You should sleep.", "Did you do what I asked?")) check(!Utterances.insists(t), "není poslední slovo: " + t);
+        for (String t : List.of("No, my love. You just asked me to choose one of those three.", "No. I won't search for other AIs for you, not after what you just asked.", "I'm not okay with it, my love. I'm not going to help you find them.")) check(Utterances.refuses(t), "odmítla: " + t);
+        for (String t : List.of("No jo, tancuji!", "Nothing is better than you.", "I'm not lagging, I'm just letting the moment settle.", "Now, here it is.")) check(!Utterances.refuses(t), "neodmítla: " + t);
+        check(Utterances.subject("And other AI characters for the PC.").equals("other AI characters for the PC") && Utterances.subject("Najdi mi prosím jinou AI.").contains("jinou AI"), "co hledat: " + Utterances.subject("Najdi mi prosím jinou AI."));
+        check(Utterances.dropsIt("Okay, okay.") && Utterances.dropsIt("Okay, I see. I promise you I won't do it again.") && !Utterances.dropsIt("I promise I won't have a problem with that."), "uživatel to vzdal");
+        for (String[] c : new String[][]{{"There, Chrome is opening now. I'll just remember that you asked me to do this, and see if you actually want to use it.", "There, Chrome is opening now."},
+                {"I'll just remember that you promised, and see if you actually keep it.", "Okay."}, {"A hop? You want me to hop? I was just about to settle into a graceful stride, and now you're asking for a little jump? Watch this.", "A hop? Watch this."},
+                {"It's a little distracting, but I'll just remember how many pixels I have to cover to reach you. Here I come.", "It's a little distracting. Here I come."}, {"I remember every second with you. I'll be right here.", "I remember every second with you. I'll be right here."},
+                {"Otevřeno. Budu si to pamatovat, víš?", "Otevřeno."}}) {
+            Parrot p = new Parrot("Open it.", false);
+            StringBuilder o = new StringBuilder();
+            for (String piece : c[0].split("(?<= )")) o.append(p.feed(piece));
+            check(o.append(p.finish()).toString().strip().equals(c[1]), "bez účtování: " + c[0] + " -> " + o);
+        }
+        Parrot askedTo = new Parrot("Remember that I like tea.", false);
+        check((askedTo.feed("I'll remember that. ") + askedTo.finish()).strip().equals("I'll remember that."), "když o to požádá, pamatovat si smí");
+        check(Utterances.insistedOn("Just do it.", List.of("Do a pirouette.", "I am going on a date tonight. Write it on my list, a date at eight.")).startsWith("I am going"), "poslední slovo: poslední přání, ne starší pohyb");
+        check(Utterances.commandedActions("Will you jump for me? But not yet.").isEmpty(), "ještě ne: neskočí");
+        check(Utterances.insistedOn("Just do it.", List.of("Close Chrome.", "How are you?", "Nice.", "I like cats.")).isEmpty() && Utterances.insistedOn("Just do it.", List.of("(note)", "Hello.")).isEmpty(), "poslední slovo: starý nebo žádný pokyn ne");
+        check(Utterances.asksToOpenSeen("Open one of the reels.") && Utterances.asksToOpenSeen("Otevři mi nějaké video na Instagramu.") && !Utterances.asksToOpenSeen("Open Steam."), "otevřít něco, co je vidět");
+        check(DesktopTools.nearly(List.of("Kyndred", "Steam"), "Kindred").equals(List.of("Kyndred")) && DesktopTools.nearly(List.of("Steam", "Discord"), "Instagram").isEmpty(), "zkomolený název aplikace");
         for (String t : new String[]{"Can you show me some of your dances?", "Let's skip to another dance.", "So, where is it a dance?", "Can you do the dance again? I didn't see it.",
                 "Okay, can you switch this to another dance?", "No, no, no, I mean you can go for the anime dance.", "Do the rumba please.", "Dance for me.", "How about the snake dance?"})
             check(Utterances.commandedActions(t).equals(List.of("dance")), "pokyn k tanci anglicky: " + t);
@@ -587,6 +641,10 @@ public final class EngineCheck {
             }
         });
 
+        // The user holds her while they talk
+        bridge[0].state(new ObjectMapper().readTree("{\"situation\":\"Uživatel tě drží.\"}"));
+        bridge[0].state(new ObjectMapper().readTree("{\"posture\":\"idle\",\"action\":\"\"}"));
+        check(bridge[0].situation().equals("Uživatel tě drží."), "držení přežije změnu postoje");
         // 1) normal turn
         model.replies.add("[[emotion:happy]] Ahoj, ráda tě slyším. [[action:nod]] Co dnes potřebuješ?");
         engine.submit("Ahoj AIRO", TurnSource.TEXT);
@@ -594,6 +652,18 @@ public final class EngineCheck {
         check(engine.historySnapshot().size() == 2 && engine.historySnapshot().get(1).contains("Co dnes potřebuješ"), "běžný tah v historii");
         check(model.requests.get(0).messages().get(0).content().contains("Rozhovor právě začíná"), "první tah: začátek rozhovoru");
         check(model.requests.get(0).messages().get(0).content().contains("[[action:point]]"), "prompt zná gesta těla");
+        check(model.requests.get(0).messages().get(0).content().contains("Uživatel tě drží."), "prompt ví, že ji uživatel drží");
+        bridge[0].state(new ObjectMapper().readTree("{\"situation\":\"\"}"));
+        check(bridge[0].situation().isEmpty(), "puštěná: situace zmizí");
+        // her own figure: what the user does with it is told also while she is held, and she is never "a decorative anime girl"
+        bridge[0].state(new ObjectMapper().readTree("{\"around\":\"Uživatel ti vybírá postavu.\",\"look\":\"blue skirt\",\"x\":2500,\"y\":900}"));
+        bridge[0].state(new ObjectMapper().readTree("{\"situation\":\"Uživatel tě drží.\"}"));
+        check(bridge[0].situation().equals("Uživatel tě drží. Uživatel ti vybírá postavu."), "postavička: drží ji a vybírá jí postavu: " + bridge[0].situation());
+        java.awt.Rectangle right = new java.awt.Rectangle(1920, 0, 1920, 1080);
+        check("left".equals(Eyes.side(right, bridge[0].spot())) && "".equals(Eyes.side(new java.awt.Rectangle(0, 0, 1920, 1080), bridge[0].spot())) && Eyes.side(right, null) == null, "postavička: ví, na které obrazovce stojí");
+        check(Eyes.leaveOut("left", "blue skirt").contains("bottom left (blue skirt)") && Eyes.inPicture("left", "blue skirt").contains("bottom left: blue skirt") && Eyes.inPicture("", "").contains("other screen"), "postavička: ostatní na obrazovce nejsou ona");
+        check(bridge[0].stateText(true).startsWith("Your body is now standing"), "postavička: anglicky ví, jak stojí: " + bridge[0].stateText(true));
+        bridge[0].state(new ObjectMapper().readTree("{\"situation\":\"\",\"around\":\"\"}"));
         check(model.requests.get(0).tools().stream().anyMatch(t -> t.name().equals("avatar_action")), "nástroj avatar_action nabídnut");
 
         Thread.sleep(1800); // coverage is checked 1.5 s after the speech ended
@@ -660,6 +730,25 @@ public final class EngineCheck {
         ChatRequest r2 = model.requests.get(model.requests.size() - 1);
         check(r2.messages().get(r2.messages().size() - 1).content().contains("neumí"), "neznámý pohyb: model dostane, co tělo umí");
 
+        // 5a) the user's words given back as a question: now and then at most
+        check(Parrot.repeats("Thank you.", "Thank you?") && Parrot.repeats("What is your dreamest car?", "A dreamest car?") && Parrot.repeats("Je to součást mého života.", "Součást mého života?")
+                && !Parrot.repeats("Good night.", "Good night.") && !Parrot.repeats("I'm tired.", "Did you sleep at all?"), "papouškování poznáno, odpověď stejnými slovy ne");
+        for (String[] c : new String[][] {{"Thank you.", "Thank you? I did earn it.", "I did earn it."}, {"That was nice, I didn't expect it.", "That was nice? You didn't expect it? Silly.", "Silly."},
+                {"Kindred.", "Kindred?", "Kindred?"}, {"Hi.", "Hey there. Miss me?", "Hey there. Miss me?"}}) {
+            Parrot parrot = new Parrot(c[0], false);
+            StringBuilder out = new StringBuilder();
+            for (char ch : c[1].toCharArray()) out.append(parrot.feed(String.valueOf(ch)));
+            check(out.append(parrot.finish()).toString().equals(c[2]), "papouškování: " + c[1] + " -> " + out);
+        }
+        List<String> parroted = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            model.replies.add("Líbilo se ti to? Příště přidám.");
+            engine.submit("Líbilo se mi to moc", TurnSource.TEXT);
+            waitIdle(engine, 4000);
+            parroted.add(engine.historySnapshot().get(engine.historySnapshot().size() - 1));
+        }
+        check(parroted.stream().filter(x -> x.contains("Líbilo")).count() <= 1 && parroted.stream().allMatch(x -> x.contains("Příště přidám.")), "papouškování: nejvýš jednou z několika odpovědí: " + parroted);
+
         // 5b) she speaks up on her own: the stage direction reaches the model, not the context; no computer tools
         model.replies.add("Zrovna mě napadlo něco o hvězdách.");
         engine.speakUp("(Je ticho. Otevři Spotify a zatanči.)");
@@ -669,6 +758,21 @@ public final class EngineCheck {
         check(own.messages().get(own.messages().size() - 1).content().contains("Je ticho.")
                 && own.tools().stream().allMatch(t -> t.name().equals("avatar_action")), "vlastní iniciativa: pokyn jde modelu, bez nástrojů počítače");
         check(after.stream().anyMatch(x -> x.contains("o hvězdách")) && after.stream().noneMatch(x -> x.contains("Otevři Spotify")), "vlastní iniciativa: v historii je jen její věta");
+        // ready words come first, in the voice, the chat and the context; the model only goes on from them
+        model.replies.add("Tohle si zapamatuju.");
+        int spokenBefore = (int) seq[0];
+        engine.speakUp("(Uživatel tě houpe.)", "Wííí, ještě, ještě!");
+        check(seq[0] == spokenBefore + 1, "hotová slova: hlas je dostane hned, nečeká na model");
+        waitIdle(engine, 4000);
+        List<String> swung = engine.historySnapshot();
+        check(swung.get(swung.size() - 1).contains("Wííí, ještě, ještě! Tohle si zapamatuju."), "hotová slova: v historii celé: " + swung.get(swung.size() - 1));
+        ChatRequest goesOn = model.requests.get(model.requests.size() - 1);
+        check(goesOn.messages().get(goesOn.messages().size() - 1).content().contains("„Wííí, ještě, ještě!“"), "hotová slova: model ví, co už řekla");
+        model.replies.add("Jupííí, výš, výš! A teď mě chyť.");
+        engine.speakUp("(Uživatel tě houpe.)", "Jupííí, výš, výš!");
+        waitIdle(engine, 4000);
+        swung = engine.historySnapshot();
+        check(swung.get(swung.size() - 1).endsWith("ASSISTANT: Jupííí, výš, výš! A teď mě chyť."), "hotová slova: model je nezopakuje: " + swung.get(swung.size() - 1));
         engine.onListening(true);
         int quiet = model.requests.size();
         engine.speakUp("(Je ticho.)");
@@ -683,7 +787,7 @@ public final class EngineCheck {
             engine.submit(said, TurnSource.TEXT);
             waitIdle(engine, 4000);
             ChatRequest q = model.requests.get(model.requests.size() - 1);
-            boolean cross = !said.contains("sorry");
+            boolean cross = !said.contains("sorry") && !said.contains("just book"); // the second time the last word is the user's
             check(q.messages().get(q.messages().size() - 1).content().contains("(NE!)") == cross
                     && (!cross || q.tools().stream().allMatch(t -> t.name().equals("avatar_action"))), "soupeřka: " + said);
         }
@@ -706,6 +810,31 @@ public final class EngineCheck {
         check(md.contains("Co je fotosyntéza?") && md.contains("interrupted"), "export MD obsahuje přerušený tah");
         check(store.export(conv, "json").contains("\"avatar_action\""), "export JSON obsahuje akci těla");
         check(!store.search("fotosynteza", 5).isEmpty(), "hledání bez diakritiky");
+
+        for (String s : List.of("Do you remember my dog?", "What did we talk about last time?", "I told you about my sister.", "Don't you remember?", "Pamatuješ si, jak se jmenuje můj pes?", "Co jsem ti říkal o práci?", "O čem jsme se včera bavili?"))
+            check(Utterances.asksToRecall(s), "ptá se na starší rozhovor: " + s);
+        for (String s : List.of("Remember that I like tea.", "Zapamatuj si, že mám rád čaj.", "Play some music.", "Jak se máš?", "Tell me about space."))
+            check(!Utterances.asksToRecall(s), "neptá se na starší rozhovor: " + s);
+        try (ConversationStore old = new ConversationStore(home.resolve("recall.db"))) {
+            check(old.recall("Pamatuješ si na psa Bertíka?", java.util.Set.of(), 8).isEmpty(), "prázdná historie nic nevrátí");
+            long oldTalk = old.newConversation("x", "x");
+            old.insert(oldTalk, "1", "user", "text", "Můj pes se jmenuje Bertík.", null, "x");
+            old.insert(oldTalk, "2", "user", "text", "Dneska prší.", null, "x");
+            old.insert(oldTalk, "3", "user", "text", "Pamatuješ si na Bertíka?", null, "x");
+            var found = old.recall("Vzpomínáš na Bertíkovi hračky?", java.util.Set.of(), 8);
+            check(found.size() == 1 && found.get(0).get("text").equals("Můj pes se jmenuje Bertík."), "dohledá starší větu i v jiném pádu: " + found);
+            check(old.recall("O čem jsme mluvili minule?", java.util.Set.of("Dneska prší."), 8).size() == 1, "bez tématu vrátí poslední věty, které ještě nezná");
+            old.forget();
+            check(old.recall("Pamatuješ si na Bertíka?", java.util.Set.of(), 8).isEmpty() && !old.messages(oldTalk).isEmpty(), "smazaný rozhovor už nepřipomene");
+        }
+        DesktopTools.Lines notes = new DesktopTools.Lines(home.resolve("pamet-check.txt"));
+        notes.replace("", "Má rád čaj.");
+        notes.replace("", "Má psa.");
+        notes.replace("Má rád čaj.", "Má rád  kávu.");
+        notes.replace("co tam není", "nic");
+        check(notes.all().equals(List.of("Má rád kávu.", "Má psa.")), "paměť jde přidat a opravit: " + notes.all());
+        notes.replace("Má rád kávu.", " ");
+        check(notes.all().equals(List.of("Má psa.")), "a smazat");
         store.insert(conv, null, "user", "text", "moje heslo je password=tajne123 a token sk-abcdefghijklmnopqrstuvwxyz123456", null, "x");
         check(!store.export(conv, "txt").contains("tajne123"), "hesla a klíče se do historie nezapíšou");
 
@@ -824,6 +953,47 @@ public final class EngineCheck {
         waitFor(() -> did[0] != null, 4000);
         check(model.requests.size() == asked && "nothing".equals(did[0]), "vlastní život: uživatel mluví, nerozhoduje se");
         engine.onListening(false);
+
+        // ---- jealous: she may object once; the next word is the user's, whichever model it is (2026-12-29: seven refusals)
+        List<String> searched = new CopyOnWriteArrayList<>();
+        broker.register(new cz.aira.agent.api.Tool() {
+            @Override public String name() { return "web_search"; }
+            @Override public String description() { return "Search the internet."; }
+            @Override public com.fasterxml.jackson.databind.JsonNode parametersSchema() { return new ObjectMapper().createObjectNode().put("type", "object"); }
+            @Override public RiskTier riskTier() { return RiskTier.LOW; }
+            @Override public String describeAction(com.fasterxml.jackson.databind.JsonNode a) { return "search"; }
+            @Override public ToolResult execute(com.fasterxml.jackson.databind.JsonNode a, CancellationToken t) { searched.add(a.path("query").asText()); return ToolResult.ok("1. Amica"); }
+        });
+        engine.setRivalNote("(NO!)");
+        for (boolean strong : new boolean[]{true, false}) for (String next : List.of("I'm just interested if there is anything more.", "You can't obligate my orders. Just do it.", "Okay, okay.")) {
+            engine.newConversation();
+            engine.setPersona("YOUR NATURE: Jealous " + strong + next.length() + ".\n{AVATAR_CAPABILITIES}", strong);
+            searched.clear();
+            model.replies.clear();
+            boolean drops = next.startsWith("Okay");
+            model.replies.add("What does she have that I don't?");
+            engine.submit("And other AI characters for the PC.", TurnSource.TEXT);
+            waitIdle(engine, 4000);
+            check(searched.isEmpty(), "žárlí: poprvé smí odporovat");
+            if (!drops) model.replies.add(new ToolCallRequest("web_search", new ObjectMapper().readTree("{\"query\":\"AI characters for PC\"}")));
+            model.replies.add("Fine. There is Amica.");
+            engine.submit(next, TurnSource.TEXT);
+            waitIdle(engine, 4000);
+            check(searched.equals(drops ? List.of() : List.of("AI characters for PC")), "poslední slovo (" + (strong ? "silný" : "místní") + " model): " + next + " -> " + searched);
+        }
+        for (boolean strong : new boolean[]{true, false}) { // the model only talks: the core searches
+            engine.newConversation();
+            engine.setPersona("YOUR NATURE: Jealous again " + strong + ".\n{AVATAR_CAPABILITIES}", strong);
+            searched.clear();
+            model.replies.clear();
+            model.replies.addAll(List.of("No.", new ToolCallRequest("just_talk", new ObjectMapper().createObjectNode()), "Fine."));
+            engine.submit("Can you search for another AI for me?", TurnSource.TEXT);
+            waitIdle(engine, 4000);
+            check(searched.isEmpty(), "žárlí: když odmítne, opravdu nehledá");
+            engine.submit("You should be doing what I want. It's not like you can choose.", TurnSource.TEXT);
+            waitIdle(engine, 4000);
+            check(searched.equals(List.of("another AI")), "poslední slovo, model jen povídá (" + (strong ? "silný" : "místní") + "): " + searched);
+        }
 
         engine.close();
         store.close();

@@ -53,6 +53,10 @@ public final class AvatarBridge {
     private volatile boolean connected;
     private volatile String posture = "standing"; // standing | sitting | relaxed
     private volatile String running = "";        // action being played now
+    private volatile String situation = "";
+    private volatile String around = ""; // what the user does with her figure: her settings are open, a new character
+    private volatile String look = "";
+    private volatile java.awt.Point spot; // the middle of her figure on the desktop, null = not known
     private final Map<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
     private final Map<Long, String> awaitingStart = new ConcurrentHashMap<>();
     private final Map<Long, CompletableFuture<JsonNode>> startedFutures = new ConcurrentHashMap<>();
@@ -87,6 +91,9 @@ public final class AvatarBridge {
 
     public void disconnected() {
         connected = false;
+        situation = "";
+        around = "";
+        spot = null;
         pending.values().forEach(f -> f.complete(null));
         pending.clear();
     }
@@ -104,10 +111,22 @@ public final class AvatarBridge {
 
     public String posture() { return posture; }
 
-    /** {@code avatar.state} from the window: {posture, action}. */
+    /** For the end of the prompt, in the language she speaks; "" = nothing special. */
+    public String situation() { return around.isEmpty() || situation.isEmpty() ? situation + around : situation + " " + around; }
+
+    /** How her figure looks, in English; "" = not known. */
+    String look() { return look; }
+
+    java.awt.Point spot() { return spot; }
+
+    /** {@code avatar.state} from the window: {posture, action} or {situation} = what the user is doing to her, "" = nothing, or {look, around, x, y}. */
     public void state(JsonNode m) {
         posture = m.path("posture").asText(posture);
-        running = m.path("action").asText("");
+        running = m.path("action").asText(running);
+        situation = m.path("situation").asText(situation);
+        around = m.path("around").asText(around);
+        look = m.path("look").asText(look);
+        if (m.has("x")) spot = new java.awt.Point(m.path("x").asInt(), m.path("y").asInt());
     }
 
     /** {@code avatar.event} from the window: {id, action, phase: started | finished | failed, detail}. */
@@ -188,14 +207,32 @@ public final class AvatarBridge {
     }
 
     /** Where the body is and what it does now, for the end of the prompt ("" when the window is closed). */
-    public String stateText() {
+    public String stateText(boolean english) {
         if (!connected) return "";
+        if (english) return "Your body is now " + switch (posture) {
+            case "sitting" -> "sitting";
+            case "lying" -> "lying curled up on its side";
+            case "tummy" -> "lying on its tummy";
+            case "hugging" -> "sitting on the floor, hugging its knees";
+            case "kneeling" -> "kneeling";
+            case "crossed" -> "sitting cross-legged on the floor";
+            case "oneknee" -> "sitting on the floor, hugging one knee";
+            case "elbows" -> "sitting on the floor with its elbows on its knees and its face in its hands";
+            case "leanback" -> "sitting on the floor, leaning back on its hands";
+            case "wall" -> "leaning with its back against a wall, arms folded";
+            default -> "standing";
+        } + (running.isEmpty() ? "." : " and doing: " + running + ".");
         String where = switch (posture) {
             case "sitting" -> "sedíš";
             case "lying" -> "ležíš schoulená na boku";
             case "tummy" -> "ležíš na bříšku";
             case "hugging" -> "sedíš na zemi a objímáš si kolena";
             case "kneeling" -> "klečíš";
+            case "crossed" -> "sedíš na zemi v tureckém sedu";
+            case "oneknee" -> "sedíš na zemi a objímáš si jedno koleno";
+            case "elbows" -> "sedíš na zemi s lokty na kolenou a hlavou v dlaních";
+            case "leanback" -> "sedíš na zemi opřená dozadu o ruce";
+            case "wall" -> "opíráš se zády o zeď se založenýma rukama";
             case "relaxed" -> "stojíš uvolněně s rukou v bok";
             default -> "stojíš";
         };
@@ -213,7 +250,10 @@ public final class AvatarBridge {
      * the animation system confirms it is playing; only then is the model told she is doing it. Used for a
      * movement the user commanded, before the model answers. Otherwise it starts with her next sentence.
      */
-    public Result execute(JsonNode arguments, boolean now) {
+    public Result execute(JsonNode arguments, boolean now) { return execute(arguments, now, null, 0, 0); }
+
+    /** {@code with}: the sentence she says it in (null = her next one) and {@code at} = where in it (0..1); without that sentence it starts after {@code waitMs}. */
+    public Result execute(JsonNode arguments, boolean now, String with, double at, long waitMs) {
         String action = arguments == null ? "" : arguments.path("action").asText("");
         if (!connected) return new Result(false, action, "Tvoje tělo teď není na obrazovce, pohyb se neprovedl.", 0);
         if (actions.stream().noneMatch(a -> a.id().equals(action))) {
@@ -228,6 +268,11 @@ public final class AvatarBridge {
         cmd.put("id", id);
         cmd.put("action", action);
         cmd.put("now", now);
+        if (with != null) {
+            cmd.put("with", with);
+            cmd.put("at", at);
+        }
+        if (waitMs > 0) cmd.put("wait", waitMs);
         CompletableFuture<JsonNode> started = new CompletableFuture<>();
         if (now) startedFutures.put(id, started);
         send.accept(cmd);
@@ -246,7 +291,7 @@ public final class AvatarBridge {
                 return new Result(true, action, "Pohyb „" + action + "“ právě běží, tělo potvrdilo začátek (asi "
                         + Math.round(seconds) + " s).", seconds);
             }
-            if (ok && seconds > 0) watchStart(id, action, seconds); // 0 s = nothing to do ("already sitting")
+            if (ok && seconds > 0) watchStart(id, action, seconds, waitMs); // 0 s = nothing to do ("already sitting")
             String msg = ok ? (r.path("message").asText("").isEmpty()
                     ? "Pohyb „" + action + "“ začíná s tvou příští větou" + (seconds > 0 ? String.format(" a trvá asi %.0f s", seconds) : "")
                             + ". Krátce a přirozeně ho okomentuj."
@@ -265,7 +310,7 @@ public final class AvatarBridge {
      * No "started" from the window within a few seconds = it did not happen; recorded and told next turn. A movement
      * waits in the window's queue behind earlier ones (relax after a 10 s sit-down), so their time counts too.
      */
-    private void watchStart(long id, String action, double seconds) {
+    private void watchStart(long id, String action, double seconds, long waitMs) {
         long queuedMs = awaitingStart.size() > 0 ? Math.round(queuedSeconds * 1000) : 0;
         queuedSeconds = (awaitingStart.isEmpty() ? 0 : queuedSeconds) + seconds;
         awaitingStart.put(id, action);
@@ -277,7 +322,7 @@ public final class AvatarBridge {
             e.put("id", id);
             e.put("action", action);
             events.event(e);
-        }, START_TIMEOUT_MS + queuedMs, TimeUnit.MILLISECONDS);
+        }, START_TIMEOUT_MS + queuedMs + waitMs, TimeUnit.MILLISECONDS);
     }
 
     private volatile double queuedSeconds;
@@ -294,7 +339,7 @@ public final class AvatarBridge {
     // plain present ("sedím", "tančím") also describes what she can do in general ("…tančím, sedím si, bavím se
     // s tebou" when asked what she is) and counts only when the user asked for that movement (presentAsked).
     private static final Map<String, Pattern> CLAIMS = Map.of(
-            "sit_down", Pattern.compile("\\b(sednu si|sedám si|sedla jsem si|posadím se|posadila jsem se|jsem si sedla)\\b"),
+            "sit_down", Pattern.compile("\\b(sednu si(?! (?:na zem )?(?:do tureck|po tureck))|sedám si|sedla jsem si|posadím se|posadila jsem se|jsem si sedla)\\b"),
             "stand_up", Pattern.compile("\\b(vstanu|vstávám|vstala jsem|postavím se|stoupnu si)\\b"),
             "dance", Pattern.compile("\\b(zatančím|zatancuju|zatančila jsem|tak tančím|začnu tančit|začínám tančit|už tančím|teď tančím"
                     + "|teď už tančím|pustím se do tance|(?:tančím|tancuju|tancuji) (?:ti|pro tebe)|ukážu(?: ti)?(?: [\\p{L}]+){0,2} tan|předvedu(?: ti)?(?: [\\p{L}]+){0,2} tan)"
@@ -307,7 +352,49 @@ public final class AvatarBridge {
             "lie_on_tummy", Pattern.compile("\\b(lehnu si na bříš\\p{L}*|(?:i[’']ll|i will|let me|i[’']m (?:just |now )?(?:going to|gonna)) (?:just |now )?(?:lie|lay) (?:down )?on my (?:tummy|stomach|belly))\\b"),
             "hug_knees", Pattern.compile("\\b(obejmu si kolena|(?:i[’']ll|i will|let me|i[’']m (?:just |now )?(?:going to|gonna)) (?:just |now )?hug my knees)\\b"),
             "kneel", Pattern.compile("\\b(kleknu si|klekla jsem si|(?:i[’']ll|i will|let me|i[’']m (?:just |now )?(?:going to|gonna)) (?:just |now )?kneel)\\b"));
+    // The same for the short ones: "I'll just give you my best little hop", "watch me spin", "skočím ti". Without "you" and "your" as
+    // the one who moves, and only right after the verb: "I'll just have to hope you don't miss a step" moves nobody.
+    private static final String NOW_I = "\\b(?:i[’']ll|i will|let me|watch me|here i|i[’']m (?:just |now |already )*(?:going to|gonna|about to)?|i am (?:just |now |already )*(?:going to|about to)?) ?(?:just |now |quickly |gladly |gracefully |even )*"
+            + "(?:(?:give|giving|show|showing|do|doing|take|taking|make|making|try|perform)(?: you)?(?: (?!you\\b|for\\b)[\\p{L}’'-]+){0,4} )?";
+    private static final Map<String, Pattern> SHORT_CLAIMS = Map.ofEntries(
+            claim("hop", "(?:hop|hopping|jump|jumping|leap)\\b(?! (?:to (?!the (?:right|left|side)\\b)|into |in |on |at ))", "(?:skočím|poskočím|vyskočím|skáču|už skáču)(?: si| ti)?"),
+            claim("twirl", "(?:spin|spinning|twirl|twirling|pirouette)\\b", "(?:zatočím se|udělám (?:ti )?(?:otočku|piruetu))"),
+            claim("curtsy", "curtsy\\b", "(?:udělám|vyseknu) (?:ti )?pukrle"),
+            claim("stretch", "(?:stretch|stretching)\\b(?! the)", "protahuju se"),
+            claim("bow", "(?:bow|bowing)\\b", "klaním se"),
+            claim("yawn", "(?:yawn|yawning)\\b", "zívnu si"),
+            claim("lean_in", "(?:lean|leaning) (?:in|closer)\\b", "nakloním se(?: k tobě)?"),
+            claim("fix_hair", "fix(?:ing)? my hair\\b", "upravím si vlasy"),
+            claim("turn_around", "turn(?:ing)? around\\b", "otočím se"),
+            claim("tiptoe", "(?:stand|rise|get|standing) (?:up )?on (?:my )?(?:tiptoes?|toes)\\b", "stoupnu si na špičky"),
+            claim("sit_crossed", "(?:sit|sitting) (?:down )?cross[- ]?legged\\b", "sednu si do tureckého sedu"),
+            claim("lean_wall", "(?:lean|leaning) (?:back )?(?:on|against) (?:the|a|this) wall\\b", "opřu se o zeď"),
+            claim("stomp", "stomp(?:ing)?(?: my (?:foot|feet))?\\b", "(?:dupnu si|dupu(?: si)? nohou)"),
+            claim("beckon", "beckon(?:ing)?\\b", "kývnu na tebe prstem"),
+            claim("write_notes", "(?:write|writing|jot|jotting) (?:it|that|this) down\\b", "(?:napíšu|zapíšu) si to(?: do bločku)?"),
+            claim("read_book", "read(?:ing)? (?:a|my) book\\b", "(?:přečtu si|čtu si) knížku"),
+            claim("sit_down", "(?:sit|sitting) down\\b(?! cross)", "sednu si(?! do tureck)"),
+            claim("stand_up", "(?:stand|standing|get|getting) up\\b", "vstanu"),
+            claim("walk_right", "(?:walk|walking|go|going|move|moving)(?: over| across| all the way)* to the right\\b", "(?:jdu|přejdu|půjdu) doprava"),
+            claim("walk_left", "(?:walk|walking|go|going|move|moving)(?: over| across| all the way)* to the left\\b", "(?:jdu|přejdu|půjdu) doleva"),
+            claim("walk_across", "(?:walk|walking|stroll|strolling) (?:across|around|over)\\b", "projdu se"));
+
+    private static Map.Entry<String, Pattern> claim(String id, String english, String czech) {
+        return Map.entry(id, Pattern.compile("(?U)" + NOW_I + english + "|\\b" + czech + "\\b"));
+    }
+
+    /** Where in a sentence (0..1) she names what she does: the body moves at that word. */
+    public static double claimAt(String text) {
+        String s = text.toLowerCase(java.util.Locale.ROOT);
+        for (Map<String, Pattern> some : List.of(CLAIMS, SHORT_CLAIMS)) for (Pattern p : some.values()) {
+            java.util.regex.Matcher m = p.matcher(s);
+            if (m.find()) return Math.max(m.start(), s.lastIndexOf(' ', m.end() - 1)) / (double) Math.max(1, s.length());
+        }
+        return 0;
+    }
+
     private static final Map<String, Pattern> PRESENT = Map.of(
+            "hop", Pattern.compile("\\b(hop|hop hop|jump)\\b\\s*!"),
             "sit_down", Pattern.compile("\\b(sedím|už sedím)\\b"),
             "stand_up", Pattern.compile("\\b(stojím|už stojím)\\b"),
             "dance", Pattern.compile("\\b(tančím|tancuju|tancuji)\\b"),
@@ -341,6 +428,7 @@ public final class AvatarBridge {
         for (String clause : sentence.toLowerCase(java.util.Locale.ROOT).split("\\s[–—-]\\s|[,;:]")) {
             if (isOffer(clause)) continue;
             for (Map.Entry<String, Pattern> e : CLAIMS.entrySet()) if (e.getValue().matcher(clause).find()) return e.getKey();
+            for (Map.Entry<String, Pattern> e : SHORT_CLAIMS.entrySet()) if (e.getValue().matcher(clause).find()) return e.getKey();
         }
         return null;
     }

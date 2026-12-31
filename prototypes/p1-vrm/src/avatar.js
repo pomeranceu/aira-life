@@ -2,6 +2,7 @@
 // stored in AIRA's own file; these helpers give any other VRM the same footing.
 import * as THREE from 'three';
 import { buildClips } from './clips.js';
+import { giveNature } from './natures.js';
 
 const flip = (n) => {
   n.quaternion.set(-n.quaternion.x, n.quaternion.y, -n.quaternion.z, n.quaternion.w);
@@ -91,6 +92,7 @@ export async function characterMenu(select, say) {
       }
     }
     localStorage.setItem('live-character', c.id);
+    giveNature(c.id);
     location.reload();
   };
 }

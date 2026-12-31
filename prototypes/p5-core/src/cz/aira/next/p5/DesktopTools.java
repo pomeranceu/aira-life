@@ -46,7 +46,13 @@ final class DesktopTools {
         @Override public ToolResult execute(JsonNode a, CancellationToken token) throws ToolException, IOException {
             Map<String, String> all = apps();
             List<String> found = match(all.keySet(), text(a, "name"));
-            if (found.isEmpty()) return new ToolResult(false, "Taková aplikace v nabídce Start není.");
+            if (found.isEmpty()) found = nearly(all.keySet(), text(a, "name"));
+            if (found.isEmpty()) {
+                String site = SITES.get(String.join("", words(text(a, "name"))));
+                if (site == null) return new ToolResult(false, "Taková aplikace v nabídce Start není.");
+                openUri(URI.create(site));
+                return ToolResult.ok("Aplikace to není, otevřela se stránka " + site + " v prohlížeči.");
+            }
             if (found.size() > 1) {
                 return new ToolResult(false, "Nic se neotevřelo, odpovídá víc aplikací: " + String.join(", ", found.subList(0, Math.min(8, found.size()))));
             }
@@ -121,6 +127,27 @@ final class DesktopTools {
             List<String> have = words(name);
             if (have.equals(wanted)) return List.of(name);
             if (!wanted.isEmpty() && wanted.stream().allMatch(w -> have.stream().anyMatch(h -> h.startsWith(w)))) found.add(name);
+        }
+        return found;
+    }
+
+    /** "Open Instagram": there is no such application, there is the site. */
+    private static final Map<String, String> SITES = Map.ofEntries(Map.entry("instagram", "https://www.instagram.com/"), Map.entry("youtube", "https://www.youtube.com/"), Map.entry("facebook", "https://www.facebook.com/"),
+            Map.entry("twitch", "https://www.twitch.tv/"), Map.entry("tiktok", "https://www.tiktok.com/"), Map.entry("netflix", "https://www.netflix.com/"), Map.entry("reddit", "https://www.reddit.com/"),
+            Map.entry("twitter", "https://x.com/"), Map.entry("whatsapp", "https://web.whatsapp.com/"), Map.entry("messenger", "https://www.messenger.com/"), Map.entry("gmail", "https://mail.google.com/"), Map.entry("pinterest", "https://www.pinterest.com/"));
+
+    /** The transcript wrote "Kindred" for Kyndred: names of the same words with one letter different. */
+    static List<String> nearly(Iterable<String> names, String query) {
+        String wanted = String.join(" ", words(query));
+        List<String> found = new ArrayList<>();
+        if (wanted.length() < 5) return found;
+        for (String name : names) {
+            String have = String.join(" ", words(name));
+            int from = 0;
+            while (from < Math.min(have.length(), wanted.length()) && have.charAt(from) == wanted.charAt(from)) from++;
+            int a = have.length(), b = wanted.length();
+            while (a > from && b > from && have.charAt(a - 1) == wanted.charAt(b - 1)) { a--; b--; }
+            if (a - from <= 1 && b - from <= 1) found.add(name);
         }
         return found;
     }
@@ -249,6 +276,17 @@ final class DesktopTools {
         synchronized void add(String item) throws IOException {
             List<String> items = new ArrayList<>(all());
             items.add(item.replaceAll("\\s+", " "));
+            Files.write(file, items, StandardCharsets.UTF_8);
+        }
+
+        /** Changes the item {@code old} (blank = adds one) to {@code item} (blank = removes it). */
+        synchronized void replace(String old, String item) throws IOException {
+            List<String> items = new ArrayList<>(all());
+            String now = item.replaceAll("\\s+", " ").strip();
+            int at = old.isBlank() ? -1 : items.indexOf(old);
+            if (at < 0 && !old.isBlank()) return; // changed meanwhile
+            if (at >= 0) items.remove(at);
+            if (!now.isEmpty() && !items.contains(now)) items.add(at < 0 ? items.size() : at, now.substring(0, Math.min(300, now.length())));
             Files.write(file, items, StandardCharsets.UTF_8);
         }
 
