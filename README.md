@@ -1,6 +1,11 @@
-# AIRA Next
+# AIRA Life
 
-Nová desktopová verze AI společnice AIRA. Soukromý repozitář, vlastní kód All rights reserved (`LICENSE`).
+AI postava, která žije na ploše Windows: mluví, chodí, sedá si na okna a dá se vzít do ruky.
+
+**Licence:** jen pro osobní nekomerční použití. Program si můžeš stáhnout a spouštět, ale nesmíš ho šířit, prodávat, použít v jiném
+sdíleném projektu ani vydávat za vlastní. Přesné podmínky: [`LICENSE`](LICENSE). *Personal, non-commercial use only; no redistribution.*
+
+Modely postav, animace a hlasy nejsou součástí repozitáře (mají vlastní licence), samotné stažení proto k běhu nestačí.
 
 **Platforma: výhradně Windows 10 x64** (Windows 11 se nepodporuje ani netestuje; architektura kap. 11.6).
 

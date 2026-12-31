@@ -1,6 +1,6 @@
 # Third-party notices (AIRA Next)
 
-Vlastní kód AIRA Next: All rights reserved (viz `LICENSE`). Komponenty níže mají vlastní licence, které
+Vlastní kód AIRA Life: jen pro osobní nekomerční použití (viz `LICENSE`). Komponenty níže mají vlastní licence, které
 zůstávají v platnosti. Modely, textury a animace nejsou v gitu; leží v `D:\AI\AIRA-Next-data`.
 
 ## Knihovny použité v prototypu P1 (stažené `prototypes/p1-vrm/tools/fetch_vendor.ps1`, ověřený sha512)

@@ -4,5 +4,5 @@
   "private": true,
   "description": "P4 prototype: AIRA character as a transparent click-through desktop overlay (Electron 45)",
   "main": "main.js",
-  "license": "UNLICENSED"
+  "license": "SEE LICENSE IN ../../LICENSE"
 }

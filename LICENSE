@@ -1,8 +1,37 @@
-Copyright (c) 2026 the AIRA Next author. All rights reserved.
+AIRA Life Personal Use License
 
-This repository is private. No permission is granted to use, copy, modify, merge, publish,
-distribute, sublicense or sell the original code in this repository without the author's
-written consent.
+Copyright (c) 2026 pomeranceu (https://github.com/pomeranceu). All rights reserved.
 
-Third-party code, libraries, models and assets keep their own licenses. They are listed in
-docs/THIRD_PARTY_NOTICES.md; license texts of adapted code are in third_party/.
+1. What you may do
+   You may download this software, run it, and change your own copy, free of charge, for your own
+   personal, non-commercial use only.
+
+2. What you may not do without the author's prior written permission
+   - publish, share, upload, redistribute, sublicense, rent or sell the software, in whole or in
+     part, changed or unchanged, in source or in any other form;
+   - use the software or any part of it commercially, or within a company, a service or a product;
+   - use its code, texts or other original parts in another project that you share with others;
+   - present the software or any part of it as your own work, or remove this notice.
+
+3. Everything else is reserved
+   This license gives you no other rights. It does not limit rights that the law or the GitHub Terms
+   of Service give you and that cannot be excluded.
+
+4. Third-party parts
+   Third-party code, libraries, models and services keep their own licenses, which apply to them
+   instead of this one. They are listed in docs/THIRD_PARTY_NOTICES.md.
+
+5. End of the license
+   If you break these terms, your permission ends at once and you must delete all your copies.
+
+6. No warranty
+   The software is provided "as is", without warranty of any kind. To the extent the law allows, the
+   author is not liable for any damage arising from it or from its use.
+
+------------------------------------------------------------------------------------------------
+
+Česky (shrnutí; rozhodující je anglické znění výše)
+
+Program si můžeš zdarma stáhnout, spouštět a upravit si vlastní kopii, ale jen pro osobní
+nekomerční potřebu. Bez písemného svolení autora ho nesmíš zveřejňovat, šířit, prodávat, používat
+komerčně, použít jeho části ve sdíleném projektu ani vydávat za vlastní.
