@@ -201,7 +201,8 @@ function leaveSeat(falls = false) {
 }
 /**
  * Down from the window by herself: takes out an umbrella and opens it over her head (the page does it from `pad.umbrella`), hops off and
- * floats to the ground, swaying in the wind. A plain fall caught the edge she had just left. True when she is down.
+ * floats to the ground: drops a little until the canopy catches the air, then glides from side to side in uneven gusts, faster down when
+ * she slides than when she turns. A plain fall caught the edge she had just left. True when she is down.
  */
 const UMBRELLA_OUT = 1900; // ms until it is open (the same in held.js)
 let gettingDown = null;
@@ -218,17 +219,26 @@ async function float() {
   const b = character();
   const { workArea: area } = screen.getDisplayMatching(b);
   const floor = ground(b);
-  around(b, { ...room(), umbrella: 'float' });
-  let y = b.y;
-  let v = -0.4 * b.height; // px/s: a little hop off the edge
+  around(b, { ...room(), umbrella: 'float', floor });
+  const h = b.height;
+  const smooth = (k) => { const c = Math.min(1, Math.max(0, k)); return c * c * (3 - 2 * c); };
+  const [p, q, r] = [0, 0, 0].map(() => Math.random() * 2 * Math.PI);
+  let { x, y } = b;
+  const calm = h * Math.min(0.26, Math.max(0.12, (floor - y) / (2.8 * h))); // px/s; slower from low down: a second in the air was no floating
+  let vx = 0;
+  let v = -0.45 * h; // px/s: a little hop off the edge
   let t = 0;
   const done = await move((dt) => {
     t += dt;
     const left = Math.max(0, floor - y);
-    v += (0.3 * b.height * Math.min(1, 0.4 + left / (0.3 * b.height)) - v) * Math.min(1, 2.4 * dt);
+    const gust = h * (0.19 * Math.sin(1.45 * t + p) + 0.1 * Math.sin(0.8 * t + q) + 0.05 * Math.sin(2.7 * t + r));
+    vx += (gust * smooth((t - 0.3) / 0.9) * smooth(left / (0.16 * h)) - vx) * Math.min(1, 3 * dt);
+    const glide = Math.min(1, Math.abs(vx) / (0.25 * h));
+    const even = calm * (1 + 0.4 * glide * glide) * Math.min(1, 0.5 + left / (0.25 * h)); // the speed at which the air carries her
+    const filled = 0.05 + 0.95 * smooth((t - 0.3) / 0.4);
+    v = (v + 2.4 * h * dt) / (1 + (2.4 * h * dt * filled * Math.abs(v)) / (even * even));
     y = v > 0 ? Math.max(Math.min(y, floor), Math.min(floor, y + v * dt)) : y + v * dt;
-    const sway = 0.11 * b.height * Math.sin(1.7 * t) * Math.min(1, t / 1.5) * Math.min(1, left / (0.35 * b.height));
-    const x = Math.min(Math.max(b.x + sway, area.x), area.x + area.width - b.width);
+    x = Math.min(Math.max(x + vx * dt, area.x), area.x + area.width - b.width);
     win.setBounds(outer({ ...b, x: Math.round(x), y: Math.round(y) }));
     return v > 0 && y >= floor;
   });
@@ -631,6 +641,26 @@ ipcMain.on('set', (_e, what, on) => {
   if (['quiet', 'top', 'home'].includes(what)) save();
 });
 const characters = require('./characters')(DATA, PAGE);
+// The sheet she draws on (p1-vrm/paper.html): beside her, until the user closes it; the next picture takes its place.
+let paper = null;
+ipcMain.handle('paper', async () => {
+  if (!paper || paper.isDestroyed()) {
+    const b = character();
+    const a = screen.getDisplayMatching(b).workArea;
+    const [width, height] = [440, 500];
+    const left = b.x + b.width / 2 > a.x + a.width / 2;
+    const inside = (v, from, room) => Math.round(Math.min(Math.max(v, from), from + room));
+    paper = new BrowserWindow({ width, height, x: inside(left ? b.x - width : b.x + b.width, a.x, a.width - width), y: inside(b.y + b.height * 0.5 - height * 0.6, a.y, a.height - height),
+      show: false, transparent: true, frame: false, resizable: false, hasShadow: false, skipTaskbar: true, backgroundColor: '#00000000', title: 'Airina kresba', icon: ICON,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+    paper.setAlwaysOnTop(win.isAlwaysOnTop(), 'screen-saver');
+    paper.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    paper.webContents.on('will-navigate', (e) => e.preventDefault());
+  }
+  await paper.loadURL(new URL('/paper.html', VIEWER).href);
+  paper.showInactive();
+  return true;
+});
 ipcMain.handle('add-character', () => characters.choose(win));
 ipcMain.handle('remove-character', (_e, id, name) => characters.remove(win, String(id), String(name)));
 ipcMain.on('show', () => win.showInactive());

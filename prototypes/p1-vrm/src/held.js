@@ -471,7 +471,9 @@ export class Held {
 
   /**
    * Down from the window with an umbrella (p4-overlay/main.js: `pad.umbrella` = 'open' while she sits, then 'float'): her right hand takes it
-   * out from behind her, swings it up closed and opens it over her head; then she hangs under it, legs together, and sways. `brolly` = for props.js.
+   * out from behind her, swings it up closed and opens it over her head; then she hangs under it by
+   * that hand as a pendulum: the canopy goes first, the body comes after and the legs last; dropping she pulls her knees up, and the canopy
+   * catching the air stretches her. Over the ground (`pad.floor`) she looks down and reaches for it. `brolly` = for props.js.
    */
   floats(start, dt) {
     const on = this.grip ? null : this.state.pad?.umbrella;
@@ -485,19 +487,45 @@ export class Held {
     b.open = THREE.MathUtils.clamp(b.open + (on && b.t > 1.2 ? dt / 0.4 : on ? 0 : -dt / 0.45), 0, 1);
     b.out = THREE.MathUtils.clamp(b.out + (on ? (b.t > 0.3 ? dt / 0.2 : 0) : b.open ? 0 : -dt / 0.25), 0, 1);
     this.floating = w;
-    if (w < 0.002) return;
+    const { scene } = this.state.vrm;
+    if (w < 0.002) { if (this.hang) { this.hang = null; scene.position.x = 0; } return; }
     const sway = this.soft('sway', this.drift ?? 0, 3, dt);
     const t = this.time2 = (this.time2 ?? 0) + dt;
-    this.blend(start, { hips: [3, 0, -30 * sway], leftUpperLeg: [-16 + 4 * Math.sin(t * 1.9), 0, 1 - 14 * sway], leftLowerLeg: [30 + 7 * Math.sin(t * 1.5), 0, 0], rightUpperLeg: [-5 + 4 * Math.sin(t * 1.9 + 2), 0, -1 - 14 * sway],
-      rightLowerLeg: [18 + 7 * Math.sin(t * 1.5 + 2), 0, 0], leftFoot: [30, 0, 0], rightFoot: [34, 0, 0], spine: [0, 0, 16 * sway], chest: [-2, 0, 10 * sway], head: [6, 0, 8 * sway],
-      leftUpperArm: [0, -8, -50 + 7 * Math.sin(t * 1.3)], leftLowerArm: [0, -24, 0], leftHand: [0, 0, 14] }, f);
+    const perMetre = this.metre(0) * this.unit;
+    const y = window.screenY + (this.state.pad?.t ?? 0);
+    const h = this.hang ??= { at: y, go: 0, down: 0, x: 0, vx: 0, y: 0, vy: 0 }; // x = rad from straight down, y = -1 knees up, 1 stretched
+    const [go, down] = [(500 * (this.drift ?? 0)) / perMetre, h.down + (THREE.MathUtils.clamp((y - h.at) / perMetre / Math.max(dt, 0.001), -3, 3) - h.down) * (1 - Math.exp(-12 * dt))];
+    h.vx += (on === 'float' ? -4.2 * (go - h.go) : 0) - (10 * h.x + 1.9 * h.vx) * dt;
+    h.vy += (on === 'float' ? -20 * (down - h.down) : 0) - (40 * h.y + 5 * h.vy) * dt;
+    h.x = THREE.MathUtils.clamp(h.x + h.vx * dt, -0.3, 0.3);
+    h.y = THREE.MathUtils.clamp(h.y + h.vy * dt, -1, 1);
+    Object.assign(h, { at: y, go, down });
+    const swing = h.x / rad(1);
+    const [tuck, pull] = [Math.max(0, -h.y), Math.max(0, h.y)];
+    const near = on === 'float' ? THREE.MathUtils.smoothstep(0.4 - (this.state.pad.floor - y) / perMetre, 0, 0.35) : this.umbrella === 'open' ? 0 : 1;
+    const reach = this.soft('reach', near, 5, dt);
+    const late = this.soft('legs late', swing, 2.2, dt) - swing;
+    const n = (rate, shift) => (Math.sin(t * rate + shift) + 0.6 * Math.sin(t * rate * 1.63 + 2 * shift + 1)) / 1.6; // never the same twice
+    const knees = this.gown ? 0.4 : 1;
+    const land = (a, ready) => a + (ready - a) * reach;
+    this.blend(start, {
+      hips: [3 + 3 * n(0.9, 0) + 6 * pull, land(18 + 12 * n(0.5, 2), 0), swing], spine: [5 * tuck - 4 * pull, 0, -0.35 * swing], chest: [-2 - 3 * pull, 0, -0.2 * swing],
+      neck: [4 * reach, 0, -0.15 * swing], head: [land(4 - 12 * pull + 10 * tuck, 20), land(-12 + 6 * n(0.6, 4), 0), -0.3 * swing],
+      leftUpperLeg: [land((-30 + 8 * n(1.25, 0) + 24 * pull - 34 * tuck) * knees, -14), 0, land(-3, 1) + late], leftLowerLeg: [land(58 + 10 * n(1.1, 1) + 24 * tuck - 42 * pull, 20), 0, 0],
+      rightUpperLeg: [land((2 + 6 * n(1.05, 3) + 4 * pull - 26 * tuck) * knees, -6), 0, -1 + late], rightLowerLeg: [land(20 + 9 * n(1.2, 5) + 36 * tuck - 12 * pull, 14), 0, 0],
+      leftFoot: [land(30 + 5 * n(1.3, 2) + 8 * pull, 6), 0, 0], rightFoot: [land(34 + 5 * n(1.15, 4) + 6 * pull, 10), 0, 0],
+      leftUpperArm: [0, -8 - 10 * tuck, land(-52 + 7 * n(0.95, 1) + 46 * tuck - 10 * pull, -40) + 0.9 * late], leftLowerArm: [0, -24 - 8 * n(1.4, 3) - 14 * tuck, 0], leftHand: [0, 0, 14 + 8 * n(1.6, 0)],
+    }, f);
+    // It is the hand that stays under the canopy: the body swings below it.
+    scene.position.x = 0.6 * this.unit * Math.sin(h.x) * f;
+    scene.position.y -= 0.05 * this.unit * h.y * f;
     const up = THREE.MathUtils.smootherstep(b.t, 0.45, 1.1);
     b.angle = 145 * (1 - up);
-    b.tilt = -10 - 25 * sway;
+    b.tilt = -10 - 22 * sway + (0.5 * swing + 3 * n(1.3, 2)) * f;
     const turn = b.turn = new THREE.Quaternion().setFromAxisAngle(UP, this.state.vrm.scene.rotation.y - this.state.facing);
     const [shoulder, elbow, wrist] = ['UpperArm', 'LowerArm', 'Hand'].map((bone) => this.raw(`right${bone}`).getWorldPosition(new THREE.Vector3()));
     const long = shoulder.distanceTo(elbow) + elbow.distanceTo(wrist);
-    const to = new THREE.Vector3(-0.35, -0.8, -0.3).lerp(new THREE.Vector3(0.02, 0.42, 0.5), up).add(new THREE.Vector3(-0.5 * Math.sin(Math.PI * up), 0, 0.15 * Math.sin(Math.PI * up))).multiplyScalar(long).applyQuaternion(turn);
+    const to = new THREE.Vector3(-0.35, -0.8, -0.3).lerp(new THREE.Vector3(0.02, 0.42 + (0.26 * pull - 0.1 * tuck) * f, 0.5 - 0.16 * pull * f), up).add(new THREE.Vector3(-0.5 * Math.sin(Math.PI * up), 0, 0.15 * Math.sin(Math.PI * up))).multiplyScalar(long).applyQuaternion(turn);
     const [q1, q2, fore] = this.twoBones('right', to, shoulder.distanceTo(elbow), elbow.distanceTo(wrist), new THREE.Vector3(-0.8, -0.6, -0.5 * (1 - up)).applyQuaternion(turn));
     const set = (bone, q) => { if (start.has(bone)) start.set(bone, start.get(bone).clone().slerp(q, w)); };
     set('rightUpperArm', q1);
@@ -770,11 +798,18 @@ export class Held {
     this.floats(start, dt);
     this.splat(start);
     if (this.aim) this.aimArm(start, dt);
-    this.fun = this.soft('fun', this.grip && this.state.life.delight ? 1 : 0, 2.5, dt);
+    this.fun = this.soft('fun', (this.grip || this.laughs) && this.state.life.delight ? 1 : 0, 2.5, dt);
+    if (!this.busy && this.fun) this.time += dt; // laughs on her own feet too (corelink.js: makeFace)
     const t = this.time;
     const burst = this.fun * Math.max(0, Math.sin(t * 1.7)) ** 2;
     this.state.life.giggle = burst; // her eyes close for it
-    if (this.weight < 0.005) return;
+    if (this.weight < 0.005) {
+      const shake = burst * Math.sin(this.time * 30);
+      for (const [bone, x] of this.fun ? [['chest', 1.2 * shake], ['head', 5 * this.fun + 3 * burst + 0.8 * shake]] : []) {
+        if (start.has(bone)) start.set(bone, start.get(bone).clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(x), 0, 0))));
+      }
+      return;
+    }
     const fit = Math.max(0, Math.sin(t * 1.1) * Math.sin(t * 0.37 + 1)) ** 3 * (1 - this.fun); // squirms more every few seconds
     const e = Math.min(1, this.energy + 0.6 * fit) * (1 - 0.35 * this.fun);
     const toss = 0.35 + 0.65 * e; // arms and legs never hang quite still

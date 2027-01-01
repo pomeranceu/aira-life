@@ -113,6 +113,7 @@ public final class ConversationEngine implements AutoCloseable {
         int searches;                                      // how many times
         boolean read;                                      // web_read ran in this turn
         boolean musicTried;                                // music_play ran in this turn
+        String failedMove = "";                            // a commanded movement the body could not do, when none was done
         boolean commanded;                                 // the user commanded a movement in this message
         final Set<String> actionsDone = java.util.concurrent.ConcurrentHashMap.newKeySet(); // movements carried out this turn
         String status = "generating";
@@ -688,7 +689,7 @@ public final class ConversationEngine implements AutoCloseable {
             if (lastWord || gaveIn) cross = false;
             turn.crossed = cross && rival;
             if (cross && (rival || !Utterances.asksForDesktop(turn.userText))) tools.clear(); // the date cannot be written down either
-            if (avatar.available()) tools.add(0, avatar.toolSpec());
+            if (avatar.available()) tools.add(0, avatar.toolSpec(!strongModel && english()));
             boolean toolsUsable = !tools.isEmpty() && provider.supportsTools(model());
             if (!toolsUsable) tools = List.of();
 
@@ -705,11 +706,19 @@ public final class ConversationEngine implements AutoCloseable {
             boolean desktop = persona != null && Utterances.asksForDesktop(turn.userText);
             boolean direct = AgentPlan.media(turn.userText) != null || AgentPlan.page(turn.userText) != null
                     || AgentPlan.beforeOpening(turn.userText) != null || AgentPlan.newVideoOf(turn.userText) != null || foundLink(turn) != null
-                    || specs().stream().anyMatch(t -> t.name().equals(Eyes.NAME)) && AgentPlan.looks(turn.userText);
+                    || specs().stream().anyMatch(t -> t.name().equals(Eyes.NAME)) && AgentPlan.looks(turn.userText)
+                    || !strongModel && Utterances.drawThis(turn.userText); // a strong one puts into words what the talk was about
             // A clear task never waits for a model, whichever one it is.
             // The truth about an unfinished task is not left to the model: told twice that it failed, the 9B one still said "I did make that file".
             String plain = turn.note == null && undoneFor > 0 && undoneFor-- > 0 && Utterances.asksIfDone(turn.userText)
                     ? told("Ne, po pravdě to hotové není. Řekni mi to ještě jednou a zkusím to znovu.", "No, honestly, that one isn't done. Tell me once more and I'll try again.") : null;
+            // The same with a movement: told that no window had room for her, the 9B one said "I climbed up to the window just now!" (2027-01-01).
+            if (plain == null && !strongModel && !turn.failedMove.isEmpty()) plain = turn.failedMove.equals("sit_window")
+                    ? told("Tam teď nevylezu. Žádné okno na téhle obrazovce nemá horní okraj dost nízko, abych se nad něj vešla. Zmenši nějaké nebo ho stáhni níž a řekni mi znovu.",
+                            "I can't get up there. No window on this screen has its top edge low enough for me to fit above it. Make one smaller or drag it down, and tell me again.")
+                    : turn.failedMove.equals("get_down") ? told("Vždyť už jsem dole.", "But I am down already.")
+                    : turn.failedMove.startsWith("legs_") ? told("To jde, jen když sedím na okně.", "I can only do that when I'm sitting on a window.")
+                    : told("To se mi teď nepovedlo, tělo mě neposlechlo.", "That didn't work, my body wouldn't do it right now.");
             String name = turn.note == null ? Utterances.tellsName(turn.userText) : "";
             if (!name.isEmpty() && facts.get().stream().noneMatch(f -> f.contains(name)) && specs().stream().anyMatch(t -> t.name().equals("remember")))
                 broker.execute(new ToolCallRequest("remember", JSON.createObjectNode().put("fact", told("Uživatel se jmenuje ", "The user's name is ") + name + ".")), turn.token);
@@ -1177,7 +1186,7 @@ public final class ConversationEngine implements AutoCloseable {
 
     private static final Set<String> POSTURES = Set.of("sit_down", "stand_up", "lie_down", "lie_on_tummy", "hug_knees", "kneel", "relax",
             "sit_crossed", "sit_one_knee", "sit_elbows", "sit_back", "lean_wall");
-    private static final List<String> DANCES = List.of("dance_rumba", "dance_snake", "dance_uprock", "dance_samba", "dance_anime", "dance_silly", "dance_soul");
+    private static final List<String> DANCES = List.of("dance_rumba", "dance_snake", "dance_uprock", "dance_samba", "dance_anime", "dance_silly", "dance_soul", "dance_idol");
     private volatile String lastDance = "";
     private volatile long danceEnds = System.nanoTime();
 
@@ -1210,6 +1219,7 @@ public final class ConversationEngine implements AutoCloseable {
     private void runCommandedMovements(Turn turn) {
         List<String> movements = Utterances.commandedActions(turn.userText);
         boolean agreed = movements.isEmpty() && Utterances.agreesToDance(turn.userText, lastReply());
+        boolean moved = false;
         for (String commanded : agreed ? List.of("dance") : movements) {
             String action = commanded.equals("dance") ? danceMeant(turn.userText, agreed) : commanded;
             if (turn.token.isCancelled() || !avatar.hasAction(action) || !turn.actionsDone.add(action)) continue;
@@ -1220,6 +1230,8 @@ public final class ConversationEngine implements AutoCloseable {
             boolean together = speech.isActive() && !action.startsWith("dance") && !POSTURES.contains(action);
             AvatarBridge.Result r = avatar.execute(JSON.createObjectNode().put("action", action), !together, null, 0, together ? 8000 : 0);
             danced(action, r);
+            if (r.ok()) moved = true;
+            turn.failedMove = moved ? "" : action;
             Map<String, Object> e = new LinkedHashMap<>();
             e.put("kind", "avatar.commanded");
             e.put("value", action);
@@ -1387,6 +1399,7 @@ public final class ConversationEngine implements AutoCloseable {
         List<ToolSpec> tools = pickTools(all, toDo);
         // "Can you do a samba?" is her body, which already dances; music was started or called for it as well.
         if (turn.commanded && !normalizedHasMusic(turn.userText)) tools.removeIf(t -> PLAYERS.contains(t.name()));
+        if (!Utterances.asksToDraw(turn.userText)) tools.removeIf(t -> t.name().equals("draw")); // after two pictures she drew at every question
         String context = draft.isEmpty() ? "" : told("\nV Poznámkovém bloku je teď otevřený tento text:\n<<<\n", "\nThis text is open in Notepad now:\n<<<\n") + draft
                 + told("\n>>>\nUživatel ho upravuje hlasem („napiš tam…“, „na konec…“, „zkrať to“, „ulož to“): zavolej show_draft s celým novým textem. Když řekne údaj, který v textu chybí v závorkách, doplň ho.",
                         "\n>>>\nThe user edits it by voice (\"write there …\", \"at the end …\", \"make it shorter\", \"save it\"): call show_draft with the whole new text, everything else unchanged. "
@@ -1516,7 +1529,7 @@ public final class ConversationEngine implements AutoCloseable {
     }
 
     /** What she does by herself in a quiet moment: she does not wander about the screen (the user minded it). */
-    private List<String> ownMoves() { return avatar.actionIds().stream().filter(a -> !a.startsWith("walk_") && !a.startsWith("step_") && !a.equals("other_screen")).toList(); }
+    private List<String> ownMoves() { return avatar.actionIds().stream().filter(a -> !a.startsWith("walk_") && !a.startsWith("step_") && !a.equals("other_screen") && !a.matches("(fall|face|legs)_.*|get_down")).toList(); }
 
     private static final Pattern LOOKED = Pattern.compile("^Okno '(.*?)'\\. ");
     private static final Set<String> PLAYERS = Set.of("music_play", "spotify_play", "media_control");
@@ -1714,7 +1727,7 @@ public final class ConversationEngine implements AutoCloseable {
             CancellationToken token = new CancellationToken();
             try {
                 List<ToolSpec> tools = new ArrayList<>(specs());
-                if (avatar.available()) tools.add(0, avatar.toolSpec());
+                if (avatar.available()) tools.add(0, avatar.toolSpec(!strongModel && english()));
                 if (!tools.isEmpty() && !provider.supportsTools(model())) tools = List.of();
                 if (persona != null && !strongModel && !tools.isEmpty()) { // the first task waited 2.5 s for the tool list to be read
                     CancellationToken picked = new CancellationToken();

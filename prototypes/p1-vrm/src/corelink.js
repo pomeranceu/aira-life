@@ -9,7 +9,8 @@
 // (Stop, barge-in, new question) silences everything at once.
 import { voiceContext } from './speech.js';
 import { parseCues } from './cues.js';
-import { EMOTIONS } from './catalog.js';
+import { NO_SEAT } from './walk.js';
+import { EMOTIONS, REACTIONS } from './catalog.js';
 
 // Co-speech gestures the model may put into a sentence ([[action:x]]) -> catalog tags. The first block is
 // advertised to the core (avatar.capabilities); the rest are AIRA's older names, still understood.
@@ -19,9 +20,10 @@ const GESTURE_TAG = { nod: 'action:nod', shake: 'action:shake', tilt: 'action:ti
 const ACTION_TAG = { ...GESTURE_TAG, greeting: 'action:greet', think: 'action:tilt', look: 'action:tilt',
   stretch: 'action:stretch' };
 // Longer actions the model starts with the avatar_action tool (core: AvatarBridge). entry = one catalog
-// animation, tag = the catalog picks a variant, posture = a lasting position.
+// animation, tag = the catalog picks a variant, posture = a lasting position, walk = walk.js (`gait` = how she goes), prop = props.js, face = only her face for a while,
+// legs = on the edge of a window. The settings show them all as buttons (settings.js).
 const KNEES_UP = ['oneknee', 'elbows', 'leanback']; // a long gown stands up over the knees, in front of her face and hands
-const BODY_ACTIONS = {
+export const BODY_ACTIONS = {
   dance: { tag: 'action:dance', description: 'zatančí, vybere jeden ze svých tanců' },
   dance_rumba: { entry: 'dance-rumba', description: 'tanec rumba' },
   dance_snake: { entry: 'dance-snake', description: 'hadí tanec' },
@@ -30,6 +32,7 @@ const BODY_ACTIONS = {
   dance_anime: { entry: 'dance-anime', description: 'anime tanec' },
   dance_silly: { entry: 'dance-silly', description: 'bláznivý tanec' },
   dance_soul: { entry: 'dance-soul', description: 'soulový tanec s otočkou' },
+  dance_idol: { entry: 'dance-idol', description: 'tanec jako japonský idol, končí srdíčkem z rukou' },
   stretch: { tag: 'action:stretch', description: 'protáhne se' },
   bow: { entry: 'thanks-bow', description: 'ukloní se' },
   greet_bow: { entry: 'greeting-wave-bow', description: 'zamává a ukloní se na pozdrav' },
@@ -62,7 +65,51 @@ const BODY_ACTIONS = {
   startle: { entry: 'startle', description: 'lekne se a dá si ruce před pusu' },
   slump: { entry: 'slump', description: 'smutně svěsí hlavu a ramena' },
   fist_pump: { entry: 'fist-pump', description: 'vítězně zatne pěst' },
+  poke_cheeks: { entry: 'poke-cheeks', description: 'roztomilá póza: nakloní hlavu, dá si prsty na tváře a zčervená' },
+  laugh_belly: { entry: 'laugh-belly', description: 'rozesměje se, až se ohne a drží se za břicho' },
+  cat_paws: { entry: 'cat-paws', description: 'udělá kočičku: zvedne packy a pohupuje boky' },
+  excited: { entry: 'excited', description: 'nadšením se třese s pěstmi u hrudi' },
+  squat: { entry: 'squat', description: 'dřepne si a obejme si kolena' },
+  pet_cat: { entry: 'pet-cat', description: 'dřepne si a hladí kočku na zemi' },
+  wave_big: { entry: 'wave-big', description: 'zamává celou rukou vysoko nad hlavou' },
+  plead: { entry: 'plead', description: 'prosí se sepnutýma rukama' },
+  cry: { entry: 'cry', description: 'rozpláče se a utírá si slzy' },
+  idol_pose: { entry: 'idol-pose', description: 'vystřihne tři pózy jako idol, nakonec véčko u oka' },
+  heart_hands: { entry: 'heart-hands', description: 'ukáže z rukou srdíčko a zvedne nožku' },
+  punch: { entry: 'punch', description: 'postaví se do střehu a dá dvě rány pěstí' },
+  high_kick: { entry: 'high-kick', description: 'vysoko kopne jako bojovnice' },
+  out_of_breath: { entry: 'out-of-breath', description: 'zadýchaně se opře o kolena a otře si čelo' },
+  jump_high: { entry: 'jump-high', description: 'vyskočí vysoko s rukama od sebe' },
+  shy_foot: { entry: 'shy-foot', description: 'stydlivě kreslí špičkou po zemi s rukama za zády' },
+  trip: { entry: 'trip', description: 'zakopne, srovná krok a rozhlédne se, jestli to někdo neviděl' },
+  check_around: { entry: 'check-around', description: 'nervózně kouká na obě strany, jestli se někdo nedívá' },
+  stretch_floor: { entry: 'stretch-floor', description: 'rozkročí se, předkloní se až na zem a pak se zakloní' },
   facepalm: { entry: 'facepalm', description: 'plácne se do čela' },
+  stretch_up: { entry: 'stretch-up', description: 'protáhne se nahoru' },
+  stretch_sides: { entry: 'stretch-sides', description: 'protáhne se do stran' },
+  stretch_back: { entry: 'stretch-back', description: 'protáhne si záda' },
+  stretch_arms: { entry: 'stretch-arms', description: 'protáhne si paže' },
+  stretch_neck: { entry: 'stretch-neck', description: 'protáhne si krk' },
+  roll_head: { entry: 'roll-head', description: 'zakrouží hlavou' },
+  look_up: { entry: 'look-up', description: 'podívá se nahoru' },
+  wave: { entry: 'wave', description: 'zamává' },
+  thank: { entry: 'thanks-hand', description: 'poděkuje rukou' },
+  nod: { entry: 'nod', description: 'přikývne' },
+  shake_head: { entry: 'shake', description: 'zavrtí hlavou' },
+  tilt_head: { entry: 'tilt-question', description: 'nakloní hlavu na stranu' },
+  shrug: { entry: 'shrug', description: 'pokrčí rameny' },
+  explain: { entry: 'explain-both', description: 'rozhodí rukama, jako když něco vysvětluje' },
+  fall_flat: { walk: 'flat', description: 'plácne sebou na břicho a zase vstane' },
+  face_smile: { face: 'happy', description: 'usměje se' },
+  face_giggle: { face: 'giggle', description: 'tiše se chichotá a červená se' },
+  face_blush: { face: 'blush', description: 'začervená se' },
+  face_sad: { face: 'sad', description: 'zatváří se smutně' },
+  face_angry: { face: 'angry', description: 'zamračí se' },
+  face_surprised: { face: 'surprised', description: 'zatváří se překvapeně' },
+  face_confused: { face: 'confused', description: 'zatváří se zmateně' },
+  face_thinking: { face: 'thinking', description: 'zatváří se zamyšleně' },
+  look_far: { prop: 'peer', description: 'vyhlíží do dálky' },
+  headphones: { prop: 'phones', seconds: 2.5, description: 'nasadí si sluchátka' },
   write_notes: { prop: 'write', description: 'vytáhne bloček a tužku a píše' },
   type_laptop: { prop: 'type', description: 'píše na notebooku' },
   read_book: { prop: 'read', description: 'čte si v knížce' },
@@ -70,9 +117,20 @@ const BODY_ACTIONS = {
   walk_right: { walk: 'right', description: 'dojde k pravému okraji obrazovky' },
   walk_left: { walk: 'left', description: 'dojde k levému okraji obrazovky' },
   walk_across: { walk: 'across', description: 'přejde přes obrazovku na druhou stranu' },
+  walk_middle: { walk: 'middle', description: 'dojde doprostřed obrazovky' },
+  walk_model: { walk: 'across', gait: 'walk-model', description: 'projde se jako modelka s rukou v bok' },
+  walk_happy: { walk: 'across', gait: 'walk-happy', description: 'přejde vesele a mává rukama ze strany na stranu' },
+  walk_shy: { walk: 'across', gait: 'walk-shy', description: 'přejde stydlivě s rukama u hrudi' },
+  walk_run_cute: { walk: 'across', gait: 'walk-run-cute', description: 'přeběhne obrazovku roztomile s pěstmi u ramen' },
+  walk_run: { walk: 'across', gait: 'walk-run', description: 'přeběhne obrazovku' },
+  walk_skip: { walk: 'across', gait: 'walk-skip', description: 'přejde obrazovku poskakováním' },
   step_right: { walk: 'step-right', description: 'udělá pár kroků doprava' },
   step_left: { walk: 'step-left', description: 'udělá pár kroků doleva' },
   sit_window: { walk: 'window', description: 'vyleze po otevřeném okně nahoru a sedne si na jeho horní okraj' },
+  get_down: { walk: 'down', description: 'sleze z okna: vytáhne deštník a snese se na zem' },
+  legs_cross: { legs: 'crossed', description: 'na okně si přehodí nohu přes nohu' },
+  legs_swing: { legs: 'swinging', description: 'na okně nechá nohy volně viset' },
+  legs_kick: { legs: 'kicking', description: 'na okně kope nohama' },
   giant: { walk: 'giant', description: 'na chvíli vykoukne zespodu obrazovky jako obr' },
   other_screen: { walk: 'screen', description: 'přeskočí na druhý monitor' },
   sit_down: { posture: 'sitting', description: 'sedne si a zůstane sedět' },
@@ -97,6 +155,7 @@ function twoFrames(fn) {
 }
 const letters = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const AHEAD = 0.25; // s: the body gets going before the word that names it
+const FACE_FOR = 7; // s
 const ACTION_FALLBACK_MS = 1200; // an action waits for the next heard sentence at most this long
 const STATE_KEEPS_POSTURE = ['speaking', 'thinking', 'listening', 'idle'];
 const SCHEDULE_AHEAD = 0.08; // s of buffer before the first chunk of a burst plays (network jitter)
@@ -289,7 +348,7 @@ export class CoreLink {
   capabilities() {
     const catalog = this.director.catalog;
     const actions = Object.entries(BODY_ACTIONS).filter(([, a]) => ('posture' in a ? (a.posture === null || this.hasTag(a.posture === 'sitting' ? 'sit:enter' : `state:${a.posture}`))
-      : a.walk ? Boolean(this.walker) && localStorage.getItem('live-walk') !== 'off' : a.prop ? true : a.entry ? this.loaded(catalog.get(a.entry)) : this.hasTag(a.tag))).map(([id, a]) => ({ id, description: a.description }));
+      : a.walk ? Boolean(this.walker) && localStorage.getItem('live-walk') !== 'off' : a.prop || a.face ? true : a.legs ? Boolean(this.walker) : a.entry ? this.loaded(catalog.get(a.entry)) : this.hasTag(a.tag))).map(([id, a]) => ({ id, description: a.description }));
     const gestures = Object.keys(GESTURE_TAG).filter((g) => this.hasTag(GESTURE_TAG[g]));
     return { actions, gestures, emotions: EMOTIONS.filter((e) => e !== 'disgust') };
   }
@@ -299,12 +358,30 @@ export class CoreLink {
     return Boolean(o) && o.kind !== 'sitExit' && performance.now() < (this.bodyUntil ?? 0);
   }
 
+  /** Her face for a while, then her own again. */
+  makeFace(face) {
+    const { life } = this;
+    const { held } = life;
+    const reset = () => {
+      life.shy = false;
+      if (held.laughs) { held.laughs = false; if (!held.grip) life.delight = false; }
+    };
+    clearTimeout(this.faceTimer);
+    reset();
+    if (face === 'giggle') { life.delight = held.laughs = true; life.setEmotion('relaxed'); } else if (face === 'blush') life.shy = true;
+    else life.setEmotion(REACTIONS[face].expression, 0.9);
+    this.faceTimer = setTimeout(() => { reset(); life.setEmotion('neutral'); }, FACE_FOR * 1000);
+  }
+
   clipSeconds(id) { return this.director.catalog.get(id)?.clip?.duration ?? 0; }
 
   /** avatar.command from the core: answer at once (started? how long?), run with the next heard sentence. */
-  onAvatarCommand(m) {
+  async onAvatarCommand(m) {
     const answer = (ok, durationS, message = '') => {
-      if (m.reply) m.reply({ ok, durationS: +durationS.toFixed(1), message }); // asked by the window's own model (gemini.js)
+      // Asked by the window's own model (gemini.js) or a button (settings.js): "yes" only when the body really does it. It used to be said
+      // at once; no window had room for her and she claimed that she was climbing it (2027-01-01).
+      if (m.reply && ok && durationS) (this.replies ??= new Map()).set(m.id, m.reply);
+      else if (m.reply) m.reply({ ok, message });
       else this.send({ type: 'avatar.result', id: m.id, ok, durationS: +durationS.toFixed(1), message });
       this.mark('avatar.command', { action: m.action, ok, durationS: +durationS.toFixed(1), message });
     };
@@ -313,8 +390,9 @@ export class CoreLink {
     let down = null; // on her way from a window (an umbrella, some seconds)
     if (this.life.held?.seat && !spec.walk) { // on the edge of a window only her hands are free
       if (spec.posture === 'sitting' || m.action === 'sit_window') return answer(true, 0, 'už sedíš na okně');
-      if (!spec.prop) down = this.walker?.bridge.getDown();
-      if ('posture' in spec && spec.posture === null) return answer(true, 0.6, 'slétáš z okna s deštníkem');
+      const light = spec.prop || spec.legs || spec.face || spec.tag === 'action:celebrate' || spec.entry && this.director.catalog.get(spec.entry)?.layer !== 'body';
+      if (!light) down = this.walker?.bridge.getDown();
+      if ('posture' in spec && spec.posture === null) return answer(true, 0, 'slétáš z okna s deštníkem');
     }
     let run;
     let duration;
@@ -333,20 +411,35 @@ export class CoreLink {
       verify = () => (spec.posture ? this.director.state === (this.posture ?? spec.posture) : this.director.state !== 'sitting')
         || `stav těla je ${this.director.state}`;
     } else if (spec.walk) {
-      if (!this.walker) return answer(false, 0, 'chodit umíš jen na ploše');
+      if (!this.walker) return answer(false, 0, 'chodit jde jen na ploše');
       duration = 4;
       run = (started) => {
         if (this.posture || this.director.state === 'sitting') this.setPosture(null);
-        return this.walker.go(spec.walk, started);
+        return this.walker.go(spec.walk, started, m.now, spec.gait);
       };
       run.walks = true;
+      // It starts only with her next sentence: what cannot be is said before she speaks about it.
+      if (spec.walk === 'window' && !m.now && !this.life.held?.seat && await Promise.race([this.walker.bridge.findSeat(this.life.held.seatLine()), new Promise((r) => { setTimeout(r, 2000); })]) === null) return answer(false, 0, NO_SEAT);
     } else if (spec.prop) {
-      duration = 8;
+      duration = spec.seconds ?? 8;
       run = () => {
         if (['lying', 'tummy'].includes(this.posture)) this.setPosture('crossed'); // lying her arms hold her up
-        this.life.props.start(spec.prop, duration);
+        const { props } = this.life;
+        if (spec.prop === 'phones' && !props.music) { // without music only for a while
+          props.play('phones');
+          setTimeout(() => { if (props.music === 'phones' && !this.music) props.play(null); }, 12000);
+        } else props.start(spec.prop, duration);
       };
       verify = () => this.life.props.kind === spec.prop || 'nemá volné ruce';
+    } else if (spec.face) {
+      duration = FACE_FOR;
+      run = () => this.makeFace(spec.face);
+      verify = () => true;
+    } else if (spec.legs) {
+      if (!this.life.held?.seat) return answer(false, 0, 'to jde, jen když sedí na okraji okna');
+      duration = 2;
+      run = () => { Object.assign(this.life.held, { crossing: 2.8 }); Object.assign(this.life.held.sitting, { name: this.life.gown && spec.legs === 'crossed' ? 'swinging' : spec.legs, next: null, left: 25 }); };
+      verify = () => Boolean(this.life.held.seat) || 'už nesedí na okně';
     } else {
       const entry = spec.entry ? this.director.catalog.get(spec.entry)
         : this.director.pick(spec.tag, (e) => this.loaded(e) && e.layer !== 'base', { ignoreCooldown: true });
@@ -363,7 +456,7 @@ export class CoreLink {
       run = async (started) => {
         started();
         await down;
-        if (this.life.held?.seat) return 'něco tě zastavilo';
+        if (this.life.held?.seat) return 'něco pohyb zastavilo';
         go();
         return '';
       };
@@ -444,7 +537,12 @@ export class CoreLink {
 
   /** Reports to the core what really happened with command `id` (started / finished / failed). */
   avatarEvent(id, action, phase, extra = {}) {
-    this.send({ type: 'avatar.event', id, action, phase, ...extra });
+    const reply = this.replies?.get(id);
+    if (reply) {
+      reply({ ok: phase !== 'failed', message: extra.detail, phase });
+      if (phase !== 'started') this.replies.delete(id);
+    }
+    if (!String(id).startsWith('try')) this.send({ type: 'avatar.event', id, action, phase, ...extra });
     this.mark(`avatar.${phase}`, { id, action, ...extra });
   }
 
@@ -625,6 +723,7 @@ export class CoreLink {
         else this.send({ type: 'approval.answer', id: m.id, approved: false });
         break;
       case 'tool.activity': this.mark('tool', { tool: m.tool, phase: m.phase, ms: m.ms }); this.activity(m); break;
+      case 'draw': case 'draw.shape': case 'draw.end': if (this.drawing) this.drawing.tell(m); else if (m.type === 'draw.shape') this.send({ type: 'draw.open', ok: false }); break;
       case 'history.result': this.onHistory?.(m); break;
       case 'memory': this.onMemory?.(m); break;
       case 'health': this.onHealth?.(m.runs); this.live?.onHealth?.(m.runs); break;

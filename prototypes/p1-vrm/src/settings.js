@@ -1,6 +1,7 @@
 // AIRA Life's settings: tabs, cards and switches around the controls the call panel already has (index.html, panel.js).
 // The controls are moved here with their ids and handlers; cards only click through to the hidden <select> they mirror.
 import { $ } from './panel.js';
+import { BODY_ACTIONS } from './corelink.js';
 import { giveNature } from './natures.js';
 import { PERSONAS, eyesOpen } from './personas.js';
 import { noticing } from './senses.js';
@@ -9,6 +10,7 @@ import { roams } from './walk.js';
 const TABS = [
   ['look', 'Postava', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0'],
   ['nature', 'Povaha', 'M12 20s-7-4.6-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.4-7 10-7 10z'],
+  ['moves', 'Pohyby', 'M13 4a2 2 0 1 0 0-.01M6 12l4-4 4 2 2 4 4 1M10 8l-1 6 4 3v5M9 14l-3 7'],
   ['voice', 'Hlas', 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3'],
   ['brain', 'Mozek', 'M12 3l2.200 5.800L20 11l-5.800 2.200L12 19l-2.200-5.800L4 11l5.800-2.200zM19 17v4M17 19h4'],
   ['talk', 'Rozhovor', 'M4 5h16v11H9l-5 4z'],
@@ -18,6 +20,9 @@ const TABS = [
 // Two colours of each personality's card.
 const COLOURS = { tsundere: ['#ff8a7a', '#c2476b'], deredere: ['#ff9ecb', '#e0609a'], yandere: ['#e0567c', '#6d1f4a'], kuudere: ['#9cc7ff', '#4a6fb5'],
   dandere: ['#c9b6ff', '#7d66c4'], genki: ['#ffc861', '#ec7d3c'], oneesan: ['#8fd8c0', '#3d8f86'], himedere: ['#f5d98a', '#a8842e'] };
+// Which of her movements (corelink.js) belong together in the tab for trying them.
+const KINDS = [['Tance', (a, id) => id.startsWith('dance')], ['Po obrazovce a na okně', (a) => a.walk || a.legs], ['Jak sedí, leží a stojí', (a) => 'posture' in a],
+  ['Výrazy', (a) => a.face], ['Věci do ruky', (a) => a.prop], ['Ostatní pohyby a gesta', () => true]];
 const TAB_KEY = 'settings-tab';
 
 function el(tag, props = {}, ...children) {
@@ -203,7 +208,28 @@ export function buildSettings(bridge, core) {
   const running = el('div', {});
   const PARTS = [['voice', 'Hlas', 'Bez něj odpovídá jen textem.'], ['ears', 'Sluch', 'Bez něj jí můžeš jen psát.'], ['search', 'Hledání na webu', 'Bez něj hledá záložní cestou.'], ['local', 'Místní mozek', 'Potřebuje ho místní model a čtení obrazovky.']];
   core.onHealth = (runs) => running.replaceChildren(...PARTS.map(([id, name, hint]) => row(name, runs[id] ? '' : `${hint} Ukonči Airu a spusť ji znovu.`, el('span', { className: runs[id] ? 'runs' : 'runs not', textContent: runs[id] ? 'Běží' : 'Neběží' }))));
+  // Every movement she can do, to try with a click. It goes the same way as when she decides for it herself.
+  const moves = el('div', {});
+  const doing = el('small', { className: 'note', textContent: 'Klikni a ona to udělá. Když má někam jít, nastavení na chvíli uhne.' });
+  doing.setAttribute('role', 'status');
+  let tries = 0;
+  const attempt = (id, name) => {
+    const mine = tries += 1;
+    const tell = (text) => { if (mine === tries) doing.textContent = text; };
+    tell(`${name}…`);
+    core.onAvatarCommand({ id: `try-${mine}`, action: id, now: true,
+      reply: ({ ok, message, phase }) => tell(!ok ? `${name}: nejde to, ${message || 'tělo to neumí'}.` : phase === 'started' ? `${name}: dělá to.` : phase ? `${name}: hotovo.` : `${name}: ${message || 'hotovo'}.`) });
+  };
+  const drawMoves = () => {
+    const left = core.capabilities().actions.map((a) => [a.id, a.description[0].toUpperCase() + a.description.slice(1)]);
+    moves.replaceChildren(...KINDS.map(([title, mine]) => {
+      const some = left.filter(([id]) => mine(BODY_ACTIONS[id], id));
+      for (const x of some) left.splice(left.indexOf(x), 1);
+      return some.length ? section(title, el('div', { className: 'cards moves' }, ...some.map(([id, name]) => button(name, () => attempt(id, name), '')))) : '';
+    }));
+  };
   const refresh = (id) => {
+    if (id === 'moves') drawMoves();
     if (id === 'memory' && !core.send({ type: 'memory.list' })) facts.replaceChildren(el('small', { textContent: 'Jádro AIRY neběží, paměť teď nejde načíst.' }));
     if (id === 'brain' && !core.send({ type: 'health.check' })) running.replaceChildren(el('small', { textContent: 'Jádro AIRY neběží. Ukonči Airu a spusť ji znovu zástupcem na ploše.' }));
   };
@@ -216,6 +242,7 @@ export function buildSettings(bridge, core) {
       section('Schopnosti', row('Vidí tvoji obrazovku', 'Obrázek čte jen tenhle počítač a neukládá se. Online mozek dostane krátký popis.', eyes),
         row('Dojde si k věcem', 'Než něco otevře, dojde k ikoně nebo tlačítku a klikne na ně. Jen tak se neprochází.', walk),
         row('Všímá si, co děláš', 'Během hovoru ví, do jakého programu přepneš. Jen jeho název, ten dostane i online mozek.', notice))],
+    moves: [el('div', { className: 'doing' }, doing, button('Přestat', () => attempt('stand_up', 'Přestat'))), moves],
     voice: [section('Její hlas', ownVoices ? models : voices),
       section('Zvuk', row('Tichý režim', 'Odpovídá jen textem v bublině.', quiet), row('Mikrofon', $('live-mic'), $('live-level')))],
     brain: [section('Čím myslí', row('Druh', 'Změna znovu načte postavu.', $('live-brain'), true), ...(ownVoices ? [] : [el('div', { className: 'pref-label' }, $('live-option-label')), models])),

@@ -171,6 +171,8 @@ html.beside[data-side=right] #prefs { left: auto; }
 .runs.not { color: #ff9d8f; }
 .pref-label { margin: 12px 0 8px; font-weight: 600; }
 .natures, .voices { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); }
+.moves { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.doing { position: sticky; top: 0; z-index: 1; display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 6px 0; background: #171520; box-shadow: 0 -20px 0 #171520; }
 .levels, .models { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .key { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; }
 .key label { display: block; flex: 0 0 96px; margin: 0; font-weight: 600; }

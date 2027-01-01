@@ -381,6 +381,8 @@ export class Life {
       else this.written.set(bone, n.quaternion.clone());
     }
 
+    for (const bone of this.flow?.touch() ?? []) this.written.get(bone).copy(this.node(bone).quaternion);
+
     this.updateFace(dt);
   }
 
@@ -407,8 +409,10 @@ export class Life {
   }
 
   updateFace(dt) {
+    const cute = this.flow?.cute ?? 0;
+    const [mood, moved] = this.flow?.mood ?? [];
     if (this.blush) {
-      const red = this.delight || this.shy; // `shy` = only the cheeks (senses.js: stroked)
+      const red = this.delight || this.shy || cute > 0.3; // `shy` = only the cheeks (senses.js: stroked)
       this.blush.opacity = damp(this.blush.opacity, red ? 1 : 0, red ? 1.2 : 0.5, dt); // stays red for a while after
       this.blush.visible = this.blush.opacity > 0.01;
     }
@@ -425,6 +429,8 @@ export class Life {
       // A giggle: only the eyes of the joy, its mouth is a wide open laugh.
       const giggle = this.delight ? this.giggle ?? 0 : 0;
       if (name === 'relaxed') goal *= 1 - 0.5 * giggle;
+      if (name === 'relaxed') goal = Math.max(goal, 0.7 * cute);
+      if (mood) goal = name === mood ? Math.max(goal, 0.85 * moved) : goal * (1 - moved);
       if (name === 'happy' && giggle) goal = 0.85 * giggle;
       const w = damp(this.weights.get(name) ?? 0, goal, name === 'happy' && giggle ? 12 : 5, dt);
       this.weights.set(name, w);
@@ -434,7 +440,7 @@ export class Life {
     }
     // Mouth: capped shapes, quick enough for the lips to meet between two syllables (60-80 ms).
     for (const v of VISEMES) {
-      const goal = this.mouthTarget.get(v) * VISEME_GAIN[v] * (this.lipsOf.size ? 1 : 0.8); // AIRA's own face has bigger shapes
+      const goal = Math.max(this.mouthTarget.get(v), v === 'aa' ? cute * (1 - this.talk) : 0) * VISEME_GAIN[v] * (this.lipsOf.size ? 1 : 0.8); // AIRA's own face has bigger shapes
       const cur = this.mouth.get(v);
       const w = damp(cur, goal, goal > cur ? 34 : 28, dt);
       this.mouth.set(v, w);

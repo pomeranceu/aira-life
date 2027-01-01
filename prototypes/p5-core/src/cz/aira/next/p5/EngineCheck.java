@@ -290,6 +290,42 @@ public final class EngineCheck {
         check("rychly".equals(nvidia.pick(List.of("pomaly", "rychly"), List.of()).model()), "NVIDIA: vybere model, který odpoví první");
         nvidia.setKey("spatny");
         check(nvidia.pick(List.of("rychly"), List.of()).refused(), "NVIDIA: výběr pozná špatný klíč");
+        // ---- drawing: whole shapes only, each once, nothing but shapes; the picture counts when the paper lies there
+        List<String> sketched = new CopyOnWriteArrayList<>();
+        api.createContext("/paper/chat/completions", x -> {
+            sketched.add(new String(x.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (String part : sketched.size() > 1 ? List.of("I can not draw") : List.of("PLAN: head\n<circle cx='2' ", "cy='3' r='4'/>\n<script src='x'/><circle cx='2' cy='3' r='4'/>", "<line x1='1' x2='2'/><path d='M")) {
+                var event = new ObjectMapper().createObjectNode();
+                event.putArray("choices").addObject().putObject("delta").put("content", part);
+                out.append("data: ").append(event.toString()).append("\n\n");
+            }
+            byte[] all = out.append("data: [DONE]\n\n").toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, all.length);
+            x.getResponseBody().write(all);
+            x.close();
+        });
+        OpenAiProvider painter = new OpenAiProvider("", "http://127.0.0.1:" + api.getAddress().getPort() + "/paper", new Script());
+        painter.setKey("dobry");
+        List<String> drawn = new CopyOnWriteArrayList<>();
+        Drawing[] drawing = new Drawing[1];
+        var drawEnd = new java.util.concurrent.CountDownLatch(1);
+        drawing[0] = new Drawing(painter, () -> "gemini-x", () -> "silver hair", m -> {
+            if (m.get("type").equals("draw.end")) { drawEnd.countDown(); return true; }
+            if (m.get("type").equals("draw.shape") && drawn.isEmpty()) drawing[0].opened(true);
+            if (m.get("type").equals("draw.shape")) drawn.add((String) m.get("svg"));
+            return true;
+        });
+        var cat = new ObjectMapper().readTree("{\"what\":\"a cat\"}");
+        check(drawing[0].execute(cat, new CancellationToken()).success() && drawEnd.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                && drawn.equals(List.of("<circle cx='2' cy='3' r='4'/>", "<line x1='1' x2='2'/>")), "kreslení: celé tvary, každý jednou: " + drawn);
+        check(sketched.get(0).contains("\"max_tokens\":5000") && sketched.get(0).contains("a cat"), "kreslení: zadání a dost místa na odpověď");
+        check(Utterances.asksToDraw("Draw me a cat") && Utterances.asksToDraw("Nakresli mi kočku") && Utterances.asksToDraw("And another one, please") && Utterances.asksToDraw("namaluj dům")
+                && !Utterances.asksToDraw("What did you have for breakfast?") && !Utterances.asksToDraw("Withdraw the money") && !Utterances.asksToDraw("Jak se máš?"), "kreslení: jen když o to jde");
+        check(Utterances.drawThis("Hey Aira, can you draw a house by a lake?") && Utterances.drawThis("Prosím tě, nakresli mi draka.") && !Utterances.drawThis("Draw it again") && !Utterances.drawThis("Did you draw that cat?")
+                && Utterances.commandedActions("Draw yourself dancing").isEmpty() && AgentPlan.forUtterance("Draw me a cat", java.util.Set.of("draw"), new java.util.Random(1)).calls().get(0).name().equals("draw"), "kreslení: jasný povel hned");
+        check(!drawing[0].execute(cat, new CancellationToken()).success(), "kreslení: bez obrázku netvrdí, že kreslí");
+
         // ---- Gemini: signed tool calls go back signed, unsigned ones with the documented stand-in, bad key is a 400
         List<String> google = new CopyOnWriteArrayList<>();
         api.createContext("/google/chat/completions", x -> {
@@ -475,7 +511,7 @@ public final class EngineCheck {
         check(java.util.stream.Stream.of("Zatanči.", "Začni tančit.", "Pojď si zatancovat.", "Zatancuj mi.", "Rozjeď nějaký tanec.",
                 "Ahoj, a můžeš mi zatancovat?", "Abych tam zkusil toho haďáka.", "Rozjet nějaký tanec.").allMatch(t -> Utterances.commandedActions(t).contains("dance"))
                 && Utterances.commandedActions("Neumíš tančit, že?").isEmpty() && Utterances.danceVariant("zkus toho haďáka").equals("dance_snake")
-                && Utterances.commandedActions("Přestaň tancovat.").isEmpty() && Utterances.commandedActions("Zkus sambu.").equals(List.of("dance")) && Utterances.danceVariant("Zkus sambu.").equals("dance_samba")
+                && Utterances.commandedActions("Přestaň tancovat.").isEmpty() && Utterances.commandedActions("Zkus sambu.").equals(List.of("dance")) && Utterances.danceVariant("Zatanči jako idol.").equals("dance_idol") && Utterances.danceVariant("Zkus sambu.").equals("dance_samba")
                 && Utterances.commandedActions("Ukaž mi bláznivý tanec.").equals(List.of("dance")) && Utterances.asksForAction("Ukaž mi bláznivý tanec.", "dance_silly")
                 && Utterances.danceVariant("Zatanči.").equals("dance"), "přirozené pokyny k tanci a výběr tance");
         for (String[] c : new String[][]{{"Lie down.", "[lie_down]"}, {"Can you lay down on your side?", "[lie_down]"}, {"Lehni si.", "[lie_down]"}, {"Lie on your tummy.", "[lie_on_tummy]"}, {"Lehni si na bříško.", "[lie_on_tummy]"},
@@ -486,7 +522,7 @@ public final class EngineCheck {
         // Movements added 2026-12-29.
         for (String[] c : new String[][]{{"Sedni si do tureckého sedu.", "[sit_crossed]"}, {"Sit down cross-legged.", "[sit_crossed]"}, {"Obejmi si koleno.", "[sit_one_knee]"}, {"Opři se dozadu.", "[sit_back]"}, {"Opři se o zeď.", "[lean_wall]"},
                 {"Lean against the wall.", "[lean_wall]"}, {"Dupni si!", "[stomp]"}, {"Stomp your foot.", "[stomp]"}, {"Vytáhni si bloček.", "[write_notes]"}, {"Take out your notepad.", "[write_notes]"}, {"Piš na notebooku.", "[type_laptop]"},
-                {"Přečti si knížku.", "[read_book]"}, {"Zahroz mi prstem.", "[disapprove]"}, {"Sedni si na okno.", "[sit_window]"}, {"Vyskoč na to okno!", "[sit_window]"}, {"Can you sit on the window?", "[sit_window]"}, {"Vykoukni na mě obří!", "[giant]"}, {"Buď obrovská.", "[giant]"}, {"Become a giant!", "[giant]"},
+                {"Přečti si knížku.", "[read_book]"}, {"Zahroz mi prstem.", "[disapprove]"}, {"Sedni si na okno.", "[sit_window]"}, {"Touch your toes and then shrug.", "[touch_toes, shrug]"}, {"Put on your headphones.", "[headphones]"}, {"Nasaď si sluchátka.", "[headphones]"}, {"Zasměj se.", "[laugh_belly]"}, {"Laugh for me.", "[laugh_belly]"}, {"Udělej kočičku.", "[cat_paws]"}, {"Be a cat!", "[cat_paws]"}, {"Zaraduj se!", "[excited]"}, {"Act excited.", "[excited]"}, {"Dřepni si.", "[squat]"}, {"Squat down.", "[squat]"}, {"Pohlaď si kočičku.", "[pet_cat]"}, {"Pet the cat.", "[pet_cat]"}, {"Zamávej pořádně!", "[wave_big]"}, {"Give me a big wave.", "[wave_big]"}, {"Popros hezky.", "[plead]"}, {"Beg me!", "[plead]"}, {"Rozplač se.", "[cry]"}, {"Cry for me.", "[cry]"}, {"Zapózuj mi.", "[idol_pose]"}, {"Udělej nějakou pózu.", "[idol_pose]"}, {"Strike a pose!", "[idol_pose]"}, {"Ukaž mi srdíčko.", "[heart_hands]"}, {"Make a heart with your hands.", "[heart_hands]"}, {"Zaboxuj si.", "[punch]"}, {"Throw a punch.", "[punch]"}, {"Udělej vysoký kop.", "[high_kick]"}, {"Do a high kick.", "[high_kick]"}, {"Vydýchej se.", "[out_of_breath]"}, {"Catch your breath.", "[out_of_breath]"}, {"Vyskoč vysoko!", "[jump_high]"}, {"Jump high!", "[jump_high]"}, {"Styď se.", "[shy_foot]"}, {"Act shy.", "[shy_foot]"}, {"Zakopni.", "[trip]"}, {"Trip over something.", "[trip]"}, {"Koukni, jestli se nikdo nedívá.", "[check_around]"}, {"Check if anyone is watching.", "[check_around]"}, {"Předkloň se.", "[stretch_floor]"}, {"Touch the floor.", "[stretch_floor]"}, {"Projdi se jako modelka.", "[walk_model]"}, {"Walk like a model.", "[walk_model]"}, {"Projdi se vesele.", "[walk_happy]"}, {"Walk happily.", "[walk_happy]"}, {"Projdi se stydlivě.", "[walk_shy]"}, {"Walk shyly.", "[walk_shy]"}, {"Běž roztomile.", "[walk_run_cute]"}, {"Run cutely.", "[walk_run_cute]"}, {"Proběhni se.", "[walk_run]"}, {"Run across the screen.", "[walk_run]"}, {"Poskakuj.", "[walk_skip]"}, {"Skip across the screen.", "[walk_skip]"}, {"Run to the right.", "[walk_right]"}, {"Běž doleva.", "[walk_left]"}, {"Udělej roztomilou pózu.", "[poke_cheeks]"}, {"Dej si prsty na tváře.", "[poke_cheeks]"}, {"Make a cute face for me.", "[poke_cheeks]"}, {"Be cute!", "[poke_cheeks]"}, {"Přikývni.", "[nod]"}, {"Zavrť hlavou.", "[shake_head]"}, {"Shrug for me.", "[shrug]"}, {"Pokrč rameny.", "[shrug]"}, {"Protáhni si krk.", "[stretch_neck]"}, {"Stretch your back.", "[stretch_back]"}, {"Zívni si.", "[yawn]"}, {"Uprav si vlasy.", "[fix_hair]"}, {"Rozhlédni se.", "[look_around]"}, {"Lekni se!", "[startle]"}, {"Zatvař se smutně.", "[face_sad]"}, {"Make a sad face.", "[face_sad]"}, {"Zamrač se.", "[face_angry]"}, {"Look up.", "[look_up]"}, {"Přehoď si nohu přes nohu.", "[legs_cross]"}, {"Vezmi si lupu.", "[look_closely]"}, {"Zakruž hlavou.", "[roll_head]"}, {"Stoupni si na špičky.", "[tiptoe]"}, {"Ať vylezeš na to okno.", "[sit_window]"}, {"Můžeš vylézt na to okno?", "[sit_window]"}, {"Slez dolů z toho okna.", "[get_down]"}, {"Get down from there!", "[get_down]"}, {"Zamávej mi.", "[wave]"}, {"Běž doprostřed.", "[walk_middle]"}, {"Usměj se.", "[face_smile]"}, {"Kopej nohama.", "[legs_kick]"}, {"Get down on your knees.", "[kneel]"}, {"Vyskoč na to okno!", "[sit_window]"}, {"Can you sit on the window?", "[sit_window]"}, {"Vykoukni na mě obří!", "[giant]"}, {"Buď obrovská.", "[giant]"}, {"Become a giant!", "[giant]"},
                 {"Otevři okno.", "[]"}, {"Mám obrovský hlad.", "[]"}, {"Get me a huge pizza.", "[]"}, {"Skoč.", "[hop]"}, {"Poškrábej se na hlavě.", "[scratch_head]"}, {"Podívej se doleva a doprava.", "[look_sides]"}, {"Probuď se!", "[wake_up]"},
                 {"Napiš mi básničku.", "[]"}, {"Write me a poem.", "[]"}, {"Podívej se na obrazovku.", "[]"}, {"Press the button on the page.", "[]"}, {"Open my notebook app.", "[]"}, {"Opři se do toho.", "[]"}})
             check(Utterances.commandedActions(c[0]).toString().equals(c[1]), "nový pohyb: " + c[0] + " -> " + Utterances.commandedActions(c[0]));
@@ -532,6 +568,8 @@ public final class EngineCheck {
         Parrot askedTo = new Parrot("Remember that I like tea.", false);
         check((askedTo.feed("I'll remember that. ") + askedTo.finish()).strip().equals("I'll remember that."), "když o to požádá, pamatovat si smí");
         check(Utterances.insistedOn("Just do it.", List.of("Do a pirouette.", "I am going on a date tonight. Write it on my list, a date at eight.")).startsWith("I am going"), "poslední slovo: poslední přání, ne starší pohyb");
+        for (String t : List.of("Look up the weather for tomorrow.", "Look around on the internet for a cheap flight.", "Explain how a car works.", "Are you sad?", "You are so cute.", "Run the script.", "Can you run a search?", "Skip this song.", "Poběžím domů.", "I went on a trip.", "Podívej se, jestli je venku hezky.",  "You make me laugh.", "I want to cry.", "Show me a picture of a cat.", "Proč pláčeš?", "Prosím tě, kolik je hodin?", "Koupil jsem si kočku.", "Jak se dělá dřep?", "Pošli srdce do zprávy mámě.", "What is a karate kick called?", "Jsi roztomilá.", "I want to relax.", "Did you climb up on the window?", "Get off the phone.", "Děkuju ti.", "Zavři to okno.", "Proč se mračíš?", "Otevři okno prohlížeče."))
+            check(Utterances.commandedActions(t).isEmpty(), "není povel k pohybu: " + t + " -> " + Utterances.commandedActions(t));
         check(Utterances.commandedActions("Will you jump for me? But not yet.").isEmpty(), "ještě ne: neskočí");
         check(Utterances.insistedOn("Just do it.", List.of("Close Chrome.", "How are you?", "Nice.", "I like cats.")).isEmpty() && Utterances.insistedOn("Just do it.", List.of("(note)", "Hello.")).isEmpty(), "poslední slovo: starý nebo žádný pokyn ne");
         check(Utterances.asksToOpenSeen("Open one of the reels.") && Utterances.asksToOpenSeen("Otevři mi nějaké video na Instagramu.") && !Utterances.asksToOpenSeen("Open Steam."), "otevřít něco, co je vidět");

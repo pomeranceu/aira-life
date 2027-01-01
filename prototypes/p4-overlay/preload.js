@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('aira', {
   onCommand: (fn) => ipcRenderer.on('command', (_e, name) => fn(String(name))),
   set: (what, on) => ipcRenderer.send('set', String(what), Boolean(on)),
   state: () => ipcRenderer.invoke('state'),
+  paper: () => ipcRenderer.invoke('paper'),
   addCharacter: () => ipcRenderer.invoke('add-character'),
   removeCharacter: (id, name) => ipcRenderer.invoke('remove-character', String(id), String(name)),
   screens: (id) => ipcRenderer.invoke('screens', Number(id)),

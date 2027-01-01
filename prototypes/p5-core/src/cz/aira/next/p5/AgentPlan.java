@@ -86,6 +86,7 @@ public final class AgentPlan {
         String n = Utterances.normalize(userText);
         if (n.isEmpty() || Utterances.asksForMusicStop(userText)) return null; // stop is done by the core already
 
+        if (Utterances.drawThis(userText) && tools.contains("draw")) return new Plan("kreslení", List.of(call("draw", "what", userText)), false);
         if (looks(userText) && tools.contains(Eyes.NAME)) return new Plan("obrazovka", List.of(new ToolCallRequest(Eyes.NAME, new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode())), false);
         ToolCallRequest page = media(userText) == null ? page(userText) : null;
         if (page != null && tools.contains(page.name())) return new Plan("stránka", List.of(page), false);

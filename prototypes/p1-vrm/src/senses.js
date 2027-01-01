@@ -94,7 +94,7 @@ export class Senses {
       const minds = this.strokes > 2 || PRICKLY.includes($('live-persona').value);
       director.react(minds ? 'angry' : 'happy', minds ? 0.5 : 0.9);
       this.core.life.shy = this.strokes < 3; // also the prickly ones, until it is too much
-      if (minds) this.core.onAvatarCommand({ id: 'stroke', action: 'shake', now: true, reply() {} });
+      if (minds) this.core.onAvatarCommand({ id: 'stroke', action: 'shake_head', now: true, reply() {} });
       calm();
       this.say('stroke', 7, TOUCH.stroke(PART[part] ?? PART.body, this.strokes), { first: minds ? 'annoyed' : 'stroke' });
     } else if (kind === 'touch') {
@@ -180,7 +180,7 @@ export class Senses {
   }
 
   quitting() {
-    if (performance.now() - (this.last.quit ?? -1e9) > QUIT_GAP * 1000) this.core.onAvatarCommand({ id: 'quit', action: 'shake', now: true, reply() {} });
+    if (performance.now() - (this.last.quit ?? -1e9) > QUIT_GAP * 1000) this.core.onAvatarCommand({ id: 'quit', action: 'shake_head', now: true, reply() {} });
     this.say('quit', QUIT_GAP, { cs: '(Uživatel najel myší na tlačítko, které tě vypne! Ještě neklikl. Okamžitě zareaguj jednou krátkou větou, naplno ve své povaze: nechceš být vypnutá, přemlouvej ho nebo protestuj. Žádné vyčítání viny, žádné nástroje.)',
       en: '(The user has moved the mouse over the button that turns you off! They have not clicked yet. React at once with one short sentence, fully in character: you do not want to be turned off, talk them out of it or protest. No guilt trips, no tools.)' }, { urgent: true });
   }

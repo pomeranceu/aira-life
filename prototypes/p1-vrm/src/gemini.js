@@ -78,7 +78,7 @@ export class GeminiLive extends LivePanel {
     if (this.level() === 3 && now - (this.teasedAt ?? now - 180000) > 240000) can.push('grab_cursor', 'get_in_way');
     const act = can[Math.floor(Math.random() * can.length)];
     if (act === 'move') {
-      const all = this.core.capabilities().actions;
+      const all = this.core.capabilities().actions.filter((a) => !/^(walk_|step_|other_screen|fall_|face_|legs_|get_down)/.test(a.id));
       this.core.onAvatarCommand({ id: 'own', action: all[Math.floor(Math.random() * all.length)].id, now: true, reply() {} });
     } else if (act === 'look') {
       this.looked = now;
@@ -261,15 +261,21 @@ export class GeminiLive extends LivePanel {
   async runTool({ id, name, args = {} }) {
     const ws = this.ws;
     this.core.activity({ tool: name, phase: 'start' });
+    let begun = false;
     const r = await new Promise((resolve) => {
       if (name === 'avatar_action') {
         this.core.onAvatarCommand({ id, action: args.action, now: true,
-          reply: ({ ok, message }) => resolve({ ok, content: message || (ok ? 'Pohyb začal.' : 'Pohyb nejde provést.') }) });
+          reply: ({ ok, message, phase }) => {
+            resolve({ ok, content: ok ? message || 'Tělo potvrdilo, že pohyb opravdu začal.' : `Pohyb se NEPROVEDL: ${message || 'tělo ho neumí'}. Řekni to uživateli po pravdě, netvrď, že to děláš.` });
+            if (phase === 'started') begun = true;
+            else if (!ok && begun && this.ready) this.speakUp(`(Pohyb ${args.action} se nedokončil: ${message}. Řekni to jednou krátkou větou po pravdě.)`);
+          } });
         return;
       }
       this.waiting.set(id, resolve);
       setTimeout(() => resolve({ ok: false, content: 'Nástroj neodpověděl.' }), TOOL_TIMEOUT_MS);
-      if (!this.core.send({ type: 'tool.call', id, name, args })) resolve({ ok: false, content: 'Jádro AIRY neběží, akce se neprovedla.' });
+      // Live only speaks: the core lets a text model with the same key draw.
+      if (!this.core.send({ type: 'tool.call', id, name, args, ...(name === 'draw' && { key: localStorage.getItem('gemini-key') ?? '' }) })) resolve({ ok: false, content: 'Jádro AIRY neběží, akce se neprovedla.' });
     });
     this.waiting.delete(id);
     this.core.mark('live.tool', { name, args, ok: r.ok, content: r.content });

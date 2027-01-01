@@ -111,6 +111,9 @@ public final class CoreGateway extends WebSocketServer {
     /** Gemini Live is asleep in the window: the core only waits for her name and does not answer. */
     private volatile boolean wakeOnly;
     private volatile long sttMs;
+    private volatile Drawing drawing;
+    /** The talk runs over Gemini Live, which only speaks: a text model with the same key draws. */
+    private volatile boolean liveDraws;
 
     CoreGateway(int port, String token, Path home) throws Exception {
         super(new InetSocketAddress("127.0.0.1", port));
@@ -152,6 +155,7 @@ public final class CoreGateway extends WebSocketServer {
         eyes = new Eyes(() -> new Eyes.Target(config.get(Keys.OLLAMA_BASE_URL), local.localModel(), config.getInt(Keys.AI_NUM_CTX, 0, 1_000_000)));
         eyes.self(() -> new Eyes.Self(avatar.spot(), avatar.look()));
         if (windowBrain) {
+            drawing = new Drawing(openAi, () -> liveDraws ? "gemini-3.5-flash-lite" : config.get(Keys.OLLAMA_MODEL), avatar::look, m -> sendJsonIf(() -> true, m));
             registerDesktopTools(home, paths);
             broker.register(eyes);
         }
@@ -334,6 +338,7 @@ public final class CoreGateway extends WebSocketServer {
         Path notepad = Path.of(System.getProperty("aira.p5.apps", "tools/apps.ps1")).resolveSibling("notepad.ps1");
         draft = new DesktopTools.ShowDraft(paths.workspace(), desktop, DesktopTools.notepadDraft(notepad));
         broker.register(draft);
+        broker.register(drawing);
         DesktopTools.tasks(new DesktopTools.Lines(home.resolve("ukoly.txt"))).forEach(broker::register);
         lists = new DesktopTools.Lists(home.resolve("seznamy"), desktop, DesktopTools.notepad(notepad));
         broker.register(lists);
@@ -344,6 +349,10 @@ public final class CoreGateway extends WebSocketServer {
     /** Runs a tool the window's model asked for, through the same broker (checks, approval, audit). */
     private void toolCall(JsonNode m) {
         long t0 = System.nanoTime();
+        if (m.hasNonNull("key")) {
+            openAi.setKey(m.path("key").asText());
+            liveDraws = true;
+        }
         var result = broker.execute(new cz.aira.ai.api.AiTypes.ToolCallRequest(m.path("name").asText(), m.path("args")),
                 new cz.aira.core.cancellation.CancellationToken());
         trace.log("live.tool", "name", m.path("name").asText(), "ok", result.success(), "ms", (System.nanoTime() - t0) / 1_000_000);
@@ -607,7 +616,9 @@ public final class CoreGateway extends WebSocketServer {
                         sendJson(Map.of("type", "brain.picked", "model", pick.model() == null ? "" : pick.model(), "refused", pick.refused()));
                     });
                 }
+                case "draw.open" -> drawing.opened(m.path("ok").asBoolean());
                 case "brain.set" -> {
+                    liveDraws = false;
                     openAi.setKey(m.path("key").asText(""));
                     config.set(Keys.OLLAMA_MODEL, m.path("model").asText());
                     speakLanguage("en".equals(m.path("lang").asText()) ? "en" : "cs");

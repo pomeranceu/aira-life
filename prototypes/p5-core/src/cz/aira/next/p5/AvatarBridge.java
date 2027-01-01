@@ -161,7 +161,10 @@ public final class AvatarBridge {
     }
 
     /** The tool offered to the model (enum = what the body can really do now). */
-    public ToolSpec toolSpec() {
+    public ToolSpec toolSpec() { return toolSpec(false); }
+
+    /** {@code brief} = only the names, which are plain English: the small model reads the long list again with every message. */
+    ToolSpec toolSpec(boolean brief) {
         ObjectNode schema = JSON.createObjectNode();
         schema.put("type", "object");
         ObjectNode props = schema.putObject("properties");
@@ -171,7 +174,7 @@ public final class AvatarBridge {
         StringBuilder desc = new StringBuilder("Pohyb: ");
         for (Action a : actions) {
             values.add(a.id());
-            desc.append(a.id()).append(" = ").append(a.description()).append("; ");
+            if (!brief) desc.append(a.id()).append(" = ").append(a.description()).append("; ");
         }
         action.put("description", desc.toString());
         schema.putArray("required").add("action");

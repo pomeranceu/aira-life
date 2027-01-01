@@ -44,7 +44,7 @@ function picture() {
   return t;
 }
 
-/** Call while she stands in her rest pose, facing +Z. Returns the material, its `opacity` = how red she is; null = no face found. */
+/** Call while she stands in her rest pose, facing +Z. Returns the material, its `opacity` = how red she is, `userData.cheeks` = where they are, from the head; null = no face found. */
 export function makeBlush(vrm) {
   const skins = [];
   const iris = [];
@@ -59,6 +59,18 @@ export function makeBlush(vrm) {
   const eye = iris.reduce((sum, p) => sum + Math.abs(p.x - middle.x), 0) / iris.length;
   const material = new THREE.MeshBasicMaterial({ map: picture(), transparent: true, opacity: 0, visible: false, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const v = new THREE.Vector3();
+  const head = vrm.humanoid.getNormalizedBoneNode('head');
+  head.updateWorldMatrix(true, false);
+  material.userData.cheeks = Object.fromEntries([['left', 1], ['right', -1]].map(([side, s]) => {
+    const place = middle.clone().add(new THREE.Vector3(s * 1.05 * eye, -0.95 * eye, 0));
+    const near = { far: Infinity, at: new THREE.Vector3() };
+    for (const skin of skins) for (const i of new Set(skin.geometry.index.array)) {
+      skin.localToWorld(skin.getVertexPosition(i, v));
+      const far = Math.hypot(v.x - place.x, v.y - place.y) + (v.z < middle.z - eye ? 1 : 0); // not the back of the head
+      if (far < near.far) { near.far = far; near.at.copy(v); }
+    }
+    return [side, head.worldToLocal(near.at)];
+  }));
   for (const skin of skins) {
     const from = skin.geometry;
     const geometry = new THREE.BufferGeometry();

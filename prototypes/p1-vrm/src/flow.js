@@ -21,6 +21,8 @@ const HEAD_FIRST = { head: 0, neck: 0.05, upperChest: 0.12, chest: 0.12, spine: 
 const LATE = 0.22;
 const ARM = /Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little/;
 const LEGS = ['left', 'right'];
+const POINTS = [0.72, 0.4, -0.6]; // a finger on her cheek points inwards, up and back into the face
+const BACK = [0.5, 0.75, 0.45]; // and the back of that hand
 
 /** Through [[t, [..]], ...] without stopping at a key on the way and without overshooting (monotone cubic); rests only where the keys do. */
 export function curve(keys) {
@@ -49,22 +51,24 @@ export function curve(keys) {
   };
 }
 
-/** A movement from the catalog: `feet` = stand (planted), turn (steps round with the hips) or free (as written); `lead: head` = she looks. */
+/** A movement from the catalog: `feet` = stand (planted), turn (steps round with the hips) or free (as written); `lead: head` = she looks;
+ * `cycle` = seconds after which it begins again, until it is released (a way of walking, walk.js). */
 export function compileMove(entry, keys) {
-  keys = keys.map(([t, pose]) => [t * SLOW, pose]);
+  const { cycle } = entry;
+  keys = cycle ? [-1, 0, 1].flatMap((k) => keys.map(([t, pose]) => [t + k * cycle, pose])) : keys.map(([t, pose]) => [t * SLOW, pose]);
   const names = [...new Set(keys.flatMap(([, pose]) => Object.keys(pose)))];
   const lag = (bone) => (entry.lead === 'head' ? HEAD_FIRST[bone] : undefined) ?? LAG[bone] ?? LAG[bone.replace(/^(left|right)/, '')] ?? (ARM.test(bone) ? LAG.finger : 0); // legs and the height of the hips: at once
   const parts = names.map((bone) => {
     const rest = bone === 'hipsPosition' ? [0, 1, 0] : RELAXED[bone] ?? [0, 0, 0];
     const values = keys.map(([t, pose]) => [t, pose[bone] ?? rest]);
     const end = values.at(-1);
-    if (bone !== 'hipsPosition') end[1] = [rest[0], rest[1] + Math.round(end[1][1] / 360) * 360, rest[2]]; // it ends as it began, also after a full turn
+    if (bone !== 'hipsPosition' && !cycle) end[1] = [rest[0], rest[1] + Math.round(end[1][1] / 360) * 360, rest[2]]; // it ends as it began, also after a full turn
     const at = curve(values);
     const late = lag(bone);
-    return { bone, rest, at: (t) => at(t - late), side: ARM.test(bone) ? bone.match(/^(left|right)/)[0] : null };
+    return { bone, rest, at: (t) => at(cycle ? (((t - late) % cycle) + cycle) % cycle : t - late), side: ARM.test(bone) ? bone.match(/^(left|right)/)[0] : null };
   });
   const last = keys.at(-1)[0];
-  return { name: entry.id, duration: last + LATE, tail: keys.length > 2 ? keys.at(-2)[0] : last / 2, parts, feet: entry.feet ?? 'stand', userData: {} };
+  return { name: entry.id, cycle, duration: cycle ? Infinity : last + LATE, tail: keys.length > 2 ? keys.at(-2)[0] : last / 2, parts, feet: entry.feet ?? 'stand', touch: entry.touch, face: entry.face, userData: {} };
 }
 
 export class Flow {
@@ -87,8 +91,8 @@ export class Flow {
 
   get busy() { return this.moves.some((m) => !m.out); }
 
-  play(move, { scale = 1, speed = 1, mirror = false } = {}) {
-    this.moves.push({ move, scale, speed, mirror, t: 0, after: this.moves.length > 0 });
+  play(move, { scale = 1, speed = 1, mirror = false, clock } = {}) { // `clock()` = 0..1 of a cycle, when it goes with a clip
+    this.moves.push({ move, scale, speed, mirror, clock, t: 0, after: this.moves.length > 0 });
   }
 
   /** Ends what is going on, softly from wherever she is. */
@@ -186,12 +190,13 @@ export class Flow {
       m.t += dt * m.speed;
       if (m.out) m.out.t += dt;
       const { move, mirror, scale } = m;
-      const w = m.out ? 1 - smooth(m.out.t / m.out.long) : 1;
+      const w = (m.out ? 1 - smooth(m.out.t / m.out.long) : 1) * (move.cycle ? smooth(m.t / 0.45) : 1);
+      const time = m.clock ? m.clock() * move.cycle : m.t;
       const other = (bone) => (mirror ? bone.replace(/^(left|right)/, (x) => (x === 'left' ? 'right' : 'left')) : bone);
-      const values = move.parts.map((p) => ({ ...p, v: p.at(m.t) }));
+      const values = move.parts.map((p) => ({ ...p, v: p.at(time) }));
       const over = m.after ? smooth(m.t / 1.3) : 1; // takes the arms over from the movement before without haste
       const arm = { left: 0, right: 0 };
-      for (const { side, v, rest } of values) if (side) arm[side] = Math.max(arm[side], smooth(Math.max(...v.map((x, i) => Math.abs(x - rest[i]))) / 22));
+      for (const { side, v, rest } of values) if (side) arm[side] = move.cycle ? 1 : Math.max(arm[side], smooth(Math.max(...v.map((x, i) => Math.abs(x - rest[i]))) / 22));
       if (move.feet === 'free') free = Math.max(free, w * smooth(m.t / 0.3) * smooth((move.duration - m.t) / 0.5));
       for (const { bone, rest, side, v: raw } of values) {
         const v = mirror ? [raw[0], -raw[1], -raw[2]] : raw;
@@ -224,6 +229,55 @@ export class Flow {
     const long = Math.hypot(way.x, way.y, way.z);
     if (long < 1e-6) return q.clone();
     return q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(way.x, way.y, way.z).divideScalar(long), 2 * Math.atan2(long, way.w) * w));
+  }
+
+  /** 0..1 = how far she is in making a cute face with her fingers on her cheeks (life.js opens her mouth and lets her blush). */
+  get cute() {
+    const m = this.moves.find((x) => x.move.touch === 'cheeks');
+    return m ? smooth((m.t - 0.2) / 0.8) * smooth((m.move.duration - m.t) / 0.9) * (m.out ? 1 - smooth(m.out.t / m.out.long) : 1) : 0;
+  }
+
+  /** The face that belongs to a movement: [expression, 0..1], the last one started counts. */
+  get mood() {
+    const m = this.moves.findLast((x) => x.move.face);
+    return m ? [m.move.face, smooth(m.t / 0.5) * smooth((m.move.duration - m.t) / 0.8) * (m.out ? 1 - smooth(m.out.t / m.out.long) : 1)] : [];
+  }
+
+  /**
+   * Both forefingers on her cheeks. The head also follows the mouse and every character has another face, so the place is taken
+   * from the head as it is in this frame: call it when the body is posed. Returns the changed bones.
+   */
+  touch() {
+    const w = this.cute;
+    const { cheeks } = this.life.blush?.userData ?? {};
+    if (!w || !cheeks) return [];
+    const { held, vrm } = this.life;
+    const node = (bone) => vrm.humanoid.getNormalizedBoneNode(bone);
+    const head = node('head');
+    head.updateWorldMatrix(true, false);
+    const headTurn = head.getWorldQuaternion(new THREE.Quaternion());
+    const chestTurn = node('leftUpperArm').parent.parent.getWorldQuaternion(new THREE.Quaternion());
+    const m = this.moves.find((x) => x.move.touch === 'cheeks');
+    const off = 0.004 + 0.014 * Math.max(0, Math.sin(m.t * 5.5)) ** 2; // pokes: a little away and back again
+    const changed = [];
+    for (const [side, s] of [['left', 1], ['right', -1]]) {
+      const [upper, lower, hand] = ['UpperArm', 'LowerArm', 'Hand'].map((b) => node(side + b));
+      const finger = ['IndexProximal', 'IndexIntermediate', 'IndexDistal'].map((b) => node(side + b));
+      if (finger.includes(null)) continue;
+      upper.updateWorldMatrix(true, false);
+      const along = new THREE.Vector3(...POINTS).setX(-s * POINTS[0]).normalize().applyQuaternion(headTurn);
+      const back = new THREE.Vector3(...BACK).setX(s * BACK[0]).applyQuaternion(headTurn);
+      back.addScaledVector(along, -back.dot(along)).normalize();
+      const x = along.clone().multiplyScalar(s);
+      const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, back, x.clone().cross(back)));
+      const long = finger.reduce((sum, f) => sum.add(f.position), new THREE.Vector3()).addScaledVector(finger[2].position, 0.9);
+      const wrist = head.localToWorld(cheeks[side].clone()).addScaledVector(along, -off).sub(long.applyQuaternion(turn));
+      const out = new THREE.Vector3(s, -0.75, 0.1).applyQuaternion(chestTurn);
+      const [q1, q2, fore] = held.twoBones(side, wrist.sub(upper.getWorldPosition(new THREE.Vector3())), lower.position.length(), hand.position.length(), out);
+      for (const [bone, q] of [[upper, q1], [lower, q2], [hand, fore.invert().multiply(turn)]]) bone.quaternion.slerp(q, w);
+      changed.push(`${side}UpperArm`, `${side}LowerArm`, `${side}Hand`);
+    }
+    return changed;
   }
 
   /** Where the ankle is and how the foot is turned, in the frame of the whole body. */

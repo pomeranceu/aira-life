@@ -2,6 +2,7 @@
 // Everything drives the same controls as the call window; the settings are in settings.js.
 import { Moments } from './moments.js';
 import { Bored } from './bored.js';
+import { Drawing } from './drawing.js';
 import { $ } from './panel.js';
 import { buildSettings } from './settings.js';
 import { Senses } from './senses.js';
@@ -34,7 +35,7 @@ export function startDesktop(core) {
   form.innerHTML = '<input aria-label="Napsat zprávu" placeholder="Napiš jí…" autocomplete="off"><button>Poslat</button>';
   document.body.append($('core-approval')); // must be seen also with the settings closed
   const settings = buildSettings(bridge, core);
-  if (bridge) core.walker = new Walker(bridge);
+  if (bridge) core.walker = Object.assign(new Walker(bridge), { settings });
 
   const actions = {
     call: () => $('live-call').click(),
@@ -46,8 +47,8 @@ export function startDesktop(core) {
       if (core.speech.silent) { core.stop(); core.live?.hush(); }
     },
     settings: () => (settings.shown() ? settings.close() : settings.open()),
-    giant: () => { if (core.posture) core.setPosture(null); core.walker?.go('giant'); },
-    window: () => { if (core.posture) core.setPosture(null); core.walker?.go('window'); },
+    giant: () => { if (core.posture) core.setPosture(null); core.walker?.go('giant', undefined, true); },
+    window: () => { if (core.posture) core.setPosture(null); core.walker?.go('window', undefined, true); },
     hide: () => bridge?.hide(),
     quit: () => { lit('quit', true); bridge?.set('quit', true); },
   };
@@ -72,6 +73,7 @@ export function startDesktop(core) {
   buttons.mic.disabled = true;
   core.bored = new Bored(core);
   core.moments = new Moments(core);
+  core.drawing = new Drawing(core, bridge);
   new Senses(core).watchQuit(bar.querySelector('[data-name=quit]'));
   window.dispatchEvent(new Event('resize')); // the bar's style made the canvas lower: without this she looks squashed
   bridge?.ready();

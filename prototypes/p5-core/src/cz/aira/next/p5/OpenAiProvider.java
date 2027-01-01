@@ -134,6 +134,11 @@ final class OpenAiProvider implements StreamingChatProvider {
 
     @Override public ChatResult streamChat(ChatRequest request, Consumer<ChatDelta> onDelta, CancellationToken token)
             throws AiProviderException {
+        return streamChat(request, 700, onDelta, token);
+    }
+
+    /** {@code most} = the longest answer of an online model, in tokens. */
+    ChatResult streamChat(ChatRequest request, int most, Consumer<ChatDelta> onDelta, CancellationToken token) throws AiProviderException {
         if (request.model().equals(LOCAL)) {
             return ollama.streamChat(new ChatRequest(installed(), request.messages(), request.tools(), request.temperature(),
                     request.numCtx(), false), onDelta, token);
@@ -142,7 +147,7 @@ final class OpenAiProvider implements StreamingChatProvider {
         long t0 = System.nanoTime();
         HttpRequest http = HttpRequest.newBuilder(address(request.model())).timeout(Duration.ofSeconds(STALL_SECONDS))
                 .header("Content-Type", "application/json").header("Accept", "text/event-stream").header("Authorization", "Bearer " + key)
-                .POST(HttpRequest.BodyPublishers.ofString(body(request).toString(), StandardCharsets.UTF_8)).build();
+                .POST(HttpRequest.BodyPublishers.ofString(body(request).put("max_tokens", most).toString(), StandardCharsets.UTF_8)).build();
 
         var pending = client.sendAsync(http, HttpResponse.BodyHandlers.ofInputStream());
         token.onCancel(() -> pending.cancel(true));
@@ -248,7 +253,7 @@ final class OpenAiProvider implements StreamingChatProvider {
     private ObjectNode body(ChatRequest request) {
         ObjectNode root = JSON.createObjectNode();
         root.put("model", request.model());
-        root.put("stream", true).put("temperature", request.temperature()).put("max_tokens", 700);
+        root.put("stream", true).put("temperature", request.temperature());
         // Spoken replies must start at once: no hidden reasoning.
         boolean gemini = gemini(request.model());
         if (gemini) root.put("reasoning_effort", "minimal");
