@@ -707,7 +707,7 @@ public final class ConversationEngine implements AutoCloseable {
             boolean direct = AgentPlan.media(turn.userText) != null || AgentPlan.page(turn.userText) != null
                     || AgentPlan.beforeOpening(turn.userText) != null || AgentPlan.newVideoOf(turn.userText) != null || foundLink(turn) != null
                     || specs().stream().anyMatch(t -> t.name().equals(Eyes.NAME)) && AgentPlan.looks(turn.userText)
-                    || !strongModel && Utterances.drawThis(turn.userText); // a strong one puts into words what the talk was about
+                    || !strongModel && (Utterances.drawThis(turn.userText) || Utterances.signs(turn.userText)); // a strong one puts into words what the talk was about
             // A clear task never waits for a model, whichever one it is.
             // The truth about an unfinished task is not left to the model: told twice that it failed, the 9B one still said "I did make that file".
             String plain = turn.note == null && undoneFor > 0 && undoneFor-- > 0 && Utterances.asksIfDone(turn.userText)
@@ -1400,6 +1400,7 @@ public final class ConversationEngine implements AutoCloseable {
         // "Can you do a samba?" is her body, which already dances; music was started or called for it as well.
         if (turn.commanded && !normalizedHasMusic(turn.userText)) tools.removeIf(t -> PLAYERS.contains(t.name()));
         if (!Utterances.asksToDraw(turn.userText)) tools.removeIf(t -> t.name().equals("draw")); // after two pictures she drew at every question
+        if (!Utterances.asksToHandwrite(turn.userText)) tools.removeIf(t -> t.name().equals("handwrite"));
         String context = draft.isEmpty() ? "" : told("\nV Poznámkovém bloku je teď otevřený tento text:\n<<<\n", "\nThis text is open in Notepad now:\n<<<\n") + draft
                 + told("\n>>>\nUživatel ho upravuje hlasem („napiš tam…“, „na konec…“, „zkrať to“, „ulož to“): zavolej show_draft s celým novým textem. Když řekne údaj, který v textu chybí v závorkách, doplň ho.",
                         "\n>>>\nThe user edits it by voice (\"write there …\", \"at the end …\", \"make it shorter\", \"save it\"): call show_draft with the whole new text, everything else unchanged. "

@@ -339,6 +339,7 @@ public final class CoreGateway extends WebSocketServer {
         draft = new DesktopTools.ShowDraft(paths.workspace(), desktop, DesktopTools.notepadDraft(notepad));
         broker.register(draft);
         broker.register(drawing);
+        broker.register(drawing.new Writing());
         DesktopTools.tasks(new DesktopTools.Lines(home.resolve("ukoly.txt"))).forEach(broker::register);
         lists = new DesktopTools.Lists(home.resolve("seznamy"), desktop, DesktopTools.notepad(notepad));
         broker.register(lists);

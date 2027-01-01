@@ -723,7 +723,7 @@ export class CoreLink {
         else this.send({ type: 'approval.answer', id: m.id, approved: false });
         break;
       case 'tool.activity': this.mark('tool', { tool: m.tool, phase: m.phase, ms: m.ms }); this.activity(m); break;
-      case 'draw': case 'draw.shape': case 'draw.end': if (this.drawing) this.drawing.tell(m); else if (m.type === 'draw.shape') this.send({ type: 'draw.open', ok: false }); break;
+      case 'draw': case 'draw.shape': case 'draw.write': case 'draw.end': if (this.drawing) this.drawing.tell(m); else if (['draw.shape', 'draw.write'].includes(m.type)) this.send({ type: 'draw.open', ok: false }); break;
       case 'history.result': this.onHistory?.(m); break;
       case 'memory': this.onMemory?.(m); break;
       case 'health': this.onHealth?.(m.runs); this.live?.onHealth?.(m.runs); break;

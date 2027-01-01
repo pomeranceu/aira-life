@@ -410,7 +410,7 @@ public final class Utterances {
 
     /** Body movements the message commands, in the order they appear ("Vstaň a protáhni se." -> stand_up, stretch). */
     public static List<String> commandedActions(String text) {
-        if (drawThis(text)) return List.of(); // "draw yourself dancing" is a picture, not a dance
+        if (drawThis(text) || signs(text)) return List.of(); // "draw yourself dancing" is a picture, not a dance
         String n = normalize(text);
         java.util.TreeMap<Integer, String> found = new java.util.TreeMap<>();
         for (Map.Entry<String, java.util.regex.Pattern> e : COMMANDS.entrySet()) {
@@ -488,8 +488,23 @@ public final class Utterances {
             + "(draw|sketch|paint|nakresli\\w*|namaluj\\w*|nakreslit|namalovat|kresli|maluj)\\b(?!( me| for me| us| mi| nam)? (it|that|this|them|to|ho|ji|je|tohle)\\b)(?= \\w)");
 
     /** "Draw me a cat": a clear order that says what. */
-    static boolean drawThis(String text) { return DRAW_THIS.matcher(normalize(text).replaceAll("[^\\p{L}\\p{N}]+", " ").strip()).find(); }
+    static boolean drawThis(String text) { return !signs(text) && DRAW_THIS.matcher(normalize(text).replaceAll("[^\\p{L}\\p{N}]+", " ").strip()).find(); }
 
     /** A picture may be wanted, also one more of them. */
-    static boolean asksToDraw(String text) { return DRAW.matcher(text).find(); }
+    static boolean asksToDraw(String text) { return !signs(text) && DRAW.matcher(text).find(); }
+
+    private static final java.util.regex.Pattern SIGNS = java.util.regex.Pattern.compile("\\b(podepis se|podepsat se|se( \\w+){0,2} (podepsat|podepis|podepises)|sign (your|the) name|sign yourself)\\b"
+            + "|\\b(udel\\w*|napis\\w*|napsat|nakresl\\w*|ukaz\\w*|dej|das|chci|chtel\\w*|potrebuj\\w*|dodel\\w*|podskrabn\\w*|do|make|write|draw|give|show|want|need|leave)( \\w+){0,5} (podpis|autogram|signature|autograph)\\b");
+    private static final java.util.regex.Pattern SIGNS_ELSEWHERE = java.util.regex.Pattern.compile("\\b(e ?mail\\w*|mail\\w*|smlouv\\w*|dokument\\w*|pdf|contract\\w*|document\\w*|petic\\w*|petition|muj|my)\\b");
+
+    /** She is to sign: a signature in her own hand, not a picture and nothing for a letter or a contract. */
+    static boolean signs(String text) {
+        String n = normalize(text).replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
+        return SIGNS.matcher(n).find() && !SIGNS_ELSEWHERE.matcher(n).find();
+    }
+
+    private static final java.util.regex.Pattern HANDWRITE = java.util.regex.Pattern.compile("\\b(ruk(ou|ama)|stetc\\w*|podpis\\w*|podepis\\w*|podepsat|autogram|psac\\w*|kaligraf\\w*|by hand|handwrit\\w*|brush|signature|autograph|calligraphy|sign|znovu|jeste|again)\\b");
+
+    /** Something in her own hand may be wanted. */
+    static boolean asksToHandwrite(String text) { return HANDWRITE.matcher(normalize(text)).find(); }
 }

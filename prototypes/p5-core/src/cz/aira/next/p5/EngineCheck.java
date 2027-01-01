@@ -319,12 +319,26 @@ public final class EngineCheck {
         var cat = new ObjectMapper().readTree("{\"what\":\"a cat\"}");
         check(drawing[0].execute(cat, new CancellationToken()).success() && drawEnd.await(5, java.util.concurrent.TimeUnit.SECONDS)
                 && drawn.equals(List.of("<circle cx='2' cy='3' r='4'/>", "<line x1='1' x2='2'/>")), "kreslení: celé tvary, každý jednou: " + drawn);
+        check(sketched.get(0).contains("coloured pencils"), "kreslení: obrázek má pastelky");
+        drawing[0].execute(new ObjectMapper().readTree("{\"what\":\"only brush strokes, a bird\"}"), new CancellationToken());
+        check(sketched.stream().anyMatch(t -> t.contains("black ink") && !t.contains("coloured pencils")), "kreslení: jen tahy mají vlastní zadání");
         check(sketched.get(0).contains("\"max_tokens\":5000") && sketched.get(0).contains("a cat"), "kreslení: zadání a dost místa na odpověď");
         check(Utterances.asksToDraw("Draw me a cat") && Utterances.asksToDraw("Nakresli mi kočku") && Utterances.asksToDraw("And another one, please") && Utterances.asksToDraw("namaluj dům")
                 && !Utterances.asksToDraw("What did you have for breakfast?") && !Utterances.asksToDraw("Withdraw the money") && !Utterances.asksToDraw("Jak se máš?"), "kreslení: jen když o to jde");
         check(Utterances.drawThis("Hey Aira, can you draw a house by a lake?") && Utterances.drawThis("Prosím tě, nakresli mi draka.") && !Utterances.drawThis("Draw it again") && !Utterances.drawThis("Did you draw that cat?")
                 && Utterances.commandedActions("Draw yourself dancing").isEmpty() && AgentPlan.forUtterance("Draw me a cat", java.util.Set.of("draw"), new java.util.Random(1)).calls().get(0).name().equals("draw"), "kreslení: jasný povel hned");
         check(!drawing[0].execute(cat, new CancellationToken()).success(), "kreslení: bez obrázku netvrdí, že kreslí");
+        // ---- her signature is writing, never a picture (the sentences are the ones she drew herself at, 2027-01-01)
+        for (String s : List.of("Ale můžeš teďkonc udělat svůj podpis?", "Já potřebuju udělat ten tvůj podpis.", "Ahoj, ještě potřebujem dodělat ten podpis.", "Podepiš se mi.", "Můžeš se podepsat?", "Nakresli mi svůj podpis", "Draw your signature", "Can you sign your name?"))
+            check(Utterances.signs(s) && Utterances.asksToHandwrite(s) && !Utterances.drawThis(s) && !Utterances.asksToDraw(s)
+                    && AgentPlan.forUtterance(s, java.util.Set.of("draw", "handwrite"), new java.util.Random(1)).calls().get(0).name().equals("handwrite"), "podpis: " + s);
+        for (String s : List.of("Nakresli mi kočku", "Přidej podpis do mailu", "Napiš do smlouvy můj podpis", "Co znamená podpis?", "That is a good sign")) check(!Utterances.signs(s), "není podpis: " + s);
+        for (String s : List.of("A handwritten signature 'Aira' in elegant cursive", "signature of Aira", "Podpis")) check(!drawing[0].execute(new ObjectMapper().createObjectNode().put("what", s), new CancellationToken()).success(), "podpis se nekreslí: " + s);
+        List<String> written = new CopyOnWriteArrayList<>();
+        Drawing[] sheet = new Drawing[1];
+        sheet[0] = new Drawing(painter, () -> "gemini-x", () -> "", m -> { written.add(m.get("type") + ":" + m.getOrDefault("text", "")); if (m.get("type").equals("draw.write")) sheet[0].opened(true); return true; });
+        check(sheet[0].new Writing().execute(new ObjectMapper().readTree("{\"text\":\"Aira\"}"), new CancellationToken()).success() && written.equals(List.of("draw:", "draw.write:Aira", "draw.end:")), "psaní rukou: " + written);
+        check(!sheet[0].new Writing().execute(new ObjectMapper().createObjectNode().put("text", "a".repeat(121)), new CancellationToken()).success(), "psaní rukou: dlouhý text odmítne");
 
         // ---- Gemini: signed tool calls go back signed, unsigned ones with the documented stand-in, bad key is a 400
         List<String> google = new CopyOnWriteArrayList<>();
