@@ -1,0 +1,166 @@
+<!doctype html><meta charset="utf-8">
+<!-- Everything printed on the things in her hands, 2048x2048; make_props.py turns it into a picture and knows the places (ATLAS).
+     ?set=<character> draws only what is her own, in the same places: the umbrella and the stickers (props/<character>.png, SETS in src/props.js). -->
+<style>body{margin:0;background:#fff}svg{display:block}</style>
+<svg id="s" width="2048" height="2048" viewBox="0 0 2048 2048" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+let out = ''; let seed = 7;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+const rect = (x, y, w, h, fill, r = 0, more = '') => { out += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" ${more}/>`; };
+const text = (x, y, t, size, fill, more = '') => { out += `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" ${more}>${t}</text>`; };
+const path = (d, stroke, w, more = 'fill="none"') => { out += `<path d="${d}" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${more}/>`; };
+const heart = (x, y, s, fill, more = '') => { out += `<path transform="translate(${x} ${y}) scale(${s})" d="M0 9C-14-2-9-12-4-12-1-12 0-9 0-8 0-9 1-12 4-12 9-12 14-2 0 9Z" fill="${fill}" ${more}/>`; };
+const star = (x, y, r, fill, more = '') => { const p = Array.from({ length: 10 }, (_, i) => { const a = Math.PI * i / 5 - Math.PI / 2; const q = i % 2 ? r * 0.48 : r; return `${x + q * Math.cos(a)},${y + q * Math.sin(a)}`; }); out += `<polygon points="${p.join(' ')}" fill="${fill}" stroke-linejoin="round" ${more}/>`; };
+
+// notepad page 0,0 700x963
+rect(0, 0, 700, 964, '#fffaf0');
+for (let y = 130; y < 950; y += 46) path(`M0 ${y}H700`, '#b9cbe6', 2);
+path('M84 0V964', '#eaa0ae', 3);
+text(110, 118, 'Dnešní plán', 62, '#c04a6c', 'font-family="Segoe Script"');
+['zalít kytky', 'napsat odpověď', 'najít tu písničku', 'nápady na výlet:', '   hory, jezero', 'koupit čaj', 'zavolat ♥', 'dočíst kapitolu', 'nakreslit kočku'].forEach((t, i) => {
+  const y = 214 + i * 46 * 1.0 * 1; text(150, y, t, 38, '#33406e', 'font-family="Segoe Script"');
+  if (![3, 4].includes(i)) { rect(104, y - 26, 26, 26, 'none', 4, 'stroke="#33406e" stroke-width="3"'); if (i < 3) path(`M108 ${y - 14}l8 9 16-24`, '#c04a6c', 5); }
+});
+heart(590, 800, 5, 'none', 'stroke="#c04a6c" stroke-width=".7"'); star(500, 860, 34, 'none', 'stroke="#33406e" stroke-width="4"');
+
+// sketch page 0,964 700x700: a cat
+rect(0, 964, 700, 700, '#fdf9ee');
+for (let i = 0; i < 2600; i += 1) rect(rnd() * 698, 964 + rnd() * 698, 2, 2, rnd() < 0.5 ? '#f3ecd9' : '#fffdf6');
+const g = '#6b6872';
+for (const [dx, dy, w] of [[0, 0, 4], [3, -2, 2], [-3, 2, 1.5]]) {
+  path(`M${210 + dx} ${1400 + dy}C150 1290 180 1210 215 1190L225 1090 300 1150Q350 1138 400 1150L475 1090 485 1190C520 1210 550 1290 490 1400Q350 1500 210 1400Z`, g, w);
+  path(`M${262 + dx} ${1275 + dy}q28-38 56 0q-28 30-56 0M382 1275q28-38 56 0q-28 30-56 0M335 1330h30l-15 16zM350 1346q-22 26-44 6M350 1346q22 26 44 6`, g, w);
+  path(`M230 1330l-90-18M232 1348l-88 12M470 1330l90-18M468 1348l88 12`, g, w * 0.6);
+}
+for (let i = 0; i < 12; i += 1) path(`M${470 - i * 9} ${1400 + i * 4}l26-44`, '#b9b5bd', 2);
+
+// book pages 700,0 and 1370,0, 670x964 each
+for (const [x0, n] of [[700, 0], [1370, 1]]) {
+  rect(x0, 0, 670, 964, '#f8f0dc');
+  out += `<defs><linearGradient id="g${n}" x1="${n ? 0 : 1}" x2="${n ? 1 : 0}"><stop offset="0" stop-color="#8a734a" stop-opacity=".45"/><stop offset=".16" stop-color="#8a734a" stop-opacity="0"/></linearGradient></defs>`;
+  let y = 120;
+  if (!n) { text(x0 + 335, 150, 'Kapitola sedmá', 40, '#5b3a2a', 'text-anchor="middle" font-family="Georgia" font-style="italic"'); path(`M${x0 + 215} 178h240`, '#a8793a', 3); heart(x0 + 335, 180, 1.1, '#a8793a'); y = 232; }
+  const words = 'noc byla tichá a nad městem svítily hvězdy okno zůstalo otevřené vítr přinesl vůni deště někdo se zasmál pak otočila stránku příběh pokračoval dál cesta vedla lesem k jezeru světlo'.split(' ');
+  const until = n ? 560 : 900;
+  while (y < until) { let line = ''; while (line.length < 42) line += `${words[Math.floor(rnd() * words.length)]} `; const last = rnd() < 0.13; out += `<text x="${x0 + 72}" y="${y}" font-size="24" fill="#3b322c" font-family="Georgia" textLength="${last ? 300 : 526}">${last ? line.slice(0, 24) : line.trim()}</text>`; y += 34; }
+  if (n) { rect(x0 + 120, 590, 430, 280, '#efe2c2', 8, 'stroke="#a8793a" stroke-width="4"'); out += `<circle cx="${x0 + 440}" cy="665" r="34" fill="#e2c078"/>`; path(`M${x0 + 124} 820l100-130 70 80 70-110 182 168z`, '#7c6a4c', 3, 'fill="#bda777"'); path(`M${x0 + 150} 846q60-14 120 0t120 0t120 0`, '#7c6a4c', 3); }
+  text(x0 + 335, 938, n ? '143' : '142', 22, '#5b3a2a', 'text-anchor="middle" font-family="Georgia"');
+  rect(x0, 0, 670, 964, `url(#g${n})`);
+}
+
+// laptop screen 700,964 900x563
+out += '<defs><linearGradient id="w" x2="1" y2="1"><stop stop-color="#33265e"/><stop offset=".55" stop-color="#a04f8c"/><stop offset="1" stop-color="#ffab94"/></linearGradient></defs>';
+rect(700, 964, 900, 563, 'url(#w)');
+rect(740, 1000, 520, 400, '#1f2233', 14); rect(740, 1000, 520, 34, '#2d3148', 14);
+['#ff6b6b', '#ffd166', '#5fd38d'].forEach((c, i) => { out += `<circle cx="${764 + i * 22}" cy="1017" r="7" fill="${c}"/>`; });
+for (let i = 0; i < 15; i += 1) { let x = 764 + (i % 5 && i % 7 ? 30 : 0); for (let k = 0; k < 2 + rnd() * 3; k += 1) { const w = 30 + rnd() * 90; if (x + w > 1240) break; rect(x, 1052 + i * 22, w, 9, ['#ff8fb3', '#8fd3ff', '#c8cce0', '#b5e48c'][Math.floor(rnd() * 4)], 4); x += w + 12; } }
+rect(1284, 1000, 280, 210, '#fff6f9', 14); rect(1304, 1022, 150, 38, '#ffd3e0', 16); rect(1394, 1074, 150, 38, '#8fb8ff', 16); rect(1304, 1126, 190, 38, '#ffd3e0', 16);
+rect(1284, 1230, 280, 170, '#2a2440', 14); for (let i = 0; i < 22; i += 1) { const h = 20 + 80 * Math.abs(Math.sin(i * 0.8) * Math.sin(i * 0.31 + 1)); rect(1304 + i * 11, 1330 - h / 2, 6, h, '#ff8fb3', 3); }
+rect(960, 1452, 380, 54, '#ffffff', 18, 'fill-opacity=".28"'); ['#ff8fb3', '#8fd3ff', '#ffd166', '#b5e48c', '#c9a0ff', '#fff'].forEach((c, i) => rect(980 + i * 58, 1462, 36, 36, c, 9));
+
+// one panel of the umbrella 1600,964 448x1084: top of the picture = the middle of the umbrella
+out += '<defs><linearGradient id="c" x2="0" y2="1"><stop stop-color="#a92c50"/><stop offset=".7" stop-color="#dc4f74"/><stop offset="1" stop-color="#e8668a"/></linearGradient></defs>';
+rect(1600, 964, 448, 1084, 'url(#c)');
+for (let r = 0; r < 9; r += 1) for (let i = 0; i < 4 - (r % 2); i += 1) out += `<g transform="translate(${1656 + i * 112 + (r % 2 ? 56 : 0)} ${1070 + r * 84}) scale(1 1.5)">`, heart(0, 0, 1.3, '#ffd0dc', 'fill-opacity=".85"'), out += '</g>';
+rect(1600, 1846, 448, 202, '#fff6f8'); rect(1600, 1834, 448, 8, '#ffe3ea');
+for (let i = -1; i < 9; i += 1) { const x = 1600 + i * 56 + 28; out += `<circle cx="${x}" cy="1846" r="28" fill="#fff6f8"/><circle cx="${x}" cy="1850" r="9" fill="#dc4f74"/>`; for (let k = 0; k < 5; k += 1) { const a = Math.PI * (1 + k / 4); out += `<circle cx="${x + 19 * Math.cos(a)}" cy="${1850 + 19 * Math.sin(a)}" r="3.2" fill="#dc4f74"/>`; } heart(x, 1950, 1.3, '#eda0b5'); }
+path('M1600 1900H2048M1600 2000H2048', '#eda0b5', 4); path('M1600 1910H2048', '#eda0b5', 2, 'stroke-dasharray="8 8"'); rect(1600, 2026, 448, 22, '#f6c9d6');
+
+// keyboard 700,1530 900x352: letters only, the keys are bodies
+rect(700, 1530, 900, 352, '#2b2e3a');
+const COLS = [14, 14, 14, 13, 12];
+window.KEYS = [['esc', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', '⏻'], [';', '+', 'ě', 'š', 'č', 'ř', 'ž', 'ý', 'á', 'í', 'é', '=', '´', '⌫'], ['⇥', 'Q', 'W', 'E', 'R', 'T', 'Z', 'U', 'I', 'O', 'P', 'Ú', ')', '¨'], ['⇪', 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'Ů', '§', '↵'], ['⇧', 'Y', 'X', 'C', 'V', 'B', 'N', 'M', ',', '.', '-', '⇧']];
+KEYS.forEach((row, r) => row.forEach((k, i) => text(700 + 900 * (i + 0.5) / COLS[r], 1530 + 352 * (r + 0.5) / 6 + 9, k, k.length > 1 ? 17 : 25, '#f3f5ff', 'text-anchor="middle" font-family="Segoe UI Symbol,Segoe UI"')));
+
+// stickers for the lid, 160x160 each: 700, 862, 1024 x 1884
+rect(700, 1882, 490, 166, '#ffffff');
+rect(700, 1884, 160, 160, '#ffd3e0'); path('M735 2000C715 1950 735 1930 742 1925L745 1900 766 1914Q780 1911 794 1914L815 1900 818 1925C825 1930 845 1950 825 2000Q780 2034 735 2000Z', '#3a3550', 5, 'fill="#fffafc"'); path('M752 1966q9-12 18 0M790 1966q9-12 18 0M774 1984q6 8 12 0', '#3a3550', 4); heart(748, 1990, 0.5, '#ff8fb3'); heart(812, 1990, 0.5, '#ff8fb3');
+rect(862, 1884, 160, 160, '#4b3f8f'); star(942, 1964, 58, '#ffd166', 'stroke="#fff" stroke-width="8"'); star(890, 1910, 11, '#fff'); star(1000, 2018, 9, '#fff');
+rect(1024, 1884, 160, 160, '#8fd3ff'); text(1104, 1972, 'aIRA', 54, '#fff', 'text-anchor="middle" font-family="Segoe UI" font-weight="900" stroke="#33406e" stroke-width="9" paint-order="stroke"'); heart(1104, 2014, 1.4, '#ff6f97');
+// label of the sketchbook 1190,1884 400x160
+rect(1190, 1884, 400, 164, '#fbf3df'); rect(1200, 1894, 380, 140, 'none', 8, 'stroke="#b08a4a" stroke-width="4"'); text(1390, 1970, 'Skicák', 62, '#4b3f8f', 'text-anchor="middle" font-family="Segoe Script"'); path('M1240 2004h300', '#b08a4a', 3);
+// edges of a stack of paper 0,1666 340x380
+for (let y = 0; y < 384; y += 5) rect(0, 1664 + y, 340, 5, ['#fbf4e2', '#e6dabb', '#f4ead0', '#d8c9a4'][Math.floor(rnd() * 4)]);
+
+// ---------- her own: umbrella and stickers ----------
+const g2 = (x, y, sx, sy, draw, turn = 0) => { out += `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${sx} ${sy})">`; draw(); out += '</g>'; };
+const dot = (x, y, r, fill, more = '') => { out += `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" ${more}/>`; };
+const oval = (x, y, a, b, fill, turn = 0) => { out += `<ellipse cx="${x}" cy="${y}" rx="${a}" ry="${b}" fill="${fill}" transform="rotate(${turn} ${x} ${y})"/>`; };
+const shape = (d, fill, more = '') => { out += `<path d="${d}" fill="${fill}" stroke-linejoin="round" ${more}/>`; };
+// every figure is about 28 wide around 0,0
+const crown = (c, gem) => { shape('M-11 8L-14-6-6 0 0-11 6 0 14-6 11 8Z', c); [[-14, -7], [0, -12], [14, -7]].forEach(([x, y]) => dot(x, y, 2.2, c)); if (gem) { dot(0, 3, 2.2, gem); dot(-6, 4, 1.5, gem); dot(6, 4, 1.5, gem); } };
+const rose = (c, dark, leaf) => { oval(-9, 7, 7, 3.2, leaf, 35); oval(9, 7, 7, 3.2, leaf, -35); for (let i = 0; i < 5; i += 1) { const a = i * TAU / 5; dot(5 * Math.cos(a), 5 * Math.sin(a), 6, c, `stroke="${dark}" stroke-width=".8"`); } dot(0, 0, 6, c); path('M-4 1q0-5 4-5t4 4-4 4-2-3 2-2', dark, 1.3); };
+const TAU = 2 * Math.PI;
+const bat = (c, eye) => { shape('M0 6Q-3 2-6 4-8 0-11 2-13-3-18-3-12-9-5-4L-4-9-1.500-6H1.500L4-9 5-4Q12-9 18-3 13-3 11 2 8 0 6 4 3 2 0 6Z', c); if (eye) { dot(-1.700, -3, 0.9, eye); dot(1.700, -3, 0.9, eye); } };
+const moon = (c) => shape('M4-12A12 12 0 1 0 11 7 10 10 0 0 1 4-12Z', c);
+const paw = (c) => { shape('M0-1C6-1 9 5 7 9 5 12 2 9 0 9-2 9-5 12-7 9-9 5-6-1 0-1Z', c); oval(-9, -2, 2.8, 4, c, -25); oval(-3.500, -7, 2.900, 4.200, c, -8); oval(3.500, -7, 2.900, 4.200, c, 8); oval(9, -2, 2.800, 4, c, 25); };
+const fish = (c, eye) => { shape('M-12 0Q-3-9 7-1L13-6V6L7 1Q-3 9-12 0Z', c); dot(-7, -1, 1.2, eye); path('M-2-4q3 4 0 8', eye, 1); };
+const bow = (c, dark) => { shape('M0 0L-12-7Q-15 0-12 7ZM0 0L12-7Q15 0 12 7Z', c); shape('M-1 2L-6 12-2 11 0 4 2 11 6 12 1 2Z', c); dot(0, 0, 3, dark); };
+const skull = (c, hole, edge = 'none') => { shape('M0-12C9-12 12-6 12-1 12 4 9 5 8 6V11H-8V6C-9 5-12 4-12-1-12-6-9-12 0-12Z', c, `stroke="${edge}" stroke-width="1.2"`); dot(-5, -1, 3.300, hole); dot(5, -1, 3.300, hole); shape('M0 3L-1.800 6H1.800Z', hole); path('M-3 8V11M0 8V11M3 8V11', hole, 1); };
+/** A heart with a crack and a plaster over it. */
+const broken = (c, crack, plaster) => { heart(0, 0, 1, c); path('M0-8L-2.500-4 2-1-1.500 3 0 8', crack, 1.4); if (plaster) g2(5, -4, 1, 1, () => { rect(-6, -2.200, 12, 4.400, plaster, 2.200); rect(-2, -2.200, 4, 4.400, '#fff', 0, 'fill-opacity=".55"'); }, -35); };
+const knife = (blade, grip) => { shape('M-2.500 3V-10Q-2.500-14 3-15V3Z', blade); rect(-3.500, 3, 7.500, 2, '#8b8794', 0.8); rect(-2.500, 5, 5.500, 10, grip, 2); dot(0.2, 8, 0.8, '#fff'); dot(0.2, 12, 0.8, '#fff'); };
+const PX = 1600, PY = 964;
+/** Figures in rows between the ribs, `a` and `b` in turn; they are drawn taller, the cloth is wide there. */
+const rows = (size, a, b) => { for (let r = 0; r < 7; r += 1) { const many = r < 1 ? 1 : r % 2 ? 2 : 3; for (let i = 0; i < many; i += 1) g2(PX + 448 * (i + 0.5) / many, PY + 130 + r * 106, size, size * 1.4, r % 2 ? a : b); } };
+const fade = (...stops) => { out += `<defs><linearGradient id="own" x2="0" y2="1">${stops.map((c, i) => `<stop offset="${i / (stops.length - 1)}" stop-color="${c}"/>`).join('')}</linearGradient></defs>`; rect(PX, PY, 448, 1084, 'url(#own)'); };
+/** The border: lace arches over a band, one figure between two lines. */
+const border = (band, hole, line, figure, n = 4) => {
+  rect(PX, 1846, 448, 202, band);
+  for (let i = 0; i < 8; i += 1) { const x = PX + 28 + i * 56; dot(x, 1846, 28, band); dot(x, 1848, 8, hole); for (let k = 0; k < 5; k += 1) { const a = Math.PI * (1 + k / 4); dot(x + 19 * Math.cos(a), 1848 + 19 * Math.sin(a), 3.2, hole); } }
+  path('M1600 1892H2048M1600 2010H2048', line, 5); path('M1600 1903H2048M1600 1999H2048', line, 2, 'stroke-dasharray="8 8"');
+  for (let i = 0; i < n; i += 1) g2(PX + 448 * (i + 0.5) / n, 1951, 2, 2.6, figure);
+  rect(PX, 2028, 448, 20, line);
+};
+const sticker = (i, back, draw) => { const x = 700 + i * 162; out += `<clipPath id="k${i}"><rect x="${x}" y="1884" width="160" height="160"/></clipPath><g clip-path="url(#k${i})">`; rect(x, 1884, 160, 160, back); g2(x + 80, 1964, 1, 1, draw); out += '</g>'; };
+const word = (y, t, size, fill, edge, font = 'Segoe UI') => text(0, y, t, size, fill, `text-anchor="middle" font-family="${font}" font-weight="900" stroke="${edge}" stroke-width="9" paint-order="stroke" stroke-linejoin="round"`);
+const OWN = {
+  arielle() {
+    fade('#1f3a86', '#3f63bd', '#6f93e0');
+    rows(1.9, () => crown('#f4cf7a', '#fff'), () => star(0, 0, 9, '#dfe9ff'));
+    border('#fbfbff', '#5f84d8', '#e3b85c', () => heart(0, 0, 0.8, '#6f93e0'));
+    sticker(0, '#dbe6ff', () => { g2(0, 2, 3.5, 3.5, () => crown('#eebb4d', '#e0567c')); star(-56, -52, 9, '#fff'); star(54, 50, 11, '#fff'); });
+    sticker(1, '#3f63bd', () => { g2(0, 0, 4.4, 4.4, () => rose('#fff', '#9db6ee', '#f4cf7a')); });
+    sticker(2, '#ffd9e6', () => { word(2, 'Princess', 33, '#fff', '#3f63bd', 'Segoe Script'); heart(0, 42, 1.5, '#e0567c'); g2(0, -46, 1.5, 1.5, () => crown('#eebb4d')); });
+  },
+  lilith() {
+    fade('#0f0b12', '#241019', '#4d1526');
+    rows(1.9, () => bat('#b3213f', '#f6d6dc'), () => rose('#a51d39', '#4a0a18', '#5b5363'));
+    border('#8f1a33', '#16101a', '#16101a', () => shape('M0-11L3-3 9 0 3 3 0 14-3 3-9 0-3-3Z', '#16101a'));
+    sticker(0, '#2a1830', () => { g2(4, -4, 4.6, 4.6, () => moon('#f0e2b6')); g2(18, 6, 2.1, 2.1, () => bat('#b3213f', '#fff')); star(-52, 48, 7, '#cbb7e6'); star(52, -52, 9, '#cbb7e6'); });
+    sticker(1, '#e9dff2', () => { g2(0, 4, 4, 4, () => skull('#fffafc', '#2a1830', '#2a1830')); g2(34, -42, 1.9, 1.9, () => bow('#b3213f', '#6d0f24'), 14); });
+    sticker(2, '#8f1a33', () => g2(0, 0, 4.4, 4.4, () => rose('#1c1220', '#c8445f', '#4a0a18')));
+  },
+  hackerka() {
+    fade('#0b0c11', '#14151d', '#23242f');
+    for (const [d, x, y] of [['M0 0V190L50 240V420L10 460V640', 90, 1080], ['M0 0V120L-44 164V330L0 374V700', 224, 1120], ['M0 0V250L-40 290V480L20 540V660', 350, 1060]]) {
+      out += `<g transform="translate(${PX + x} ${y})">`; path(d, '#ff2f4f', 7); path(d, '#ffb3bd', 2); dot(0, 0, 11, '#14151d', 'stroke="#ff2f4f" stroke-width="6"'); out += '</g>';
+    }
+    for (const [x, y] of [[150, 1290], [60, 1480], [285, 1230], [400, 1500], [165, 1660], [300, 1600], [395, 1180]]) { rect(PX + x - 13, y - 18, 26, 36, '#3a3c4b', 4); rect(PX + x - 6, y - 9, 12, 18, '#ff2f4f', 2); }
+    rect(PX, 1834, 448, 214, '#101117'); rect(PX, 1830, 448, 12, '#ff2f4f'); rect(PX, 2026, 448, 22, '#ff2f4f');
+    ['01101001', '10010110'].forEach((t, i) => text(PX + 224, 1918 + i * 76, t, 74, i ? '#8d1c30' : '#ff2f4f', 'text-anchor="middle" font-family="Consolas" font-weight="700" textLength="420"'));
+    sticker(0, '#14151d', () => { rect(-62, -52, 124, 104, '#1f212c', 12, 'stroke="#ff2f4f" stroke-width="5"'); text(-44, 24, '&gt;_', 66, '#5dff9b', 'font-family="Consolas" font-weight="700"'); });
+    sticker(1, '#ff2f4f', () => { g2(0, 2, 4.3, 4.3, () => skull('#14151d', '#ff8a9a')); });
+    sticker(2, '#f3f4f8', () => { word(2, 'sudo', 48, '#14151d', '#fff', 'Consolas'); rect(-58, 14, 116, 36, '#ff2f4f', 6); text(0, 41, 'NO BUGS', 25, '#fff', 'text-anchor="middle" font-family="Segoe UI" font-weight="900"'); });
+  },
+  'rika-yandere'() {
+    fade('#17121a', '#3a1a2e', '#8a2f58');
+    rows(1.7, () => broken('#ff6fa5', '#3a1a2e', '#ffe3c9'), () => heart(0, 0, 0.75, '#ffc2d8'));
+    border('#ffe9f1', '#d63c78', '#1d151f', () => broken('#d63c78', '#ffe9f1'));
+    sticker(0, '#ffd3e3', () => { g2(0, 4, 4.4, 4.4, () => broken('#e0407f', '#5a1233', '#fff0dc')); });
+    sticker(1, '#241a28', () => { g2(0, 0, 4, 4, () => knife('#e9e6f0', '#e0407f'), 32); g2(-4, 20, 2, 2, () => bow('#ff8fb8', '#d63c78'), 32); heart(-48, -44, 1, '#ff6fa5'); heart(50, 46, 1.3, '#ff6fa5'); });
+    sticker(2, '#e0407f', () => { word(-14, 'jen', 46, '#fff', '#241a28', 'Segoe Script'); word(34, 'můj', 50, '#fff', '#241a28', 'Segoe Script'); heart(58, -50, 1, '#ffd3e3'); });
+  },
+  kocka() {
+    fade('#4a2e22', '#6f4836', '#a06f54');
+    rows(2, () => paw('#f7e8d0'), () => fish('#f0c98e', '#4a2e22'));
+    border('#f9efdd', '#b5404f', '#b5404f', () => bow('#c94a5a', '#8e2c3a'));
+    sticker(0, '#f7e3c4', () => g2(0, 0, 4.4, 4.4, () => paw('#6f4836')));
+    sticker(1, '#c94a5a', () => { g2(0, -6, 4.2, 4.2, () => fish('#fff4e0', '#6f4836'), -12); text(0, 62, 'mňam', 34, '#fff4e0', 'text-anchor="middle" font-family="Segoe Script" font-weight="700"'); });
+    sticker(2, '#fff6e8', () => { shape('M-48 30C-58-8-46-24-38-30L-36-58-10-42Q0-45 10-42L36-58 38-30C46-24 58-8 48 30Q0 62-48 30Z', '#7d503b', 'stroke="#3a2219" stroke-width="5"'); dot(-20, -2, 8, '#f2b53c'); dot(20, -2, 8, '#f2b53c'); oval(-20, -2, 2.4, 7, '#2a1710'); oval(20, -2, 2.4, 7, '#2a1710'); path('M0 14Q-6 24-14 18M0 14Q6 24 14 18', '#fff6e8', 4); shape('M-5 9H5L0 15Z', '#f3a0a8'); });
+  },
+};
+const own = OWN[new URLSearchParams(location.search).get('set')];
+if (own) { out = ''; own(); }
+document.getElementById('s').innerHTML = out;
+</script>

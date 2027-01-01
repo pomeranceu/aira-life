@@ -248,7 +248,7 @@ export class Life {
         const d = new THREE.Vector3(side, 0, 0).applyQuaternion(q);
         const less = this.armsOut - Math.atan2(d.x * side, -d.y);
         const hanging = Math.max(0, -d.y) * Math.max(0, 1 - Math.abs(d.z) * 1.5);
-        if (less > 0) start.set(bone, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * less * hanging).multiply(q));
+        if (less > 0) start.set(bone, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * less * hanging * (1 - (this.props?.w ?? 0))).multiply(q));
       }
     }
 

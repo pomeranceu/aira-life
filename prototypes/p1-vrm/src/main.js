@@ -2,6 +2,7 @@
 // procedural layers, real-audio mouth, and exposes window.__p1 for automated checks.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { buildClips, completeClip, repeatClip, upperBodyClip } from './clips.js';
@@ -48,6 +49,9 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8fa8, 1.6));
 const key = new THREE.DirectionalLight(0xffffff, 1.8);
 key.position.set(0.8, 2.2, 2.0);
 scene.add(key);
+// Something for metal and glass of the things in her hands to reflect (props.js); toon materials take no notice of it.
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.4;
 const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.32, 48),
   new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
 shadow.rotation.x = -Math.PI / 2;
@@ -364,7 +368,7 @@ async function load() {
   vrm.scene.updateMatrixWorld(true);
   state.skirt = new Skirt(vrm);
   const blush = makeBlush(vrm);
-  const props = new Props(vrm, {}, scene);
+  const props = new Props(vrm, {}, scene, MODEL_URL.match(/([\w-]+)\.vrm$/)?.[1]);
   if (own) state.clips = buildClips(vrm, gltf.animations);
   else {
     const mine = await loader.loadAsync(OWN_MODEL);

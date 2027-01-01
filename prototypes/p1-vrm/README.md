@@ -70,6 +70,7 @@ D:\AI\voice-envs\xtts\Scripts\python.exe test_converted_vrm.py
 | `tools/run_live_test.ps1` | spustí test ve viditelném okně Edge s dočasným profilem a počká na výsledky |
 | `tools/contact_sheet.py` | skládá snímky z testů do přehledů |
 | `tools/make_speech_demo.py` | ukázkové věty hlasem AIRY (Pocket TTS) do `AIRA-Next-data/speech` |
+| `tools/props/build.ps1` | předměty do rukou (`props/props.glb`): potisk z `atlas.html`, modely z `make_props.py` v Blenderu na pozadí; deštník a nálepky postav (`props/<postava>.png`) jen s `-PicturesOnly` |
 | `tools/analyze_tie.py` | kosti kravaty a přední plocha hrudníku |
 | `characters.json`, `src/avatar.js` | další postavy k výběru v okně hovoru (zdroj, velikost, otisk, licence) a převod pohybů AIRY na cizí tělo; vlastní VRM stačí dát do `<data>/models/<jméno>/<jméno>.vrm` |
 | `serve.py` | statický server jen na 127.0.0.1; `/models/index.json` = seznam postav, `POST /models/<id>/download` stáhne postavu z `characters.json`; `POST /p1-log/…` ukládá výsledky testů |
