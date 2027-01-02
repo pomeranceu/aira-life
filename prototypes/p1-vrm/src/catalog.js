@@ -36,19 +36,27 @@ export const RULES = {
 export const SCENES = [
   [['yawn'], ['stretch-up'], ['roll-head', { scale: 0.7 }]],
   [['look-up'], ['look-behind', { scale: 0.7 }], ['lean-in']],
+  [['doze-off'], ['stretch-up']],
   [['look-at-hands'], ['fix-hair'], ['sway', { scale: 0.8 }]],
   [['stretch-sides'], ['stretch-back'], ['look-up', { scale: 0.6 }]],
+  [['tie-shoe'], ['look-up', { scale: 0.6 }]],
   [['look-around-over'], ['sway', { scale: 0.7 }]],
   [['sway'], ['fix-hair'], ['look-up', { scale: 0.7 }]],
+  [['sneeze'], ['look-sides', { scale: 0.8 }]],
   [['tiptoe'], ['look-behind', { scale: 0.6 }], ['sway', { scale: 0.7 }]],
   [['stretch-arms-over'], ['roll-head', { scale: 0.6 }]],
+  [['look-up', { scale: 0.6 }], ['giddy'], ['sway', { scale: 0.7 }]],
   [['look-behind', { scale: 0.8 }], ['turn-around'], ['fix-hair']],
   [['stretch-back'], ['roll-head', { scale: 0.7 }], ['look-at-hands']],
+  [['shiver'], ['warm-hands']],
   [['touch-toes'], ['stretch-up'], ['fix-hair']],
   [['stretch-neck-over'], ['look-up', { scale: 0.6 }]],
+  [['look-at-hands'], ['cast-spell'], ['hover']],
   [['sway', { scale: 0.8 }], ['twirl'], ['lean-in']],
   [['look-sides', { scale: 0.8 }], ['impatient']],
+  [['march'], ['fix-hair']],
   [['tap-fingers'], ['look-up', { scale: 0.7 }]],
+  [['feel-hot'], ['roll-head', { scale: 0.6 }]],
 ];
 
 /** Old P1 gesture names -> tags. */

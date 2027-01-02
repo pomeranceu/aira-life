@@ -154,6 +154,32 @@ public final class Utterances {
             move("check_around", ASK + "(?:(?:check|look|see) (?:if|whether) (?:any(?:one|body)|some(?:one|body)) is (?:watching|looking|there|around)\\b)|\\b(?:(?:podivej se|koukni(?: se)?|zkontroluj|mrkni),? jestli (?:se |nas |te |tu |tam |nekdo |nikdo )+(?:ne)?(?:diva|kouka|vidi|sleduje|je|neni)\\b)"),
             move("stretch_floor", ASK + "(?:(?:bend (?:all the way )?(?:down|over|forward)|touch the (?:floor|ground))\\b)|\\b(?:(?:predklon se|udelej (?:hluboky )?predklon|dotkni se (?:zeme|podlahy))\\b)"),
             move("poke_cheeks", ASK + "(?:(?:poke|touch) your cheeks?|(?:be|act|look) (?:cute|adorable)|(?:make|do|strike) (?:a|the|your) cute (?:pose|face))\\b|\\b(?:(?:udelej|hod|dej) (?:mi )?(?:\\w+ )?(?:roztomil|cute)\\w* (?:poz|oblicej|ksicht|vyraz)\\w*|(?:zatvar se|bud|tvar se) roztomil\\w+|(?:dej|dloubni|tukni)(?: si)? (?:prst\\w* )?(?:na|do) tvar\\w*)\\b"),
+            move("hug", ASK + "(?:hug (?:me|us)|(?:give me|i need|i want) a (?:big )?hug)\\b|\\b(?:obejmi (?:me|mne|nas)\\b|dej mi objeti\\b)"),
+            move("slap", ASK + "(?:slap (?:him|her|them|someone|somebody|the air)|do a slap)\\b|\\b(?:(?:dej|vrazi?|vlep|strel) (?:mu |ji |tomu |nekomu |si )*facku\\b)"),
+            move("present", ASK + "(?:present something|gesture to the side|show (?:it )?with your hand to the side)\\b|\\b(?:(?:predstav|ukaz) (?:mi )?(?:to |neco )?rukou (?:stranou|do strany|vedle sebe)\\b)"),
+            move("high_five", ASK + "(?:(?:give me (?:a )?|gimme (?:a )?)?high ?five|(?:give|gimme)(?: me)? five)\\b|\\b(?:placni si\\b|dej mi (?:petku|placaka|placak)\\b|dame si placaka\\b)"),
+            move("touched", ASK + "(?:(?:be|act|look) (?:touched|moved|grateful)|put your hands? on your heart)\\b|\\b(?:(?:bud|tvar se) dojat\\w*|(?:dej|poloz)(?: si)? ruce? na srdce\\b)"),
+            move("shiver", ASK + "(?:shiver|(?:be|act|pretend to be|look) (?:cold|freezing))\\b|\\b(?:(?:tres|trepej|klepej|zatres|oklepej) se(?: zimou)?$|(?:predstirej|hraj), ze (?:je ti zima|mrznes)\\b)"),
+            move("go_for_it", ASK + "(?:cheer me on|root for me|encourage me|cheer for me)\\b|\\b(?:(?:povzbud|podpor) me\\b|(?:fand|zafand) mi\\b|drz mi palce\\b)"),
+            move("dodge", ASK + "(?:dodge(?: it| this| that| the punch)?$|(?:duck|dodge) and weave\\b)|\\b(?:(?:uhni|uhybej)(?: se)? (?:rane|ranam|uderu|uderum|pesti)\\b|vyhni se (?:rane|uderu)\\b)"),
+            move("ouch", ASK + "(?:(?:hold|cover|protect) your head|say ouch)\\b|\\b(?:(?:chyt|drz) se za hlavu\\b|(?:schovej|kryj|chran) si hlavu\\b)"),
+            move("tie_shoe", ASK + "(?:tie (?:up )?your (?:shoes?|laces|shoelaces?|boots?)|do up your (?:shoes?|laces))\\b|\\b(?:(?:zavaz|utahni)(?: si)? (?:botu|boty|bot[iy]cku|tkanick\\w*)\\b)"),
+            move("cup_ear", ASK + "(?:(?:put|cup) (?:a|your) hand (?:to|behind) your ear|cup your ear)\\b|\\b(?:(?:dej|prikladej|prilož|priloz)(?: si)? ruku (?:k|za) (?:uchu|ucho)\\b|nastraz usi\\b)"),
+            move("march", ASK + "(?:march(?: in place| on the spot| like a soldier)?$|do a march\\b)|\\b(?:(?:pochoduj|zapochoduj)(?: si)?\\b)"),
+            move("hero_landing", ASK + "(?:(?:do |make |show me )?(?:a |the |your )?(?:super ?)?hero(?:ine)? landing|land like a (?:super ?)?hero(?:ine)?)\\b|\\b(?:(?:pristan|dopadni|skoc|vyskoc)(?: si)? jako (?:super ?)?hrdin\\w*|(?:udelej|ukaz|predved)(?: mi)? (?:super ?)?hrdinsky (?:dopad|skok|pristani)\\b)"),
+            move("hover", ASK + "(?:(?:levitate|hover|float)(?: in the air| for me| up| a bit)*$)|\\b(?:(?:vznes se|vznasej se|levituj|zalevituj(?: si)?)\\b)"),
+            move("cast_spell", ASK + "(?:cast (?:a|your|some) (?:magic )?spells?|do (?:some |a )?magic(?: spell| trick)?)\\b|\\b(?:(?:zakouzli|vykouzli|caruj|zacaruj|kouzli)(?: mi| si| neco)*$|(?:sesli|predved|ukaz)(?: mi)? (?:nejake )?kouzlo\\b)"),
+            move("giddy", ASK + "(?:(?:be|act|look) (?:giddy|lovestruck|in love|over the moon)|swoon)\\b|\\b(?:(?:rozplyvej|rozplyn) se(?: blahem)?\\b|(?:bud|tvar se) (?:zamilovan\\w*|blazen\\w*))"),
+            move("sneeze", ASK + "(?:sneeze)\\b|\\b(?:(?:kychni|zakychej|kychej)(?: si)?\\b)"),
+            move("double_peace", ASK + "(?:(?:show|do|make|give|flash)(?: me)? (?:(?:two|both|double|a double) )peace(?: signs?)?|double peace(?: sign)?)\\b|\\b(?:(?:ukaz|udelej)(?: mi)? (?:dve vecka|dvojite vecko|vecka(?: obema rukama)?)\\b)"),
+            move("thumbs_up", ASK + "(?:(?:give|show)(?: me)? (?:a |your )?thumbs? ?up|thumbs up)\\b|\\b(?:(?:ukaz|dej|zvedni)(?: mi)? palec(?: nahoru)?\\b|palec nahoru\\b)"),
+            move("shush", ASK + "(?:put (?:a|your) finger (?:on|to) your lips|shush me|make a shushing gesture)\\b|\\b(?:(?:dej|priloz|poloz)(?: si)? prst na (?:pusu|rty|usta)\\b)"),
+            move("proud", ASK + "(?:(?:be|act|look|stand) (?:proud(?:ly)?|confident(?:ly)?)|(?:put your )?hands on your hips)\\b|\\b(?:(?:bud|tvar se|postav se|stoupni si) (?:hrd[ae]|pysn[ae]|sebevedom\\w*)|(?:dej(?: si)? )?ruce v bok\\b)"),
+            move("feel_hot", ASK + "(?:fan yourself|(?:act|pretend) like (?:it is|it s|you are|you re) (?:too )?hot)\\b|\\b(?:(?:ovivej|ovej) se\\b|(?:predstirej|hraj), ze je ti (?:horko|vedro|teplo)\\b)"),
+            move("doze_off", ASK + "(?:(?:doze|nod) off|(?:be|act|look) sleepy)\\b|\\b(?:(?:klimbej|zaklimbej(?: si)?|podrimuj)\\b|usni ve ?stoje\\b|(?:bud|tvar se) ospal\\w*)"),
+            move("sing", ASK + "(?:sing(?: me| us| for me| a song| something| along| to me)*$|(?:act|move|perform) like a singer\\b)|\\b(?:(?:zazpivej|zpivej|zanotuj)(?: mi| si| nam)?\\b)"),
+            move("give_gift", ASK + "(?:(?:give|hand) me (?:a|my|the) (?:gift|present))\\b|\\b(?:(?:dej|predej|podej) mi (?:nejaky |muj |ten )?(?:darek|darecek)\\b)"),
+            move("warm_hands", ASK + "(?:warm (?:up )?your hands|(?:blow|breathe) (?:on|into) your hands|rub your hands)\\b|\\b(?:(?:zahrej|ohrej|mni|zamni|promni)(?: si)? ruce\\b|dychni si (?:do|na) (?:dlani|dlane|ruce|rukou)\\b)"),
             move("fix_hair", ASK + "(?:fix your hair\\b)|\\b(?:uprav si (?:vlasy|uces)\\w*\\b)"),
             move("pout", ASK + "(?:(?:pout|sulk)\\b)|\\b(?:(?:naspul pusu|uraz se|trucuj)\\b)"),
             move("yawn", ASK + "(?:yawn\\b)|\\b(?:(?:zivni|zivej)(?: si)?\\b)"),
@@ -313,6 +339,8 @@ public final class Utterances {
         if (n.matches(".*\\brumb\\w*.*")) return "dance_rumba";
         if (n.matches(".*\\b(uprock|breakdanc|hip ?hop)\\w*.*")) return "dance_uprock";
         if (n.matches(".*\\bidol\\w*.*")) return "dance_idol";
+        if (n.matches(".*\\b(disco|disko)\\w*.*")) return "dance_disco";
+        if (n.matches(".*\\b(hvezd|pop ?star|star dance)\\w*.*")) return "dance_star";
         if (n.matches(".*\\bsamb\\w*.*")) return "dance_samba";
         if (n.matches(".*\\banime (za)?(tan|danc)\\w*.*")) return "dance_anime";
         if (n.matches(".*\\b(blazniv|silly)\\w* (za)?(tan|danc)\\w*.*")) return "dance_silly";

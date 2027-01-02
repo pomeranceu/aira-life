@@ -1186,7 +1186,7 @@ public final class ConversationEngine implements AutoCloseable {
 
     private static final Set<String> POSTURES = Set.of("sit_down", "stand_up", "lie_down", "lie_on_tummy", "hug_knees", "kneel", "relax",
             "sit_crossed", "sit_one_knee", "sit_elbows", "sit_back", "lean_wall");
-    private static final List<String> DANCES = List.of("dance_rumba", "dance_snake", "dance_uprock", "dance_samba", "dance_anime", "dance_silly", "dance_soul", "dance_idol");
+    private static final List<String> DANCES = List.of("dance_rumba", "dance_snake", "dance_uprock", "dance_samba", "dance_anime", "dance_silly", "dance_soul", "dance_idol", "dance_disco", "dance_star");
     private volatile String lastDance = "";
     private volatile long danceEnds = System.nanoTime();
 

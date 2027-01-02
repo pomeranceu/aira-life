@@ -230,7 +230,7 @@ export class Director {
       this.gestures.play(e, e.clip);
       s.wait = e.clip.duration - e.fadeOut;
     } else {
-      this.life.flow.play(e.clip, { ...how, speed, mirror: s.mirror });
+      this.life.flow.play(e.clip, { speed, mirror: s.mirror, scale: (how?.scale ?? 1) * (this.life.gown ? e.gown ?? 1 : 1) });
       s.wait = Math.max(0.5, e.clip.tail - 0.1) / speed;
     }
     this.oneShot = { kind: e.id };
